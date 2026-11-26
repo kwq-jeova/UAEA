@@ -146,6 +146,7 @@ class SQLitePrototypeTests(unittest.TestCase):
         self.assertEqual(source_ids, {"T033", "T034"})
         self.assertIn("supersedes", trace["candidate"]["relation_hint"])
 
+    @unittest.skipUnless(EXPORTED_CONVERSATION_PATH.is_file(), f"Missing historical external fixture: {EXPORTED_CONVERSATION_PATH}")
     def test_ingests_exported_conversation_as_raw_source_records(self):
         with self.fixture_connection() as connection:
             actual_counts = ingest_exported_conversation(connection, EXPORTED_CONVERSATION_PATH)
@@ -159,6 +160,7 @@ class SQLitePrototypeTests(unittest.TestCase):
         self.assertEqual(actual_counts["source_records"], 340)
         self.assertEqual(roles, {"assistant", "user"})
 
+    @unittest.skipUnless(EXPORTED_CONVERSATION_PATH.is_file(), f"Missing historical external fixture: {EXPORTED_CONVERSATION_PATH}")
     def test_exported_conversation_ingestion_does_not_create_candidates(self):
         with self.fixture_connection() as connection:
             ingest_exported_conversation(connection, EXPORTED_CONVERSATION_PATH)
@@ -178,6 +180,7 @@ class SQLitePrototypeTests(unittest.TestCase):
         self.assertIsNotNone(sample)
         self.assertIn("chatGroupId", sample["raw_json"])
 
+    @unittest.skipUnless(CHATGPT_CORPUS_PATH.is_dir(), f"Missing historical external fixture: {CHATGPT_CORPUS_PATH}")
     def test_ingests_chatgpt_corpus_as_conversation_graph_source(self):
         with self.fixture_connection() as connection:
             actual_counts = ingest_chatgpt_export_directory(connection, CHATGPT_CORPUS_PATH)
@@ -188,6 +191,7 @@ class SQLitePrototypeTests(unittest.TestCase):
         self.assertEqual(actual_counts["source_files"], 19)
         self.assertEqual(actual_counts["candidates"], 0)
 
+    @unittest.skipUnless(CHATGPT_CORPUS_PATH.is_dir(), f"Missing historical external fixture: {CHATGPT_CORPUS_PATH}")
     def test_chatgpt_current_path_and_off_path_nodes_are_preserved(self):
         with self.fixture_connection() as connection:
             ingest_chatgpt_export_directory(connection, CHATGPT_CORPUS_PATH)
@@ -211,6 +215,7 @@ class SQLitePrototypeTests(unittest.TestCase):
         self.assertEqual(total_off_path, 2)
         self.assertEqual(phase1_off_path, 2)
 
+    @unittest.skipUnless(CHATGPT_CORPUS_PATH.is_dir(), f"Missing historical external fixture: {CHATGPT_CORPUS_PATH}")
     def test_chatgpt_graph_parent_children_trace_is_recoverable(self):
         with self.fixture_connection() as connection:
             ingest_chatgpt_export_directory(connection, CHATGPT_CORPUS_PATH)
@@ -229,6 +234,7 @@ class SQLitePrototypeTests(unittest.TestCase):
         self.assertIn(edge["child_node_id"], {child["node_id"] for child in trace["children"]})
         self.assertIsNotNone(trace["source_file"])
 
+    @unittest.skipUnless(CHATGPT_CORPUS_PATH.is_dir(), f"Missing historical external fixture: {CHATGPT_CORPUS_PATH}")
     def test_chatgpt_node_trace_keeps_source_file_and_raw_node(self):
         with self.fixture_connection() as connection:
             ingest_chatgpt_export_directory(connection, CHATGPT_CORPUS_PATH)
@@ -249,6 +255,7 @@ class SQLitePrototypeTests(unittest.TestCase):
         self.assertEqual(trace["node"]["role"], "user")
         self.assertIn("message", trace["node"]["raw"])
 
+    @unittest.skipUnless(CHATGPT_CORPUS_PATH.is_dir(), f"Missing historical external fixture: {CHATGPT_CORPUS_PATH}")
     def test_chatgpt_attachment_availability_is_preserved(self):
         with self.fixture_connection() as connection:
             ingest_chatgpt_export_directory(connection, CHATGPT_CORPUS_PATH)
@@ -263,6 +270,7 @@ class SQLitePrototypeTests(unittest.TestCase):
         self.assertTrue(Path(available["local_path"]).exists())
         self.assertEqual(failed["local_path"], "")
 
+    @unittest.skipUnless(CHATGPT_CORPUS_PATH.is_dir(), f"Missing historical external fixture: {CHATGPT_CORPUS_PATH}")
     def test_conversation_node_can_be_referenced_as_evidence_without_candidate_extraction(self):
         with self.fixture_connection() as connection:
             ingest_chatgpt_export_directory(connection, CHATGPT_CORPUS_PATH)
@@ -290,6 +298,7 @@ class SQLitePrototypeTests(unittest.TestCase):
         self.assertEqual(actual_counts["candidates"], 0)
         self.assertEqual(actual_counts["evidence_references"], 0)
 
+    @unittest.skipUnless(CHATGPT_CORPUS_PATH.is_dir(), f"Missing historical external fixture: {CHATGPT_CORPUS_PATH}")
     def test_available_attachment_can_be_referenced_as_evidence(self):
         with self.fixture_connection() as connection:
             ingest_chatgpt_export_directory(connection, CHATGPT_CORPUS_PATH)
@@ -311,6 +320,7 @@ class SQLitePrototypeTests(unittest.TestCase):
         self.assertTrue(Path(trace["source"]["attachment"]["local_path"]).exists())
         self.assertIsNotNone(trace["source"]["node"])
 
+    @unittest.skipUnless(CHATGPT_CORPUS_PATH.is_dir(), f"Missing historical external fixture: {CHATGPT_CORPUS_PATH}")
     def test_failed_attachment_can_be_referenced_without_content_extraction(self):
         with self.fixture_connection() as connection:
             ingest_chatgpt_export_directory(connection, CHATGPT_CORPUS_PATH)

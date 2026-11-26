@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from harness.codex_dynamic_tools import HarnessToolDispatch  # noqa: E402
@@ -43,6 +44,25 @@ class _FakeSemantic:
 
 
 class GoalContinuityDeltaTests(unittest.TestCase):
+    def test_input_witnesses_can_grow_without_replacing_original(self):
+        saved = {"object_id": "i1", "metadata": {"text": "original"},
+                 "source_event_ids": ["user-message", "turn-start"]}
+        store = SimpleNamespace(inputs={"i1": deepcopy(saved)}, handled={})
+        goals = PersistentGoals(None, Path("unused"), store)
+
+        def delta(**changes):
+            current = dict(saved, **changes)
+            return goals._new_inputs([SimpleNamespace(object_id="i1", to_dict=lambda: current)])
+
+        self.assertEqual(delta(source_event_ids=[*saved["source_event_ids"], "turn-end"]), [])
+        for ids in (["user-message"], ["replacement", "turn-start"],
+                    ["turn-start", "user-message"], [*saved["source_event_ids"], "turn-start"]):
+            with self.subTest(ids=ids), self.assertRaisesRegex(ValueError, "Input identity reused"):
+                delta(source_event_ids=ids)
+        with self.assertRaisesRegex(ValueError, "Input identity reused"):
+            delta(metadata={"text": "changed"}, source_event_ids=[*saved["source_event_ids"], "later"])
+        self.assertEqual(store.inputs["i1"], saved)
+
     def _seed_turn_artifacts(self, workdir: Path, thread_id: str, specs):
         native_rows = []
         traj_rows = []

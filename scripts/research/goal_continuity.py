@@ -478,14 +478,35 @@ class PersistentGoals(GoalResearch):
         required = {i for r in visible for i in [r["metadata"]["input_id"]] + r["metadata"]["asserted_support_input_ids"]}
         return [RuntimeObjectRecord(**deepcopy(self.store.inputs[i])) for i in required if i not in ids] + current
 
+    def _new_inputs(self, records):
+        new = []
+        for item in records:
+            current = item.to_dict()
+            saved = self.store.inputs.get(item.object_id)
+            if saved is None:
+                new.append(current)
+                continue
+            if saved == current:
+                continue
+            # The Harness appends event witnesses as the Turn progresses. The
+            # Journal retains its first verified snapshot and its original origin.
+            original_ids = saved["source_event_ids"]
+            ids = current["source_event_ids"]
+            need(isinstance(ids, list) and isinstance(original_ids, list)
+                 and ids[:len(original_ids)] == original_ids
+                 and all(isinstance(i, str) and i for i in ids)
+                 and len(ids) == len(set(ids))
+                 and {**current, "source_event_ids": original_ids} == saved,
+                 "Input identity reused")
+        return new
+
     def _event(self, thread_id, event, payload):
         row = {"schema": "uaea.goal_integration.v1", "event": event, "thread_id": thread_id,
                "mode": "shadow", "projection": "optional", "payload": deepcopy(payload),
                "changes_tool_authorization": False, "completes_workflow": False, "writes_memory": False}
         state = self._state(thread_id)
         records = super().original_inputs(state)
-        inputs = [d for r in records for d in (r.to_dict(),)
-                  if r.object_id not in self.store.inputs or self.store.inputs[r.object_id] != d]
+        inputs = self._new_inputs(records)
         origins = {}
         for r in inputs:
             p = self.path.with_name("app-server-events.jsonl")

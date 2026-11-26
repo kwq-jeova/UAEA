@@ -5,7 +5,11 @@ UAEA（Unified Autonomous Evolution Architecture）研究如何通过持续交�
 Harness 拥有 Agent Loop、工具执行与 Turn 生命周期；UAEA 维护来源、版本、候选状态和授权边界。坚持 **LLM proposes / Runtime validates**：来源合法、调用保存成功不等于语义正确，Retention 不等于 Adoption。
 
 
-## 当前进度（2026-11-21）
+## N1X Daily 入口（2026-11-26）
+
+人工测试使用的 Daily 封装已纳入仓库，默认接续原机已有会话。启动、恢复、CPU 回归与当前预算见 [Daily 使用说明](scripts/research/daily/README.md)。
+
+## 2026-11-21 阶段记录
 
 N1X Daily 已在 Harness 0.170 上完成联网授权、跨进程恢复和预算收尾的限定验证。每轮最多 6 次模型请求；末次普通请求可用已到手的证据答复。模拟交接单在第五页给出终卷时，Bolt 交对签收号和出处；第五页只有下一地址时，它仍写出未执行的工具调用。阶段答复、工具回执和任务是否交齐分别记账。
 

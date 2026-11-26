@@ -26,6 +26,7 @@ class BudgetConfig:
     hard_seconds: float
     no_progress_seconds: float
     max_requests: int
+    max_compaction_requests: int = 0
 
     def __post_init__(self):
         values = (self.soft_seconds, self.hard_seconds, self.no_progress_seconds)
@@ -36,6 +37,10 @@ class BudgetConfig:
             raise ValueError("Soft budget cannot exceed hard limit")
         if isinstance(self.max_requests, bool) or not isinstance(self.max_requests, int) or self.max_requests < 1:
             raise ValueError("max_requests must be a positive integer")
+        if (isinstance(self.max_compaction_requests, bool)
+                or not isinstance(self.max_compaction_requests, int)
+                or self.max_compaction_requests < 0):
+            raise ValueError("max_compaction_requests must be a non-negative integer")
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,7 @@ class BudgetPolicy:
         self.clock = clock
         self.started = self.last_progress = self._last_clock = self._read_clock()
         self.request_ids = set()
+        self.compaction_request_ids = set()
         self.progress_ids = {}
         self.progress_count = 0
         self.events = []
@@ -172,21 +178,30 @@ class BudgetPolicy:
         return result
 
     @_locked
-    def begin_request(self, request_id, **conditions):
+    def begin_request(self, request_id, *, compact=False, **conditions):
         """Admission bookkeeping only. Never sends or re-sends anything.
 
         Duplicate identity is observe_only, not permission for another request.
         The cap applies to starting the next request, not reading an in-flight
         response. Call evaluate while the last admitted request remains active.
+        Up to config.max_compaction_requests Native compaction requests are
+        tracked separately so infrastructure compaction does not starve domain
+        work or the final synthesis slot; any additional compaction falls back
+        to the ordinary max_requests cap.
         """
         if not isinstance(request_id, str) or not request_id:
             raise ValueError("Request needs non-empty actual identity")
         result = self.evaluate(request_requested=False, **conditions)
         if result.action == "stop":
             return result
-        if request_id in self.request_ids:
+        if request_id in self.request_ids or request_id in self.compaction_request_ids:
             return self._decision(self._now(), "observe_only", "running",
                                   "duplicate_request_not_admitted")
+        if compact and len(self.compaction_request_ids) < self.config.max_compaction_requests:
+            self.compaction_request_ids.add(request_id)
+            now = self._now()
+            self.events.append({"event": "compaction_request_admitted", "request_id": request_id, "at": now})
+            return self._decision(now, "continue", "running", "compaction_request_admitted", request_allowed=True)
         result = self.evaluate(request_requested=True, **conditions)
         if result.action == "stop":
             return result
@@ -203,6 +218,7 @@ class BudgetPolicy:
             "elapsed": now-self.started,
             "since_progress": now-self.last_progress,
             "request_ids": sorted(self.request_ids),
+            "compaction_request_ids": sorted(self.compaction_request_ids),
             "progress_count": self.progress_count,
             "terminal": None if self.terminal is None else self.terminal.to_dict(),
             "first_terminal": None if self.first_terminal is None else self.first_terminal.to_dict(),

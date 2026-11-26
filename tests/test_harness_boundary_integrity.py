@@ -94,6 +94,8 @@ class BoundaryIntegrityTests(unittest.TestCase):
         self.assertEqual(data["path"], path)
         self.assertEqual(data["evidence_reference"]["source_id"], ref["source_id"])
         self.assertEqual(data["evidence_reference"]["source_event_id"], ref["source_event_id"])
+        self.assertTrue(data["evidence_reference"]["summary_omitted"])
+        self.assertEqual(payload["data"]["evidence_reference"]["summary"], "s" * 3000)
         self.assertLessEqual(len(text), 1500)
 
     def test_impossible_budget_is_explicit_instead_of_truncating_identity(self):

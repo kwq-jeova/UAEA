@@ -1,0 +1,21 @@
+{
+  "limits": {
+    "soft_seconds": 300,
+    "hard_seconds": 3600,
+    "idle_seconds": 300,
+    "poll_seconds": 5,
+    "provider_requests_per_turn": 6,
+    "output_tokens": 6144,
+    "reasoning_effort": "low",
+    "temperature": 0.6,
+    "max_compaction_requests": 1
+  },
+  "source_root": "cpu-materials",
+  "permission_clarification": "你可以按现有规则提议修订非权威候选，也可以保留原记录。",
+  "adapter_limits": {
+    "generic": {},
+    "bolt-74b": {
+      "provider_requests_per_turn": 8
+    }
+  }
+}

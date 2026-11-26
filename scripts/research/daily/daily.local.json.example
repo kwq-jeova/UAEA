@@ -1,0 +1,5 @@
+{
+  "runtime_base": "/path/to/daily-data",
+  "harness": "/path/to/verified/harness",
+  "adapter": "bolt-74b"
+}

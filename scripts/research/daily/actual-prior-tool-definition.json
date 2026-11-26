@@ -1,0 +1,57 @@
+{
+  "type": "function",
+  "name": "goal_hypothesis",
+  "description": "Optional non-authoritative Goal Hypothesis research channel, not an external action or authorization. Use only when retaining a useful continuing direction or changing/withdrawing a prior candidate. Multiple alternatives or no hypothesis are allowed. Do not call every turn. Separate user ends, temporary tasks, path/conditions and correction of your own interpretation. Do not use your earlier prose or compaction as user history. The receipt records a candidate only; continue the normal answer and real tools separately.",
+  "strict": false,
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "candidate_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Prior research candidate ID for updates; null only for form."
+      },
+      "evidence_ids": {
+        "type": "array",
+        "description": "Optional actual ExecutionObservation IDs; a link does not establish semantic support.",
+        "items": {
+          "type": "string"
+        }
+      },
+      "hypothesis": {
+        "type": "string",
+        "description": "Tentative user direction, not a path or execution claim. Empty for maintain/withdraw."
+      },
+      "input_ids": {
+        "type": "array",
+        "description": "Optional original user input IDs asserted as basis. Never model/summary IDs.",
+        "items": {
+          "type": "string"
+        }
+      },
+      "operation": {
+        "type": "string",
+        "enum": [
+          "form",
+          "maintain",
+          "refine",
+          "revise",
+          "withdraw"
+        ]
+      },
+      "quote": {
+        "type": "string",
+        "description": "Exact substring of CURRENT registered user request; provenance is not semantic proof."
+      }
+    },
+    "required": [
+      "operation",
+      "candidate_id",
+      "hypothesis",
+      "quote"
+    ],
+    "additionalProperties": false
+  }
+}

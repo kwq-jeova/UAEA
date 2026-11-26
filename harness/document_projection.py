@@ -85,6 +85,16 @@ def bounded_document_receipt(payload, budget):
         if selected and _size(render(len(content), selected)) <= budget:
             return render(len(content), selected)
         return text
+    # The summary is descriptive. Preserve the source IDs and explicitly
+    # record omission before refusing an otherwise identifiable receipt.
+    reference = data.get("evidence_reference")
+    if (_size(render(0, entries)) > budget and isinstance(reference, dict)
+            and isinstance(reference.get("summary"), str)):
+        reference.pop("summary")
+        reference["summary_omitted"] = True
+        text = render(len(content), entries)
+        if _size(text) <= budget:
+            return text
     if _size(render(0, entries)) > budget:
         raise ValueError("Document result identity/contract exceeds projection budget")
 
