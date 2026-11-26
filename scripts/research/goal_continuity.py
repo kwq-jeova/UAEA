@@ -484,26 +484,34 @@ class PersistentGoals(GoalResearch):
                "changes_tool_authorization": False, "completes_workflow": False, "writes_memory": False}
         state = self._state(thread_id)
         records = super().original_inputs(state)
-        inputs = [r.to_dict() for r in records if r.object_id not in self.store.inputs]
+        inputs = [d for r in records for d in (r.to_dict(),)
+                  if r.object_id not in self.store.inputs or self.store.inputs[r.object_id] != d]
         origins = {}
         for r in inputs:
             p = self.path.with_name("app-server-events.jsonl")
             if p.exists(): origins[r["object_id"]] = {"path": str(p), "bytes": p.stat().st_size, "sha256": sha(p)}
-        observations = {}
+        all_observations = {}
         p = self.path.with_name("execution-contract.trajectory.jsonl")
         if p.exists():
-            observations = verified_observations(lines(p),
+            all_observations = verified_observations(lines(p),
                 lines(self.path.with_name("app-server-events.jsonl")),
                 [x.to_dict() for x in state.runtime_objects.step_runs])
+        observations = {
+            oid: obs for oid, obs in all_observations.items()
+            if oid not in self.store.observations or self.store.observations[oid] != obs
+        }
         bindings = {}
         for st in state.runtime_objects.step_runs:
             oid = st.execution_observation_id
-            if oid in observations:
+            if oid in all_observations:
                 h = st.action["harness"]
-                bindings[oid] = {"call_id": h["call_id"], "turn_id": h["turn_id"],
+                binding = {"call_id": h["call_id"], "turn_id": h["turn_id"],
                     "thread_id": thread_id, "workflow_id": st.workflow_id, "input_id": h["input_id"],
                     "decision": deepcopy(st.action["execution_contract"])}
-                origins[oid] = {"path": str(p), "bytes": p.stat().st_size, "sha256": sha(p)}
+                if oid not in self.store.observation_bindings or self.store.observation_bindings[oid] != binding:
+                    bindings[oid] = binding
+                if oid in observations or oid in bindings or oid not in self.store.origins:
+                    origins[oid] = {"path": str(p), "bytes": p.stat().st_size, "sha256": sha(p)}
         self.store.append("EVENT", {"event": row, "call": deepcopy(self.native_call),
                     "inputs": inputs, "observations": observations,
                     "observation_bindings": bindings, "origins": origins})

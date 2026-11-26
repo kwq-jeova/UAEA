@@ -205,6 +205,93 @@ class ContextBudgetTests(unittest.TestCase):
                 "error":{"additionalDetails":json.dumps({"error":details})}}})
         app._send.assert_not_called()
 
+    def test_stratified_24kb_budget_keeps_runtime_facts_and_trims_retained_requests(self):
+        ctx = context()
+        for key in ("uaea.runtime_facts.model", "uaea.runtime_facts.web_limits",
+                    "uaea.runtime_facts.capabilities", "uaea.runtime_facts.interaction",
+                    "uaea.runtime_facts.filesystem", "uaea.runtime_facts.execution"):
+            ctx[key] = {"kind": "application", "value": f"Contract for {key}."}
+        # 36 retained requests in retained_request_view() order: records[-1:] + records[:-1]
+        # == [latest(36), initial(1), 2, ..., 35]; plus large recovery_sources > 24000 bytes.
+        records = [{"input_id": f"input:{i}", "text": f"Request number {i} " + ("detail " * 40),
+                    "text_truncated": False, "raw_text_sha256": hashlib.sha256(f"r{i}".encode()).hexdigest()}
+                   for i in range(1, 37)]
+        reqs = records[-1:] + records[:-1]
+        ctx["uaea.retained_user_requests"] = {"kind": "untrusted", "value": json.dumps({
+            "workflow_id": "wf-1", "retained_count": 36, "authority_level": "interpretation",
+            "fulfillment": "not_established", "requests": reqs, "omitted_count": 0,
+            "latest_retained_input_id": "input:36",
+        }, ensure_ascii=False)}
+        ctx["uaea.recovery_sources"]["value"] = json.dumps([source("long evidence " * 600), source("second evidence " * 600)])
+        original_snapshot = deepcopy(ctx)
+
+        b = ProviderHistoryBridge("http://127.0.0.1:9999", journal_path=self.root / "strat24k", max_recovery_bytes=24000)
+        b.set_runtime_context(ctx, thread_id="t", input_id="i")
+        new, decisions = b.restore_runtime_context(body())
+        self.assertLessEqual(decisions[0]["recovery_bytes"], 24000)
+        # All runtime_facts execution contracts survive; historical retained_user_requests trimmed transparently.
+        for key in ("uaea.runtime_facts.model", "uaea.runtime_facts.web_limits",
+                    "uaea.runtime_facts.capabilities", "uaea.runtime_facts.execution"):
+            self.assertNotIn(key, decisions[0]["omitted_fields"])
+        self.assertTrue(any(f.startswith("uaea.retained_user_requests.requests:") for f in decisions[0]["omitted_fields"]))
+        part = next(x["content"][0]["text"] for x in new["input"]
+                    if "external_uaea.retained_user_requests" in x["content"][0].get("text", ""))
+        projected = json.loads(part.split(">", 1)[1].rsplit("</", 1)[0])
+        self.assertTrue(projected["trimmed_for_budget"])
+        self.assertGreater(projected["omitted_count"], 0)
+        ids = [r["input_id"] for r in projected["requests"]]
+        self.assertGreaterEqual(len(ids), 2)
+        self.assertLess(len(ids), 36)
+        # Latest and initial both survive; remaining window is the most recent contiguous suffix.
+        self.assertEqual(ids[:2], ["input:36", "input:1"])
+        k = len(ids) - 2
+        self.assertEqual(ids[2:], [f"input:{i}" for i in range(36 - k, 36)])
+        self.assertEqual(projected["omitted_count"], 36 - len(ids))
+        self.assertEqual(projected["retained_count"], 36)
+        # Original Host snapshot in memory is never mutated.
+        self.assertEqual(b._runtime_context["blocks"], original_snapshot)
+
+    def test_retained_requests_trim_edges_keep_latest_without_index_error(self):
+        key = "uaea.retained_user_requests"
+        b = ProviderHistoryBridge("http://127.0.0.1:9999", journal_path=self.root / "edge")
+        def blocks(n):
+            ctx = context()
+            ctx.pop("uaea.semantic_interpretations", None)  # isolate Tier 2 from Tier 1
+            records = [{"input_id": f"input:{i}", "text": f"R{i} " + ("pad " * 200),
+                        "text_truncated": False, "raw_text_sha256": hashlib.sha256(f"r{i}".encode()).hexdigest()}
+                       for i in range(1, n + 1)]
+            ctx[key] = {"kind": "untrusted", "value": json.dumps({
+                "workflow_id": "wf-1", "retained_count": n, "requests": records[-1:] + records[:-1],
+                "omitted_count": 0, "latest_retained_input_id": f"input:{n}"}, ensure_ascii=False)}
+            return ctx
+        def size(bl):
+            return len(json.dumps(b._render_blocks(bl), ensure_ascii=False).encode())
+        # Two left and still over budget: initial evicted last, latest kept, metadata accurate.
+        two = blocks(2)
+        latest_only = deepcopy(two)
+        v = json.loads(latest_only[key]["value"])
+        v["requests"] = v["requests"][:1]; v["omitted_count"] = 1; v["trimmed_for_budget"] = True
+        latest_only[key]["value"] = json.dumps(v, ensure_ascii=False)
+        b.max_recovery_bytes = size(latest_only)
+        out, omitted, used = b._bounded_blocks(two)
+        projected = json.loads(out[key]["value"])
+        self.assertEqual([r["input_id"] for r in projected["requests"]], ["input:2"])
+        self.assertEqual(projected["omitted_count"], 1)
+        self.assertTrue(projected["trimmed_for_budget"])
+        self.assertIn(key + ".requests:1", omitted)
+        self.assertLessEqual(used, b.max_recovery_bytes)
+        self.assertEqual(json.loads(two[key]["value"])["requests"][1]["input_id"], "input:1")  # input not mutated
+        # A single retained request is never popped by Tier 2 (no IndexError, latest preserved).
+        single = blocks(1)
+        b.max_recovery_bytes = size(single) - 1
+        try:
+            out, omitted, _ = b._bounded_blocks(single)
+        except ContextBudgetError:
+            pass
+        else:
+            self.assertEqual([r["input_id"] for r in json.loads(out[key]["value"])["requests"]], ["input:1"])
+            self.assertFalse(any(f.startswith(key + ".requests:") for f in omitted))
+
 class WorkflowRecoveryTests(unittest.TestCase):
     def setUp(self):
         self.fixture=contract_fixtures.ContractTests();self.fixture.setUp();self.addCleanup(self.fixture.doCleanups)

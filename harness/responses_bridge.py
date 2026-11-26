@@ -356,16 +356,7 @@ class ProviderHistoryBridge:
         omitted = []
         def size():
             return len(json.dumps(self._render_blocks(blocks), ensure_ascii=False).encode())
-        if size() > self.max_recovery_bytes:
-            # Explanatory duplicates are optional; current input, effective
-            # constraints, capability state and receipt/source identities are not.
-            for key in ("uaea.runtime_facts.model", "uaea.runtime_facts.web_limits",
-                        "uaea.runtime_facts.capabilities", "uaea.runtime_facts.interaction",
-                        "uaea.runtime_facts.filesystem", "uaea.runtime_facts.execution"):
-                if key in blocks:
-                    blocks.pop(key);omitted.append(key)
-                if size() <= self.max_recovery_bytes:
-                    break
+        # Tier 1: non-authoritative historical background interpretation metadata.
         if size() > self.max_recovery_bytes and "uaea.semantic_interpretations" in blocks:
             key = "uaea.semantic_interpretations"
             payload = json.loads(blocks[key]["value"])
@@ -374,8 +365,33 @@ class ProviderHistoryBridge:
                 payload["background_omitted_for_budget"] = True
                 blocks[key]["value"] = json.dumps(payload, ensure_ascii=False)
                 omitted.append(key+".background")
-        # Lookup hints are lower priority than actual recent evidence. Omit
-        # whole identities before shortening source text; never silently cut IDs.
+        # Tier 2: transport-only sliding-window trim on retained_user_requests.
+        # retained_request_view() orders requests as [latest, initial, older...,
+        # most recent prior]; keep reqs[0] (latest) and reqs[1] (initial) and drop
+        # the oldest intermediate (index 2) first, so the window stays adjacent to
+        # the latest input. Host workflow state is never mutated.
+        key = "uaea.retained_user_requests"
+        if size() > self.max_recovery_bytes and key in blocks:
+            retained = json.loads(blocks[key]["value"])
+            if isinstance(retained, dict) and isinstance(retained.get("requests"), list):
+                reqs = retained["requests"]
+                trimmed = 0
+                while len(reqs) > 2 and size() > self.max_recovery_bytes:
+                    reqs.pop(2)
+                    trimmed += 1
+                    retained["omitted_count"] = int(retained.get("omitted_count", 0)) + 1
+                    retained["trimmed_for_budget"] = True
+                    blocks[key]["value"] = json.dumps(retained, ensure_ascii=False)
+                if len(reqs) == 2 and size() > self.max_recovery_bytes:
+                    reqs.pop(-1)
+                    trimmed += 1
+                    retained["omitted_count"] = int(retained.get("omitted_count", 0)) + 1
+                    retained["trimmed_for_budget"] = True
+                    blocks[key]["value"] = json.dumps(retained, ensure_ascii=False)
+                if trimmed:
+                    omitted.append(key + ".requests:" + str(trimmed))
+        # Tier 3: lookup hints are lower priority than actual recent evidence.
+        # Omit whole identities before shortening source text; never silently cut IDs.
         key = "uaea.recovery_source_index"
         if size() > self.max_recovery_bytes and key in blocks:
             index = json.loads(blocks[key]["value"])
@@ -387,6 +403,7 @@ class ProviderHistoryBridge:
             if size() > self.max_recovery_bytes:
                 blocks.pop(key)
                 omitted.append(key)
+        # Tier 4: shorten recent recovery_sources text excerpts while preserving source identities.
         if size() > self.max_recovery_bytes and "uaea.recovery_sources" in blocks:
             for limit in (160, 0):
                 sources = json.loads(blocks["uaea.recovery_sources"]["value"])
@@ -405,6 +422,16 @@ class ProviderHistoryBridge:
                     source["excerpt_omitted_for_budget"] = not bool(source["text"])
                 blocks["uaea.recovery_sources"]["value"] = json.dumps(sources, ensure_ascii=False)
                 omitted.append("uaea.recovery_sources.text:"+str(limit))
+                if size() <= self.max_recovery_bytes:
+                    break
+        # Tier 5: explanatory runtime_facts blocks are last-resort fallback only,
+        # so historical accumulators never crowd out execution contracts under 24 KB.
+        if size() > self.max_recovery_bytes:
+            for key in ("uaea.runtime_facts.model", "uaea.runtime_facts.web_limits",
+                        "uaea.runtime_facts.capabilities", "uaea.runtime_facts.interaction",
+                        "uaea.runtime_facts.filesystem", "uaea.runtime_facts.execution"):
+                if key in blocks:
+                    blocks.pop(key);omitted.append(key)
                 if size() <= self.max_recovery_bytes:
                     break
         if size() > self.max_recovery_bytes:
