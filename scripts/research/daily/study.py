@@ -1,5 +1,6 @@
 """Isolated research driver; existing Harness owns execution and compaction."""
 from daily_adapter import note_role
+from daily_checkpoints import TurnCheckpointFiles, dump, json_bytes
 from pathlib import Path
 from copy import deepcopy
 from datetime import datetime
@@ -21,9 +22,6 @@ P=read_plan()
 P["source_root"] = str(CODE / P["source_root"])
 INPUT_ORIGIN="operator_supplied"
 ACTIVE=None;ARM=None;PHASE=None;POLICY=None;CPU=False;CPU_MODE=None;CPU_RUN_NAME="cpu"
-def dump(p,v):
- p.parent.mkdir(parents=True,exist_ok=True);t=p.with_suffix(p.suffix+".tmp")
- t.write_text(json.dumps(v,ensure_ascii=False,indent=2)+"\n");t.replace(p)
 def append(p,v):
  with p.open("a",encoding="utf-8")as f:f.write(json.dumps(v,ensure_ascii=False)+"\n");f.flush()
 def digest(data):return hashlib.sha256(data).hexdigest()
@@ -330,26 +328,32 @@ def call_cache(source):
 
 def snapshot(app,store,out,label):
  """Atomic manifest published after a coherent event-boundary Host snapshot. Active is diagnostic only."""
- generations=out/"checkpoints";generations.mkdir(exist_ok=True)
- n=len(list(generations.glob("g*")));gen=generations/f"g{n:04d}";gen.mkdir()
+ writer = getattr(app, "_daily_checkpoint_files", None)
+ if writer is None or writer.run != out:
+  writer = app._daily_checkpoint_files = TurnCheckpointFiles(out)
  for h in [getattr(app,"_events_file",None),getattr(app,"_stderr_file",None)]:
   if h and not h.closed:h.flush()
- state=app.semantic_state.delegate._state_for(app.thread_id)
- (gen/"host-state.pickle").write_bytes(pickle.dumps(state))
- (gen/"normalizer.pickle").write_bytes(pickle.dumps(app.semantic_state.delegate.normalizer))
- dump(gen/"semantic-calls.json",sorted(app.semantic_state.semantic_calls))
- dump(gen/"after-state.json",{"heads":store.heads(app.thread_id),"versions":list(store.versions.values()),"view":store.view(app.thread_id),"snapshot":app.semantic_state.snapshot(app.thread_id)})
- shutil.copyfile(store.path,gen/"goal-journal.jsonl")
- cursors={}
- for name in ["app-server-events.jsonl","host-rpc-results.jsonl","execution-contract.trajectory.jsonl","model-http-audit.jsonl"]:
-  p=out/name
-  if p.exists():
-   raw=p.read_bytes();cursors[name]={"bytes":len(raw),"prefix_sha256":digest(raw)}
- manifest={"label":label,"thread":app.thread_id,"pending_turn":deepcopy(app._pending_turn),"resume_eligible":False,
-  "reason":"active/boundary Host snapshot only; Native process not sealed","event_prefixes":cursors,
-  "files":{p.name:digest(p.read_bytes())for p in gen.iterdir()if p.is_file()}}
- dump(gen/"manifest.json",manifest);dump(out/"latest-checkpoint.json",{"generation":str(gen),"manifest_sha256":digest((gen/"manifest.json").read_bytes())})
- return gen
+
+ def payloads():
+  state = app.semantic_state.delegate._state_for(app.thread_id)
+  yield "host-state.pickle", pickle.dumps(state)
+  yield "normalizer.pickle", pickle.dumps(app.semantic_state.delegate.normalizer)
+  yield "semantic-calls.json", json_bytes(sorted(app.semantic_state.semantic_calls))
+  yield "after-state.json", json_bytes({"heads":store.heads(app.thread_id),"versions":list(store.versions.values()),"view":store.view(app.thread_id),"snapshot":app.semantic_state.snapshot(app.thread_id)})
+  yield "goal-journal.jsonl", store.path.read_bytes()
+
+ def metadata():
+  cursors = {}
+  for name in ["app-server-events.jsonl","host-rpc-results.jsonl","execution-contract.trajectory.jsonl","model-http-audit.jsonl"]:
+   p = out / name
+   if p.exists():
+    raw = p.read_bytes()
+    cursors[name] = {"bytes":len(raw),"prefix_sha256":digest(raw)}
+  return {"label":label,"thread":app.thread_id,"pending_turn":deepcopy(app._pending_turn),"resume_eligible":False,
+          "reason":"active/boundary Host snapshot only; Native process not sealed","event_prefixes":cursors}
+
+ return writer.publish(payloads(), metadata)
+
 def seal(app,store,out,terminal_confirmed,reason):
  gen=snapshot(app,store,out,"closed-"+reason)
  for name in ["host-state.pickle","normalizer.pickle","semantic-calls.json","after-state.json"]:
@@ -370,7 +374,7 @@ def seal(app,store,out,terminal_confirmed,reason):
   "host_generation":str(gen),"stop_reason":reason,"historical_call_cache_complete":complete_cache,
   "scope":"research-only; explicit successor may start a new Native Turn, never re-execute old calls"})
  return terminal_confirmed and complete_cache
-def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=None):
+def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=None,on_finalizing=None):
  global ACTIVE,POLICY,CPU_MODE
  route=WebRoute(frozenset()) if CPU else web_route(text,Path(source) if source else None,terminal_web=terminal_web,session_web=session_web)
  if route.basis=="await_topic":raise ValueError("Standalone /web needs a search topic")
@@ -519,6 +523,7 @@ def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=No
    dump(out/"result.json",result)
    return result
   except BaseException as exc:
+   if on_finalizing:on_finalizing()
    text_reason=str(exc)or type(exc).__name__
    classification=(daily_delivery_check.OUTAGE_CLASS if isinstance(exc,ExternalWebOutage) else ("external_interrupt"if isinstance(exc,(OperatorInterrupted,KeyboardInterrupt,SystemExit))else("budget_stop"if any(x in text_reason.lower()for x in ["budget","hard","idle","no_progress","soft"])else("resource_stop"if "RESOURCE"in text_reason or "Guard"in text_reason else"execution_failure"))))
    reason=text_reason
@@ -543,6 +548,7 @@ def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=No
    if classification=="resource_stop":raise
    return result
   finally:
+   if on_finalizing:on_finalizing()
    app.semantic_state.consume_raw_event=consume
    dump(out/"budget-policy-final.json",POLICY.snapshot())
    if restored:snapshot(app,store,out,"last-event-boundary")

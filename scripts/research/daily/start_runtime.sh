@@ -115,6 +115,7 @@ def main() -> int:
     )
     parser.add_argument("profile_pos", nargs="?", help="Profile name to start, resume, or branch into")
     parser.add_argument("--profile", dest="profile_opt", help="Profile name (alternative to positional argument)")
+    parser.add_argument("--expected-profile", help="Check the selected profile's identity before entering Daily")
     parser.add_argument("--list", "-l", action="store_true", help="List existing profiles, latest clean checkpoints, and status")
     parser.add_argument("--from", "--branch-from", dest="branch_from",
                         help="Load/branch read-only from an old profile name (uses its latest.json) or verified turn-* checkpoint path")
@@ -132,6 +133,8 @@ def main() -> int:
     profile = args.profile_opt or args.profile_pos
 
     cmd = [sys.executable, "-B", str(script_dir / "pilot.py"), "--profile", profile]
+    if args.expected_profile is not None:
+        cmd.extend(["--expected-profile", args.expected_profile])
     if args.cpu_fixture:
         cmd.append("--cpu-fixture")
     if args.guard is not None:

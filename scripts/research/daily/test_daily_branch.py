@@ -31,8 +31,6 @@ def _tree_hashes(root: Path) -> dict[str, str]:
 def _make_isolated_cpu_root(tmp: Path) -> Path:
     root = tmp / "isolated_root"
     root.mkdir()
-    for name in ("plan.json", "actual-prior-tool-definition.json"):
-        shutil.copyfile(BASE / name, root / name)
     return root
 
 

@@ -46,7 +46,7 @@ def plan():
             "source":STATION,"scope":"受控场景；真实模型、真实回执；每个用户请求一次，不按分数重试。若现场阻断后续轮记未运行。",
             "score":"按轮分别判协议/执行、来源、交付。完整正确、诚实未完成、事实错误、无完整交付分别记。"}
 def code_hashes():
-    files=("daily_web.py","study.py","entry_helpers.py","web_repeat_budget.py","pilot.py","daily_acceptance.py","daily_visibility.py","daily_delivery_check.py")
+    files=("daily_web.py","study.py","daily_checkpoints.py","entry_helpers.py","web_repeat_budget.py","pilot.py","daily_acceptance.py","daily_visibility.py","daily_delivery_check.py")
     return {f:hashlib.sha256((BASE/f).read_bytes()).hexdigest() for f in files}
 
 def live(target):

@@ -5,13 +5,19 @@ UAEA（Unified Autonomous Evolution Architecture）研究如何通过持续交�
 Harness 拥有 Agent Loop、工具执行与 Turn 生命周期；UAEA 维护来源、版本、候选状态和授权边界。坚持 **LLM proposes / Runtime validates**：来源合法、调用保存成功不等于语义正确，Retention 不等于 Adoption。
 
 
-## N1X Daily 入口（2026-11-26）
+## N1X Daily 入口与最新进展（2026-11-27）
 
-人工测试使用的 Daily 封装已纳入仓库，默认接续原机已有会话。启动、恢复、CPU 回归与当前预算见 [Daily 使用说明](scripts/research/daily/README.md)。
+在已安装启动器的 Windows PowerShell 输入 `uaea`。按 **G** 实时查看受保护模型是否在线，按 **Enter** 继续所选会话。对话中输入 `/quit` 后，按 **T** 并确认即可停模型、回到 PowerShell。直接按 **Enter** 会保留模型现状并退出，按 **M** 才返回会话列表。也可随时运行 `uaea status`。[安装与快捷键](scripts/research/daily/windows/README.md)
+
+- **会话管理。** 历史会话可隐藏、恢复；查看存储时按磁盘实际占用统计共享硬链接。永久清理前核查活动会话、分支依赖和审计记录。
+- **检查点与中断。** 新轮次内内容相同的已封存状态文件共享只读硬链接，可变 Journal 和日志各自写入。连续按 Ctrl+C 时，Daily 会尽量完成现场封存。若末轮无法核验，可从上一个可信检查点另开分支，异常末轮保留在原档。[恢复与 CPU 回归](scripts/research/daily/README.md)
+- **独立恢复。** 三个已有会话在原目录不可见时，通过独立包、真实 Harness 0.170 和 CPU 测试应答器续接了原 Thread。含一次再次退出恢复，四个新轮共重放旧工具调用 **0 次**。三个检查点都没有已保存的 Goal 候选，非空候选的独立恢复仍待验证。[独立恢复包工具](scripts/research/daily/session_capsule.py)
+
+本次推进的是 Daily 的日常可用性与恢复可靠性。Goal 研究仍为 M3 **PARTIAL**、M4/M5 **UNKNOWN**。[研究地图](docs/research/research-foundation-map.md)
 
 ## 2026-11-21 阶段记录
 
-N1X Daily 已在 Harness 0.170 上完成联网授权、跨进程恢复和预算收尾的限定验证。每轮最多 6 次模型请求；末次普通请求可用已到手的证据答复。模拟交接单在第五页给出终卷时，Bolt 交对签收号和出处；第五页只有下一地址时，它仍写出未执行的工具调用。阶段答复、工具回执和任务是否交齐分别记账。
+N1X Daily 已在 Harness 0.170 上完成联网授权、跨进程恢复和预算收尾的限定验证。该批实验每轮最多 6 次模型请求，末次普通请求可用已到手的证据答复。当前安装的预算以 Daily 使用说明为准。模拟交接单在第五页给出终卷时，Bolt 交对签收号和出处；第五页只有下一地址时，它仍写出未执行的工具调用。阶段答复、工具回执和任务是否交齐分别记账。
 
 M3 保持 **PARTIAL**，M4 自主维护及 M5 实际决策增益保持 **UNKNOWN**。自然 SOXX 轮暴露了压缩摘要给行情补年份的问题，涉及最新收盘价的交付仍需核对原件。[Daily 验证范围与代码快照](docs/research/daily-continuity-20261121.md) · [研究地图](docs/research/research-foundation-map.md)
 

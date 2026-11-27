@@ -333,7 +333,7 @@ class DailyWebTests(unittest.TestCase):
             root = Path(tmp)
             calls = []
 
-            def fake_run_from(source, out, text, guard, mode=None, *, terminal_web=False, session_web=None):
+            def fake_run_from(source, out, text, guard, mode=None, *, terminal_web=False, session_web=None, on_finalizing=None):
                 calls.append((text, terminal_web, session_web))
                 out.mkdir(parents=True, exist_ok=True)
                 route = pilot.web_route(text, None, terminal_web=terminal_web, session_web=session_web)

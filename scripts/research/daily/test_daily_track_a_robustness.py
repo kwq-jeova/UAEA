@@ -173,11 +173,6 @@ class TrackARolloutQuarantineTests(unittest.TestCase):
         import threading
         import uuid
 
-        import shutil
-        src_tool = Path(__file__).resolve().parent / "actual-prior-tool-definition.json"
-        dst_tool = iso_root / "actual-prior-tool-definition.json"
-        if not dst_tool.exists():
-            shutil.copyfile(src_tool, dst_tool)
         workspace = profile_home / "workspace"
         workspace.mkdir(parents=True, exist_ok=True)
         (workspace / "index.md").write_text("# CPU fixture\nTrack A quarantine test.\n", encoding="utf-8")

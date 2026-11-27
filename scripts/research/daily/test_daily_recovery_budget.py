@@ -350,7 +350,7 @@ class RecoveryBudgetTests(unittest.TestCase):
             root = Path(tmp)
             calls = []
 
-            def fake_run_from(source, out, text, guard, mode=None, *, terminal_web=False, session_web=None):
+            def fake_run_from(source, out, text, guard, mode=None, *, terminal_web=False, session_web=None, on_finalizing=None):
                 calls.append((source, text))
                 out.mkdir(parents=True, exist_ok=True)
                 study.dump(out / "web-access-policy.json", {"enabled": False, "basis": "offline", "session_web_grant": None, "tool_names": ["read_section"]})

@@ -1,7 +1,7 @@
 """Isolated real-user research wrapper. No model service launch or history import."""
 from pathlib import Path
 from daily_delivery_check import DEGENERATE, OUTAGE, OUTAGE_CLASS, PREAMBLE, REASON as TEXT_ONLY, STAGE
-import argparse,json,os,sys,time,uuid
+import argparse,json,os,signal,sys,time,uuid
 os.umask(0o077)
 from daily_paths import DATA, HARNESS, guarded_url, launch_config
 B = DATA
@@ -9,6 +9,7 @@ import study
 from daily_source_calendar import calendar_notice
 from daily_web import RESUME_SEARCH, command_body, parse_session_web_command, permitted_tools, revokes_session_web, web_activity, web_route
 from entry_helpers import assert_empty_branch_target, clone_branch_web_sources, previous, reviewed_budget_source, verify_branch_source, verify_native_origin, write_branch_origin
+from session_manager import runtime_lease, pin_external_branch
 from terminal_input import line_reader, utf8_terminal_erase, validate_input_text
 from research.check_checkpoint import inspect as inspect_checkpoint
 BINARY=HARNESS
@@ -124,7 +125,7 @@ def record_outcome(out,blocked,result,resume,problem=None):
    marker["quarantined_to_latest"]=True
   study.dump(blocked,marker)
   if outcome.get("classification")==OUTAGE_CLASS:
-   print("[UAEA Host · 外部网络暂停] 外部搜索服务 (SerpAPI/TLS) 连接失败，本轮已安全暂停（不计入 Runtime/模型失败，未推进 latest 检查点）。请待网络恢复后重试，或输入 /web off 离线继续。",flush=True)
+   print("[UAEA Host · 外部网络暂停] 外部搜索服务暂不可用，本轮未取得可用网页证据，本轮已安全暂停（不计入 Runtime/模型失败，未推进 latest 检查点）。请待网络恢复后重试，或输入 /web off 离线继续。",flush=True)
   else:
    status="本轮完整答复已记录，续接封存未通过" if outcome["delivery_complete"] else "本轮未证实完整交付"
    if outcome["classification"]=="stage_answer":status="本轮已收到阶段答复，整体完成情况未确认"
@@ -132,11 +133,35 @@ def record_outcome(out,blocked,result,resume,problem=None):
    print(status+"；状态可恢复="+str(outcome["state_recoverable"])+"。现场已保留。",flush=True)
  return outcome
 
+class TurnInterrupt:
+    """Cancel active work once; finish publishing the outcome before exiting."""
+    def __enter__(self):
+        self.exit_requested = False
+        self.finalizing = False
+        self.previous = signal.signal(signal.SIGINT, self.handle)
+        return self
+
+    def handle(self, signum, frame):
+        first = not self.exit_requested
+        self.exit_requested = True
+        if first and not self.finalizing:
+            signal.default_int_handler(signum, frame)
+
+    def begin_finalization(self):
+        self.finalizing = True
+
+    def __exit__(self, kind, exc, trace):
+        signal.signal(signal.SIGINT, self.previous)
+        if self.exit_requested and kind is None:
+            raise SystemExit(130)
+
+
 def main():
  if BINARY is None or not BINARY.is_file() or not os.access(BINARY,os.X_OK):
   raise RuntimeError("Configure a verified executable in UAEA_HARNESS_BIN or daily.local.json")
  p=argparse.ArgumentParser(description=__doc__)
  p.add_argument("--profile",default="default")
+ p.add_argument("--expected-profile", help="Session picker identity checked under the data lease")
  p.add_argument("--guard",type=Path)
  p.add_argument("--input-file",type=Path)
  p.add_argument("--branch-from",type=Path,help="Start a new empty profile read-only from a verified sealed checkpoint")
@@ -148,6 +173,10 @@ def main():
  if a.cpu_form_fixture and not a.cpu_fixture:p.error("form fixture is CPU-only")
  if not a.profile.replace("-","").replace("_","").isalnum():p.error("simple profile name required")
  home=B/("cpu-profiles" if a.cpu_fixture else "rehearsal-profiles" if a.rehearsal else "real-user")/a.profile
+ with runtime_lease(B, home, a.branch_from, a.expected_profile):
+  return run_profile(a, home)
+
+def run_profile(a, home):
  pending_branch=None
  if a.branch_from is not None:
   try:
@@ -171,6 +200,16 @@ def main():
    raise SystemExit("上轮未完成。请从交互窗口核对现场并输入下一条请求。")
   try:
    attempt_dir=Path(json.loads((home/"needs-review.json").read_text())["attempt"]).resolve()
+   if (attempt_dir.parent == (home/"runs").resolve()
+       and (attempt_dir/"result.json").is_file()
+       and json.loads((attempt_dir/"result.json").read_text()).get("classification")=="external_interrupt"
+       and not (attempt_dir/"resume-manifest.json").exists() and (home/"latest.json").is_file()):
+    pointer=json.loads((home/"latest.json").read_text())
+    prior=Path(pointer["checkpoint"]).resolve(strict=True)
+    if (prior.parent == attempt_dir.parent and prior != attempt_dir and
+        pointer.get("thread")==verify_branch_source(prior,inspect_checkpoint)["thread"]):
+     raise SystemExit(f"中断轮未完成封存，保留原现场。从最近完整轮 {prior.name} 开新分支可继续，"
+                      f"中断轮的输入和工具结果不带入。启动参数：{a.profile}_recovered --from {a.profile}")
    source=reviewed_budget_source(home,inspect_checkpoint)
   except (OSError,ValueError,KeyError,TypeError) as exc:
    raise SystemExit("现场尚未安全核实，已保留原记录，请检查："+str(exc)) from exc
@@ -184,7 +223,7 @@ def main():
    explanation=(f"上一轮（{attempt_dir.name}）仅输出检索预告文字而未调用工具，已隔离留档为负例记录，不会续接其污染历史；"
                 f"下一条请求将回退至最近完整检查点 {source.name} 干净续接。")
   elif previous_class==OUTAGE_CLASS or previous_reason==OUTAGE:
-   explanation=(f"上一轮（{attempt_dir.name}）因外部搜索服务 (SerpAPI/TLS) 连接失败而安全暂停，未计入模型失败且未推进 latest；"
+   explanation=(f"上一轮（{attempt_dir.name}）因外部搜索服务暂不可用，本轮未取得可用网页证据而安全暂停，未计入模型失败且未推进 latest；"
                 f"下一条请求将从干净检查点 {source.name} 续接（可重试或输入 /web off 离线继续）。")
   elif previous_reason==STAGE:
    explanation="上一轮已交付预算内的阶段答复，整项任务的完成情况尚未确认。"
@@ -224,6 +263,9 @@ def main():
   session_web=None
   await_topic=object()
   def send(text,*,terminal_web=False):
+   with TurnInterrupt() as interrupt:
+    return handle_input(text,terminal_web=terminal_web,interrupt=interrupt)
+  def handle_input(text,*,terminal_web,interrupt):
    nonlocal session_web,stopped_source,pending_branch
    action,enable,task,conflict=resolve_session_web_input(text,session_web)
    if action=="conflict":
@@ -247,6 +289,7 @@ def main():
     return await_topic
    if pending_branch is not None:
     assert_empty_branch_target(home,pending_branch["source"])
+    pin_external_branch(home,pending_branch["source"])
     clone_branch_web_sources(home,pending_branch["source"])
     write_branch_origin(home,pending_branch)
     pending_branch=None
@@ -254,7 +297,7 @@ def main():
    blocked=home/"needs-review.json"
    blocked.write_text(json.dumps({"attempt":str(out),"reason":"turn in progress; cleared only after coherent seal"}))
    try:
-    result=study.run_from(source,out,text,a.guard,terminal_web=terminal_web,session_web=session_web,mode="form_fixture" if a.cpu_form_fixture else None)
+    result=study.run_from(source,out,text,a.guard,on_finalizing=interrupt.begin_finalization,terminal_web=terminal_web,session_web=session_web,mode="form_fixture" if a.cpu_form_fixture else None)
     resume=json.loads((out/"resume-manifest.json").read_text()) if (out/"resume-manifest.json").exists() else {}
    except (Exception,KeyboardInterrupt) as problem:
     # A sealed-copy failure can happen after a real final response was printed.
@@ -278,6 +321,7 @@ def main():
     elif not a.cpu_fixture and not policy["enabled"]:
      print("[UAEA Host] 本轮未开放网页工具。连续联网可输入 /web on。",flush=True)
    if not record_outcome(out,blocked,result,resume)["advance_allowed"]:
+    if interrupt.exit_requested:return
     if (result.get("reason") in ("REQUEST_BUDGET_NO_RETRY","hard_time_limit",TEXT_ONLY,STAGE,DEGENERATE,PREAMBLE,OUTAGE) or result.get("classification") in ("external_interrupt",OUTAGE_CLASS)) and resume.get("resume_eligible") is True:
      stopped_source=review_stopped_turn()
      return

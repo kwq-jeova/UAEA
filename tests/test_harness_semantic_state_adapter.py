@@ -38,6 +38,23 @@ def _completed(thread_id: str, turn_id: str, status: str = "completed") -> dict:
 
 
 class HarnessSemanticStateAdapterTests(unittest.TestCase):
+    def test_registered_input_binding_uses_exact_native_text(self):
+        for registered, echoed, expected in (
+            (" 请继续。", " 请继续。", True),
+            ("\t第一行\n第二行　", "\t第一行\n第二行　", True),
+            ("请继续。", " 请继续。", False),
+            (" 请继续。", "请继续。", False),
+        ):
+            with self.subTest(registered=registered, echoed=echoed):
+                adapter = HarnessSemanticStateAdapter(require_registered_input=True)
+                adapter.prepare_turn("thread", registered, turn_id="turn")
+                adapter.consume_raw_event(_user("thread", "turn", "native-id", echoed))
+                inputs = adapter.snapshot("thread")["workflow_continuity"]["request_continuity"]["inputs"]
+                self.assertEqual(len(inputs), 1)
+                self.assertEqual(inputs[0]["metadata"]["text"], registered)
+                item_id = inputs[0]["metadata"]["provenance"]["item_id"]
+                self.assertEqual(item_id, "native-id" if expected else "")
+
     def test_turn_scope_expires_at_completion_and_cannot_affect_next_turn(self):
         adapter = HarnessSemanticStateAdapter()
         projection = adapter.prepare_turn("thread", "本轮只关注论文", turn_id="t1")

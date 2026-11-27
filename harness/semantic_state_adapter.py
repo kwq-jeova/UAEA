@@ -268,7 +268,7 @@ class HarnessSemanticStateAdapter:
                                 if x.object_id == state.current_input_id), None)
                 origin = request.metadata.get("host_input_origin", {}) if request else {}
                 if (request is None or origin.get("channel") != "registered_user_entry"
-                        or _event_text(event.payload) != request.metadata["text"]
+                        or _registered_input_text(event.payload) != request.metadata["text"]
                         or not state.prepared_input_applied
                         or state.pending_turn_id and event.turn_id != state.pending_turn_id):
                     return None
@@ -1341,6 +1341,24 @@ def _call_identity(event: TrajectoryEvent, item: Mapping[str, Any], result: Mapp
     return str(identity.get("call_id") or item.get("call_id") or item.get("callId")
                or (event.item_id if item.get("type") in {"dynamicToolCall", "commandExecution"}
                    or event.event_type == TOOL_CALL else ""))
+
+
+def _registered_input_text(payload: Mapping[str, Any]) -> str | None:
+    """Read the verbatim user echo; the display-oriented _event_text strips whitespace."""
+    if "item" not in payload:
+        text = payload.get("text")
+    else:
+        item = payload["item"]
+        if not isinstance(item, Mapping) or item.get("type") != "userMessage":
+            return None
+        parts = item.get("content")
+        if not isinstance(parts, list) or len(parts) != 1:
+            return None
+        part = parts[0]
+        if not isinstance(part, Mapping) or part.get("type") != "text":
+            return None
+        text = part.get("text")
+    return text if isinstance(text, str) else None
 
 
 def _event_text(value: Any) -> str:
