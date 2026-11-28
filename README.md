@@ -1,6 +1,12 @@
 # UAEA
 
-UAEA 是运行在本地 N1X 上的长程对话代理控制层：它复用本地 Codex Harness 负责对话与工具执行循环，而由 UAEA Host 统一管住**信息来源、工具权限边界与非权威目标假设（Goal Hypothesis）**。核心设计原则只有一句话：**模型只能提议，运行时负责核验**——模型写了回复或调了工具，不代表语义正确，也不代表自动被系统采纳为长期目标。
+UAEA 是一个与具体算力解耦的**公共长程交互 Runtime 平台**：它复用 Codex Harness 负责工具与对话循环，由 UAEA Host 统一管住**权限边界、信息来源与非权威状态验证**。核心铁律只有一句话：**模型只提议，运行时负责核验**——模型输出回复或调用工具，不代表语义正确，也不代表自动被系统采纳为长期状态。
+
+- **硬件扩展性**：理论上可接入任何符合服务协议与并发/显存护栏的合理算力，包括当前主维护的 **N1X**、并存的 **PC + RTX 5090D**，以及 **Colab 云端显卡** 等。
+- **三大核心研究方向**：
+  - **Goal 预测（当前研究重点）**：基于非权威 Goal Hypothesis 探索长程目标建模与跨会话连续性（现已落地受控研究基线，见下文真实状态）；
+  - **Memory 结构（`Research Reserved`，预留方向）**：保留来源存储资产，暂不开放自动 Memory Admission；
+  - **认知 LoRA 训练（规划中的研究方向，尚未实装）**：待前置 Runtime 与 Goal 评估标尺成熟后再行推进。
 
 ---
 
@@ -64,7 +70,8 @@ uaea status   # 随时查看受保护模型与会话状态
 | **Harness Runtime 基线** | `CLOSED` | 权威边界与失败恢复契约已冻结，无需 fork Codex Core |
 | **Phase-1 语义契约** | `FROZEN` | 子模块锁定 `1f311291`，仅复用其语义对象与边界抽象，不启用旧执行循环 |
 | **Goal Hypothesis (`M1–M5`)** | `M2` 限定存在性 / `M3 PARTIAL` / `M4–M5 UNKNOWN` | 候选修订、保存与跨会话送达已有实例；**Track B (2026-11-27/28)** 进展与 E2 有限诊断边界详见 [研究全景地图](docs/research/research-foundation-map.md) 与 [2026-11 月志](docs/research/CHANGELOG-202611.md) |
-| **Memory 长期记忆** | `Research Reserved` | 保留来源存储资产，不开放自动 Memory Admission |
+| **Memory 长期记忆** | `Research Reserved` | 预留研究方向：保留来源存储资产，不开放自动 Memory Admission |
+| **认知 LoRA 训练** | `Planned`（未实装） | 规划中的研究方向，当前尚未落地实现与训练闭环（现阶段聚焦 Goal 预测研究） |
 
 ---
 
