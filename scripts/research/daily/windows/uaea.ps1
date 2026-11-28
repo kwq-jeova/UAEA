@@ -71,7 +71,7 @@ function Format-Activity($Value) {
 }
 function Write-ModelState($Service) {
     $label = switch ($Service.state) {
-        'ready'    { '在线，可用' }
+        'ready'    { '已就绪，可以开始对话。' }
         'starting' { '启动中' }
         'stopped'  { '离线，已停止' }
         default    { '无法确认是否在线' }
@@ -98,17 +98,27 @@ function Show-Storage($Data) {
     Write-Host '共享硬链接只在最后一个引用被删除时释放空间。永久清理前会重新核算。'
 }
 
-function Confirm-ServiceReady {
+function Get-OrStartModelService {
     $s = Get-ModelState
-    if ($s.state -eq 'stopped') { $s = Invoke-UaeaJson 'launcher_service' @('start') }
+    if ($s.state -eq 'stopped') { return (Invoke-UaeaJson 'launcher_service' @('start')) }
+    return $s
+}
+
+function Confirm-ServiceReady {
+    $s = Get-OrStartModelService
+    $loading = $s.state -eq 'starting'
     $wait = [Diagnostics.Stopwatch]::StartNew()
-    if ($s.state -eq 'starting') { Write-Host 'Guard 正在准备模型，Esc 返回菜单，启动进程继续运行。' }
+    if ($loading) { Write-Host 'Guard 正在准备模型，Esc 返回菜单，启动进程继续运行。' }
     while ($s.state -eq 'starting' -and $wait.Elapsed.TotalMinutes -lt 15) {
         if ([Console]::KeyAvailable -and (Read-MenuKey) -eq 'Escape') { return $false }
         Start-Sleep -Seconds 2
         $s = Get-ModelState
     }
-    if ($s.state -eq 'ready') { return $true }
+    if ($s.state -eq 'ready') {
+        if ($loading) { Write-Host '模型已就绪，正在打开会话。' }
+        return $true
+    }
+    if ($s.state -eq 'starting') { Write-Host '等待就绪已满 15 分钟。返回会话列表可继续查看启动状态。' }
     Write-ModelState $s
     Wait-Menu
     return $false
@@ -270,6 +280,22 @@ function Fit-MenuLine([string]$Text, [int]$Width) {
     return $Text.Substring(0,$elements[$left]) + '...' + $tail
 }
 
+# During startup either a key or a verified change of service state wakes the menu.
+function Read-SessionMenuEvent($Service, [Diagnostics.Stopwatch]$PollClock) {
+    if ($Service.state -eq 'starting') {
+        while ($true) {
+            if ($PollClock.Elapsed.TotalSeconds -ge 2) {
+                $updated = Get-MenuModelState
+                $PollClock.Restart()
+                if ($updated.state -ne 'starting') { return $updated }
+            }
+            if ([Console]::KeyAvailable) { break }
+            Start-Sleep -Milliseconds 120
+        }
+    }
+    return (Read-MenuKey)
+}
+
 function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, $ServiceKeys, $SelectedColor, $KeyColor) {
     $width = [Math]::Max(1, [Math]::Min([Console]::WindowWidth, [Console]::BufferWidth) - 1)
     $height = [Console]::WindowHeight
@@ -289,7 +315,9 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
         [Console]::CursorVisible = $false
         Write-Host "UAEA  |  $Title"
         Write-ModelState $Service
-        Write-Host ''
+        if ($Service.state -eq 'starting') { Write-Host '就绪后会在这里自动提示，可继续浏览会话。' }
+        else { Write-Host '' }
+        $pollClock = [Diagnostics.Stopwatch]::StartNew()
         $panelTop = [Console]::CursorTop
         # Reserve two detail rows, a blank line, and the final prompt line.
         $available = $height - ($panelTop-[Console]::WindowTop) - 4
@@ -336,7 +364,8 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
                 $promptRow = [Console]::CursorTop
                 $firstFrame = $false
             }
-            $key = Read-MenuKey
+            $key = Read-SessionMenuEvent $Service $pollClock
+            if ($key -isnot [string]) { return $key }
             switch ($key) {
                 'UpArrow'   { $Selection.Value = [Math]::Max(0,$index-1) }
                 'DownArrow' { $Selection.Value = [Math]::Max(0,[Math]::Min($Items.Count-1,$index+1)) }
@@ -385,6 +414,10 @@ function Show-Launcher([bool]$Removed) {
         $title = if ($Removed) { '已移除会话' } else { '日常会话' }
         $listKeys = if ($Removed) { $removedKeys } else { $dailyKeys }
         $key = Read-SessionMenu $items ([ref]$index) $service $title $listKeys $serviceKeys $selectedColor $keyColor
+        if ($key -isnot [string]) {
+            $service = $key
+            continue
+        }
         $selected = if ($items.Count) { $items[$index] } else { $null }
         $launch = $null
         try {
@@ -430,7 +463,7 @@ function Show-Launcher([bool]$Removed) {
                 }
                 'I' { if ($Removed -and $selected) { Import-AuditReview $selected; $refresh=$true } }
                 'P' { if ($Removed -and $selected) { Request-Purge $selected; $refresh=$true } }
-                'S' { Write-ModelState (Invoke-UaeaJson 'launcher_service' @('start')); Wait-Menu; $refresh=$true }
+                'S' { $service = Get-OrStartModelService }
                 'T' {
                     if ((Show-ExitOptions -StopFirst) -eq 'Exit') { return }
                     $refresh=$true

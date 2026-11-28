@@ -4,7 +4,7 @@ Daily 由这个目录的 pilot.py 启动，使用主仓库的 Harness Bridge、G
 
 ### Windows PowerShell 日常入口
 
-在此机 Windows PowerShell 输入 `uaea` 打开菜单。用 ↑↓ 选会话，Enter 继续，N 新建，X 从日常列表移除。按 R 或 Tab 打开已移除列表，再按 R 恢复。Esc 返回或退出。G 实时查看模型服务状态，S/T 通过现有 Guard 启停模型，V 查看会话存储；`uaea status`、`uaea list`、`uaea storage` 可以单独运行。浏览不加载模型。用 `/quit` 离开对话后，Enter 或 Esc 回到 PowerShell 并保持模型现状，T 停止模型并退出，M 返回会话列表。停机需输入 Y 确认。
+在此机 Windows PowerShell 输入 `uaea` 打开菜单。用 ↑↓ 选会话，Enter 继续，N 新建，X 从日常列表移除。按 R 或 Tab 打开已移除列表，再按 R 恢复。Esc 返回或退出。G 实时查看模型服务状态，S 启动后列表自动提示就绪，T 通过 Guard 停机，V 查看会话存储；`uaea status`、`uaea list`、`uaea storage` 可以单独运行。浏览不加载模型。用 `/quit` 离开对话后，Enter 或 Esc 回到 PowerShell 并保持模型现状，T 停止模型并退出，M 返回会话列表。停机需输入 Y 确认。
 
 列表的轮数包含中断的运行。「有完成记录」表示存在历史完成标记。Enter 时 Daily 重新核验现场；最新一轮不能续接而较早检查点完整时，可另取新名从该点分支。移除与恢复只改列表可见性。永久删除在已移除列表中按 P，先预览依赖和预计释放量，获准后再输入完整会话名。历史档案只允许逻辑移除。磁盘数字统计 Linux 已分配块，包括已核实归属的封存副本；硬链接跨会话共享时，其空间在最后一个引用释放后才可回收。
 
