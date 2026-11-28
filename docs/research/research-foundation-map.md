@@ -8,7 +8,17 @@ Information boundary checkpoint: 2026-10-05（最新 authority 人工未验收�
 版本维护：[2026-11-10本地Git检查点与验证范围](../implementation/checkpoints/goal-research-checkpoint-20261110.md)。
 
 
-## 最新进度（2026-11-21）
+## 最新进度（2026-11-27–28：Daily 独立恢复 & Track B E2 有限诊断）
+
+| 主题 | 实际观察 | 评价边界与里程碑口径 |
+|---|---|---|
+| **Daily 独立恢复（2026-11-27）** | 3 个已有会话在原目录不可见时，通过独立包（`session_capsule.py`）、真实 Harness `0.170` 与 CPU 测试应答器续接原 Thread，含再次退出恢复共 4 个新轮，重放旧工具调用 **0 次**。 | 3 个检查点均无已保存的 Goal 候选；**非空候选的独立恢复仍待验证**（详情见 [2026-11 月志](CHANGELOG-202611.md)）。 |
+| **Track B Step 1（黄金标注封存）** | 用户裁决后的主标签与先前的盲标结果在 50 条中有 47 条一致，`κ = 0.8877`（见 `gold_seal_manifest.json`，`status = sealed_post_adjudication_calibration`，属裁决后校准，非首轮独立双盲一致率）；封存 `gold_annotations_50.jsonl` 与 `CODEBOOK_v1.1.md`。 | 仅建立标注与离线基线标尺，不自动证明模型或 Goal 增益。 |
+| **Track B Step 2（E2 受控微诊断）** | 冻结清单 `/home/wqkan_wsl/uaea-n1x/research-records/track-b-20261127-v1/FROZEN_MANIFEST.json`（`v1.3`, `11/11`, `28dc4227...`）。`F1-P1`（`1A` 与 `1B` 终版盲审均 `0/4`，且暴露 `e2_scorer.py` `7/7` 假阳性与 `Case-W1` 范例污染）；`diag-8`（`F4-P2` `1B`/`1A@660`、`SC-REV-A/B` `1A@660`）预定 8 格 **7/8** 首次派发即得成品（实发 9 次、保存 8 份经独立双盲 Pass A/B 全过 `8/8` `1/1/1/1`；`Pair 2 Placebo` 首次因 90s 空闲核验超时丢失正文记 `UNKNOWN`，重跑单列；`SC-REV-A` 暴露 `e2_scorer.py` `2/2` 假阴性）。 | **E2 收为有限诊断**：10 道冻结题均完整保留未压缩 `prefix_messages` 且 `Placebo` 与 `ON-oracle` 携带相同 `sources` 摘录（8/10 题含同体裁范例），导致非药理题 `Placebo` 与 `ON-oracle` 双满分组间零分歧，无法辨别纯 Goal 增益。保持 **`M2` 限定存在性、`M3: PARTIAL`、`M4/M5: UNKNOWN`、`Memory: Research Reserved`**。 |
+
+外部原始冻结档案与审计包副本：`/home/wqkan_wsl/uaea-n1x/research-records/track-b-20261127-v1/`（含 `FROZEN_MANIFEST.json` v1.3、`e2_pilot/runs/` 与 `e2_pilot/audit_packets_archive/`）。
+
+## 2026-11-21 阶段记录
 
 | 问题 | 实际观察 | 评价边界 |
 |---|---|---|
