@@ -17,14 +17,16 @@ import h3_context_characterization as context
 
 
 class Context64ExperimentTests(unittest.TestCase):
+    @patch("harness.version_manifest.current_platform", new=lambda: "linux-aarch64")
     def test_default_stays_32k_and_expansion_requires_explicit_opt_in(self):
         self.assertEqual(repl.parse_args(["--profile", "n1x"]).context, 32768)
-        for flags in (["--context", "65536"],
-                      ["--experimental-context-64k"],
-                      ["--context", "65536", "--experimental-context-64k", "--vllm-mode", "managed"]):
-            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()):
+        for flags, reason in ((["--context", "65536"], "65536 requires"),
+                              (["--experimental-context-64k"], "requires --context 65536"),
+                              (["--context", "65536", "--experimental-context-64k", "--vllm-mode", "managed"], "Managed H3 keeps")):
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()) as err:
                 with self.assertRaises(SystemExit):
                     repl.parse_args(["--profile", "n1x", *flags])
+                self.assertIn(reason, err.getvalue())
         args = repl.parse_args(["--profile", "n1x", "--context", "65536",
             "--experimental-context-64k", "--base-url", "http://127.0.0.1:8003",
             "--model", "nemotron-bolt-n1x"])

@@ -45,6 +45,7 @@ class N1XHarnessStartupTests(TestCase):
                     "bwrap_sha256": hashlib.sha256(b"expected").hexdigest(),
                 })
 
+    @patch("harness.version_manifest.current_platform", new=lambda: "linux-aarch64")
     def test_n1x_profile_and_legacy_h3_defaults(self):
         n1x = repl.parse_args(["--profile", "n1x"])
         self.assertEqual((n1x.context, n1x.base_url, n1x.vllm_mode),
@@ -58,13 +59,16 @@ class N1XHarnessStartupTests(TestCase):
                          (32768, "http://127.0.0.1:8002", "managed"))
         self.assertEqual(h3.model, context.DEFAULT_MODEL)
 
+    @patch("harness.version_manifest.current_platform", new=lambda: "linux-aarch64")
     def test_n1x_rejects_managed_or_frozen_endpoint(self):
-        for flags in (["--vllm-mode", "managed"], ["--context", "8192"],
-                      ["--base-url", "http://127.0.0.1:8001"],
-                      ["--generation-diagnostics"]):
-            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()):
+        for flags, reason in ((["--vllm-mode", "managed"], "Managed H3 keeps"),
+                              (["--context", "8192"], "invalid choice"),
+                              (["--base-url", "http://127.0.0.1:8001"], "excluding frozen 8001"),
+                              (["--generation-diagnostics"], "require a managed service")):
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()) as err:
                 with self.assertRaises(SystemExit):
                     repl.parse_args(["--profile", "n1x", *flags])
+                self.assertIn(reason, err.getvalue())
 
     def test_external_health_rejects_wrong_model_and_oversized_context(self):
         for data in ({"data": [{"id": "wrong"}]},
@@ -75,6 +79,7 @@ class N1XHarnessStartupTests(TestCase):
                     with self.assertRaises(RuntimeError):
                         context.wait_for_external_health("http://127.0.0.1:8000", "actual", 32768, 2)
 
+    @patch("harness.version_manifest.current_platform", new=lambda: "linux-aarch64")
     def test_external_exit_and_failure_never_start_or_stop_service(self):
         for fail in (False, True):
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:

@@ -1,0 +1,25 @@
+{
+  "codex": {
+    "tag": "rust-v0.170.0",
+    "commit": "29eb79e9866b3262a777fdf8195c1b9e63684c91",
+    "target": "x86_64-unknown-linux-musl",
+    "archives": {
+      "codex-package-x86_64-unknown-linux-musl.tar.zst": "e2f9a148c8623338400d282e233a7a82024b4bf73803c400c3faf7a8415ddcab",
+      "codex-package-x86_64-unknown-linux-musl.tar.gz": "a77ff87be7ba809d715728270a78f5ce3527dc07529416d1ef8929b90b8475eb"
+    },
+    "files": {
+      "codex-package.json": "ef16f0ce67091854d24a5858937bcdfd90c93e6f662597bcdd8ea701c2a14f6c",
+      "bin/codex": "880819aab735adcf16f36cd628940b9f1e652a36c01d10a5d32f83cc84902971",
+      "bin/codex-exec-server": "4cb5c1c1fcfe4cd28450a9f559dc23c17b7e29dd1ce21fdd4dfb380a32a7605c",
+      "codex-resources/bwrap": "15fd5f2673d2e1c2f80e34e5108462fd014f5e8bbc7b0731f1ab23d1ff1ac140",
+      "codex-path/rg": "e62198eb19b136b88c330af83647b5a962cb99b6b1f066758568f12de1974849"
+    }
+  },
+  "phase1": {"gitlink": "1f311291df027baceca40779643e5107b9eb6fb3", "archive_sha256": "d907d972defb0d8415c7674194454ec19190b665ef43c8a24606f9ed09ad3461"},
+  "bolt": {
+    "repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB",
+    "revision": "cf2effc5c4b794ee9fb8d34eab3d1d65ce64142f",
+    "ultra_v3_reasoning_parser.py": "14e03de50a523c1b6b4542c22d38ec11cadc515a95752e5a4c8246967f620857",
+    "reference_versions": {"vllm": "0.32.0", "torch": "2.13.0", "flashinfer-python": "0.7.0.post1", "b12x": "1.5.1"}
+  }
+}

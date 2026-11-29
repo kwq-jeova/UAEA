@@ -20,15 +20,18 @@ class ContinuityApp(ProposalApp):
         try:return super()._handle_tool_call(message)
         finally:self.goals.native_call=None
 
-def app_for(store,out,workspace,base_url='http://127.0.0.1:8003',timeout=420):
+def app_for(store,out,workspace,base_url='http://127.0.0.1:8003',timeout=420, *,
+            model='nemotron-bolt-n1x', codex=None, research_isolation=False,
+            bridge_factory=None, research_package=None):
     ad=build_adapter(out/'adapter')
     binding=next(x for x in ad.bindings if x.capability=='document.read_section')
     adapter=ProposalAdapter(ad.registry,[binding],max_output_chars=12000)
     home=out/'codex-home'
-    write_config(home,base_url,65536,model='nemotron-bolt-n1x',n1x=True)
-    return ContinuityApp(continuity=store,codex=DEFAULT_CODEX_BIN,codex_home=home,
+    write_config(home,base_url,65536,model=model,n1x=not research_isolation,research_isolation=research_isolation)
+    return ContinuityApp(continuity=store,codex=codex or DEFAULT_CODEX_BIN,codex_home=home,
         workspace=workspace,base_url=base_url,adapter=adapter,events_path=out/'app-server-events.jsonl',
-        stderr_path=out/'stderr.log',turn_timeout=timeout,model='nemotron-bolt-n1x',
+        stderr_path=out/'stderr.log',turn_timeout=timeout,model=model,
+        bridge_factory=bridge_factory,research_package=research_package,
         reasoning_effort='none',execution_contract='shared',goal_mode='shadow',
         goal_projection='optional',input_actor='test_driver')
 

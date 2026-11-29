@@ -1,0 +1,13 @@
+{
+  "hot_root": "/content/uaea_work",
+  "base_url": "http://127.0.0.1:8100",
+  "model": "bolt-goal-g4",
+  "context": 65536,
+  "projection_override": "features.untrusted_as_tool_output=false",
+  "requests_per_turn": 6,
+  "output_tokens": 2048,
+  "turn_timeout_seconds": 420,
+  "minimum_free_vram_mib": 4096,
+  "minimum_available_ram_mib": 8192,
+  "gpu_memory_utilization": 0.80
+}

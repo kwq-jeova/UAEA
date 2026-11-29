@@ -310,8 +310,12 @@ class InteractiveAppServer:
         goal_mode: str = "off",
         goal_projection: str = "optional",
         input_actor: str = "operator",
+        bridge_factory=None,
+        research_package: dict | None = None,
     ) -> None:
         self.codex = codex
+        self.bridge_factory = bridge_factory
+        self.research_package = research_package
         self.codex_home = codex_home
         import tomllib
         config_path = codex_home / "config.toml"
@@ -378,9 +382,15 @@ class InteractiveAppServer:
         # source-tagged XML so a later process can identify the previous
         # publication without a second persistent Host store.
         context_args = []
-        if current_platform() == "linux-aarch64" and provenance["reported_version"] == "codex-cli 0.170.0":
+        if self.research_package is not None:
+            if provenance["reported_version"] != "codex-cli 0.170.0":
+                raise RuntimeError("Unsupported source-tagged research Harness")
+            provenance["research_package"] = self.research_package
+        if (current_platform() == "linux-aarch64" or self.research_package is not None) and provenance["reported_version"] == "codex-cli 0.170.0":
             context_args = ["-c", "features.untrusted_as_tool_output=false"]
             provenance["untrusted_as_tool_output"] = False
+            if self.research_package is not None:
+                provenance["startup_cli_overrides"] = context_args.copy()
         self.events_path.parent.mkdir(parents=True, exist_ok=True)
         with self.events_path.with_name("harness-versions.jsonl").open("a", encoding="utf-8") as journal:
             journal.write(json_line(provenance) + "\n")
@@ -401,7 +411,7 @@ class InteractiveAppServer:
         except OSError as exc:
             print(f"[AUDIT] shadow journal unavailable: {type(exc).__name__}", flush=True)
         self._write_run_manifest()
-        self._history_bridge = ProviderHistoryBridge(
+        self._history_bridge = (self.bridge_factory or ProviderHistoryBridge)(
             self.base_url,
             journal_path=self.events_path.with_name("provider-history-decisions.jsonl"),
             timeout=self.turn_timeout,
