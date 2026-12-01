@@ -1,0 +1,719 @@
+"""Deterministic non-authoritative Goal lifecycle, projection gate & read-only telemetry.
+
+Non-Engine contract (Path A):
+- Pure structural fields and monotonic integer counters only.
+- Zero Bayesian/S1/probabilistic scorers, zero semantic similarity, zero silent fallbacks.
+- Never mutates immutable journal history, never touches ActiveGoal, never rewrites summaries.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import dataclass
+import hashlib
+import json
+import re
+from typing import Any
+
+from harness.goal_integration import digest
+from research.goal_hypothesis import candidate_head
+
+PROJECTION_MODES = ("off", "shadow_capture", "guarded_projection")
+HORIZONS = ("open", "turn", "artifact")
+HORIZON_ALIASES = {
+    None: "open",
+    "": "open",
+    "open": "open",
+    "d": "open",
+    "turn": "turn",
+    "turn(t)": "turn",
+    "x": "turn",
+    "artifact": "artifact",
+    "artifact(t-1)": "artifact",
+    "r": "artifact",
+}
+LIFECYCLE_ACTIONS = ("pause", "withdraw", "reaffirm", "set_horizon")
+INCOMPLETE_OUTCOME_CLASSIFICATIONS = frozenset({
+    "task_incomplete",
+    "budget_stop",
+    "external_interrupt",
+    "external_web_outage",
+    "execution_failure",
+    "resource_stop",
+    "stage_answer",
+    "unknown",
+})
+
+
+def normalize_horizon(value: Any) -> str:
+    """Normalize explicit horizon token; fail-closed on unknown values."""
+    if value is None:
+        return "open"
+    if not isinstance(value, str):
+        raise ValueError(f"Invalid horizon type: {type(value).__name__}")
+    key = value.strip().casefold()
+    if key in HORIZON_ALIASES:
+        return HORIZON_ALIASES[key]
+    raise ValueError(f"Unsupported horizon: {value!r}")
+
+
+def validate_projection_mode(mode: str) -> str:
+    if not isinstance(mode, str) or mode not in PROJECTION_MODES:
+        raise ValueError(f"Unsupported goal projection mode: {mode!r}")
+    return mode
+
+
+@dataclass(frozen=True)
+class GuardedProjectionPolicy:
+    """Explicit deterministic projection gate thresholds (zero probabilistic scoring)."""
+    mode: str = "shadow_capture"
+    max_unconfirmed_age_turns: int = 4
+    max_unconfirmed_compactions: int = 1
+    include_paused_notice: bool = False
+
+    def __post_init__(self) -> None:
+        validate_projection_mode(self.mode)
+        if type(self.max_unconfirmed_age_turns) is not int or self.max_unconfirmed_age_turns < 0:
+            raise ValueError("max_unconfirmed_age_turns must be a non-negative integer")
+        if type(self.max_unconfirmed_compactions) is not int or self.max_unconfirmed_compactions < 1:
+            raise ValueError("max_unconfirmed_compactions must be an integer >= 1")
+        if type(self.include_paused_notice) is not bool:
+            raise ValueError("include_paused_notice must be bool")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode,
+            "max_unconfirmed_age_turns": self.max_unconfirmed_age_turns,
+            "max_unconfirmed_compactions": self.max_unconfirmed_compactions,
+            "include_paused_notice": self.include_paused_notice,
+        }
+
+
+def prior_turn_incomplete_reason(prior_entry_outcome: dict[str, Any] | None) -> str | None:
+    """Return explicit fail-closed reason if previous turn ended in non-complete state."""
+    if not prior_entry_outcome:
+        return None
+    if not isinstance(prior_entry_outcome, dict):
+        return "prior_turn_incomplete:invalid_outcome_record"
+    cls = str(prior_entry_outcome.get("classification") or "unknown")
+    advance = prior_entry_outcome.get("advance_allowed")
+    delivered = prior_entry_outcome.get("delivery_complete")
+    if advance is False or delivered is False or cls in INCOMPLETE_OUTCOME_CLASSIFICATIONS:
+        return f"prior_turn_incomplete:{cls}"
+    return None
+
+
+def evaluate_candidates(
+    store: Any,
+    thread_id: str,
+    *,
+    policy: GuardedProjectionPolicy,
+    budget: int = 4200,
+    compact: bool = False,
+    prior_entry_outcome: dict[str, Any] | None = None,
+    current_turn: int | None = None,
+    current_compactions: int | None = None,
+    native_fallback: Any = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Evaluate L1-L4 deterministic lifecycle & 3-mode Projection gate.
+
+    Returns (guarded_dossier, evaluation_telemetry).
+    Never mutates store or historical journal entries.
+    """
+    turn_idx = store.current_turn_index(thread_id) if current_turn is None else int(current_turn)
+    comp_idx = store.current_compaction_count(thread_id) if current_compactions is None else int(current_compactions)
+
+    turn_suppressions: list[str] = []
+    if policy.mode == "off":
+        turn_suppressions.append("mode_off")
+    elif policy.mode == "shadow_capture":
+        turn_suppressions.append("mode_shadow_capture_no_projection")
+    if compact:
+        turn_suppressions.append("native_compaction_request")
+    inc_reason = prior_turn_incomplete_reason(prior_entry_outcome)
+    if inc_reason:
+        turn_suppressions.append(inc_reason)
+
+    raw_heads = store.heads(thread_id)
+    chosen = list(reversed(raw_heads))  # latest first; no semantic preference inferred
+
+    projected_records: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    projected_meta: list[dict[str, Any]] = []
+    suppressed_meta: list[dict[str, Any]] = []
+    paused_notices: list[dict[str, Any]] = []
+
+    for rec in chosen:
+        cid = rec["object_id"]
+        meta = store.candidate_lifecycle_meta(cid, current_turn=turn_idx, current_compactions=comp_idx)
+        horizon = meta["horizon"]
+        created_turn = meta["created_turn"]
+        last_reaffirmed_turn = meta["last_reaffirmed_turn"]
+        age_turns = meta["age_turns"]
+        compactions_crossed = meta["compactions_crossed"]
+        op_status = meta["operator_status"]
+
+        # Verify all required input sources fail-closed
+        req_inputs = [rec["metadata"]["input_id"]] + list(rec["metadata"].get("asserted_support_input_ids", []))
+        src_statuses = {
+            iid: store.source_status(iid, native_fallback=native_fallback)
+            for iid in dict.fromkeys(req_inputs)
+        }
+        sources_verified = all(v == "original_native_prefix_verified" for v in src_statuses.values())
+
+        suppression_reasons: list[str] = []
+        paused_flag = False
+        needs_reaffirm = False
+
+        # Deterministic L1 -> L2 -> L3 resolution
+        if rec.get("status") == "withdrawn" or op_status == "withdrawn":
+            eff_status = "withdrawn"
+            suppression_reasons.append("status_withdrawn")
+        elif horizon == "artifact":
+            eff_status = "artifact_excluded"
+            suppression_reasons.append("horizon_artifact_excluded")
+        elif horizon == "turn" and turn_idx > last_reaffirmed_turn:
+            eff_status = "expired_turn"
+            suppression_reasons.append("horizon_turn_expired")
+        elif op_status == "paused":
+            eff_status = "paused"
+            paused_flag = True
+            suppression_reasons.append("status_paused_non_active")
+        else:
+            aged_reasons: list[str] = []
+            if horizon == "open":
+                if age_turns > policy.max_unconfirmed_age_turns:
+                    aged_reasons.append(f"unconfirmed_aged_turns:{age_turns}>{policy.max_unconfirmed_age_turns}")
+                if compactions_crossed >= policy.max_unconfirmed_compactions:
+                    aged_reasons.append(
+                        f"unconfirmed_aged_compactions:{compactions_crossed}>={policy.max_unconfirmed_compactions}"
+                    )
+            if aged_reasons:
+                eff_status = "unconfirmed_aged"
+                needs_reaffirm = True
+                suppression_reasons.extend(aged_reasons)
+            else:
+                eff_status = "active_candidate"
+
+        if eff_status == "active_candidate" and not sources_verified:
+            suppression_reasons.append("source_verification_failed_fail_closed")
+
+        entry_summary = {
+            "candidate_id": cid,
+            "horizon": horizon,
+            "horizon_source": meta.get("horizon_source", "default_legacy_open"),
+            "status": eff_status,
+            "created_turn": created_turn,
+            "last_reaffirmed_turn": last_reaffirmed_turn,
+            "age_turns": age_turns,
+            "compactions_crossed": compactions_crossed,
+            "sources_verified": sources_verified,
+            "source_statuses": src_statuses,
+            "paused_do_not_resume": paused_flag,
+            "needs_operator_reaffirmation": needs_reaffirm,
+            "suppression_reasons": list(suppression_reasons),
+        }
+
+        if eff_status == "paused" and policy.include_paused_notice:
+            paused_notices.append({
+                "candidate_id": cid,
+                "status": "paused",
+                "paused_do_not_resume": True,
+                "hypothesis": rec["metadata"]["hypothesis"]["hypothesis"],
+                "note": "Explicitly paused by operator; DO NOT resume unless operator reopens.",
+            })
+
+        if not turn_suppressions and not suppression_reasons and len(projected_records) < 3:
+            projected_records.append((rec, entry_summary))
+            projected_meta.append(entry_summary)
+        else:
+            all_reasons = list(turn_suppressions) + list(suppression_reasons)
+            if not turn_suppressions and not suppression_reasons and len(projected_records) >= 3:
+                all_reasons.append("head_slot_cap_3")
+            suppressed_entry = {**entry_summary, "suppression_reasons": all_reasons}
+            suppressed_meta.append(suppressed_entry)
+
+    # Build bounded dossier strictly preserving all non-authority invariants
+    dossier: dict[str, Any] = {
+        "interpretations_only": True,
+        "semantic_correctness": "not_established",
+        "is_source_evidence": False,
+        "versions_immutable": True,
+        "active_goal_adoption_disabled": True,
+        "active_goal_id": "",
+        "goal_is_not_authorization": True,
+        "restored_history_is_not_new_observation": True,
+        "projection_mode": policy.mode,
+        "current_thread_id": thread_id,
+        "heads": [],
+        "history": [],
+        "sources": [],
+        "omitted_heads": 0,
+        "omitted_history": 0,
+        "omitted_sources": 0,
+    }
+    if not turn_suppressions and policy.include_paused_notice and paused_notices:
+        dossier["paused_non_active_notices"] = deepcopy(paused_notices)
+
+    for rec, meta_info in projected_records:
+        h = candidate_head(rec)
+        root = store.families[rec["object_id"]]
+        h.update(
+            origin_thread=rec["metadata"]["thread_id"],
+            scope_binding=store.bindings[root],
+            current_interpretation_applicable=True,
+            horizon=meta_info["horizon"],
+            lifecycle_status=meta_info["status"],
+            created_turn=meta_info["created_turn"],
+            last_reaffirmed_turn=meta_info["last_reaffirmed_turn"],
+            age_turns=meta_info["age_turns"],
+            compactions_crossed=meta_info["compactions_crossed"],
+        )
+        dossier["heads"].append(h)
+
+    dossier["omitted_heads"] = max(0, len(raw_heads) - len(dossier["heads"]))
+    selected = {h["candidate_id"] for h in dossier["heads"]}
+    required: list[str] = []
+    for cid in sorted(selected):
+        chain = cid
+        while chain:
+            r = store.versions[chain]
+            m = r["metadata"]
+            for iid in [m["input_id"]] + m["asserted_support_input_ids"]:
+                if iid not in required:
+                    required.append(iid)
+            if chain != cid:
+                dossier["history"].append({
+                    "candidate_id": chain,
+                    "current": False,
+                    "candidate_sha256": digest(r),
+                    "hypothesis": m["hypothesis"]["hypothesis"],
+                })
+            chain = m["previous_candidate_id"]
+
+    for iid in required:
+        r = store.inputs[iid]
+        text = r["metadata"]["text"]
+        dossier["sources"].append({
+            "input_id": iid,
+            "origin_thread": r["metadata"]["provenance"]["thread_id"],
+            "text": text[:600],
+            "text_complete": len(text) <= 600,
+            "sha256": r["metadata"]["raw_text_sha256"],
+            "source_status": store.source_status(iid, native_fallback=native_fallback),
+            "CURRENT_requires_current_registered_request": True,
+        })
+
+    while len(json.dumps(dossier, ensure_ascii=False)) > budget:
+        if dossier["history"]:
+            dossier["history"].pop()
+            dossier["omitted_history"] += 1
+        elif dossier["sources"]:
+            dossier["sources"].pop()
+            dossier["omitted_sources"] += 1
+        elif dossier.get("paused_non_active_notices"):
+            dossier["paused_non_active_notices"].pop()
+        elif dossier["heads"]:
+            dropped = dossier["heads"].pop()
+            dossier["omitted_heads"] += 1
+            dropped_id = dropped["candidate_id"]
+            for idx, pm in enumerate(projected_meta):
+                if pm["candidate_id"] == dropped_id:
+                    suppressed_meta.append({**pm, "suppression_reasons": ["budget_evicted"]})
+                    projected_meta.pop(idx)
+                    break
+        else:
+            raise ValueError("Continuity view cannot fit mandatory identity budget")
+
+    effective_wire_arm = (
+        "on"
+        if (policy.mode == "guarded_projection" and not turn_suppressions and bool(dossier["heads"]))
+        else "off"
+    )
+    if not turn_suppressions and policy.mode == "guarded_projection" and not dossier["heads"]:
+        turn_suppressions.append("no_eligible_active_candidates")
+
+    telemetry = {
+        "schema": "uaea.goal_projection_telemetry.v1",
+        "projection_mode": policy.mode,
+        "policy": policy.to_dict(),
+        "effective_wire_arm": effective_wire_arm,
+        "compact": bool(compact),
+        "turn_index": turn_idx,
+        "compactions_total": comp_idx,
+        "prior_entry_outcome": (
+            {
+                "classification": prior_entry_outcome.get("classification"),
+                "advance_allowed": prior_entry_outcome.get("advance_allowed"),
+                "delivery_complete": prior_entry_outcome.get("delivery_complete"),
+            }
+            if isinstance(prior_entry_outcome, dict)
+            else None
+        ),
+        "turn_suppression_reasons": list(turn_suppressions),
+        "projected_heads": projected_meta,
+        "suppressed_heads": suppressed_meta,
+        "event_counts": store.event_counts(thread_id),
+        "invariants": {
+            "active_goal_adoption_disabled": True,
+            "active_goal_id": "",
+            "goal_is_not_authorization": True,
+            "interpretations_only": True,
+        },
+    }
+    return dossier, telemetry
+
+
+_GOAL_CMD_RE = re.compile(r"^\s*/goal(?:\s+(?P<rest>.*))?$", re.S)
+
+
+def parse_goal_operator_command(text: str) -> tuple[str, dict[str, Any]] | None:
+    """Explicit L4 operator terminal control parser (isomorphic to /web on|off).
+
+    Returns None if text is not a /goal command.
+    Returns (action, payload) on valid command, or ('error', {'message': ...}) fail-closed.
+    Never guesses intent from natural language and never fabricates dialogue history.
+    """
+    if not isinstance(text, str):
+        return None
+    m = _GOAL_CMD_RE.match(text)
+    if not m:
+        return None
+    rest = (m.group("rest") or "").strip()
+    if not rest:
+        return ("error", {"message": "用法：/goal status | /goal mode <off|shadow_capture|guarded_projection> | /goal <pause|withdraw|reaffirm> <candidate_id> [原因] | /goal horizon <candidate_id> <open|turn|artifact> [原因]"})
+    parts = rest.split(None, 2)
+    sub = parts[0].casefold()
+    if sub == "status":
+        if len(parts) > 1:
+            return ("error", {"message": "/goal status 不接受额外参数；命令未执行。"})
+        return ("status", {})
+    if sub == "mode":
+        if len(parts) != 2 or parts[1].casefold() not in PROJECTION_MODES:
+            return ("error", {"message": f"/goal mode 仅支持 {' | '.join(PROJECTION_MODES)}；命令未执行。"})
+        return ("set_mode", {"mode": parts[1].casefold()})
+    if sub in ("pause", "withdraw", "reaffirm"):
+        if len(parts) < 2 or not parts[1].strip():
+            return ("error", {"message": f"/goal {sub} 需要明确的 <candidate_id>；命令未执行。"})
+        cid = parts[1].strip()
+        basis = parts[2].strip() if len(parts) == 3 and parts[2].strip() else f"explicit operator /goal {sub}"
+        return (sub, {"candidate_id": cid, "basis": basis})
+    if sub == "horizon":
+        hparts = rest.split(None, 3)
+        if len(hparts) < 3:
+            return ("error", {"message": "/goal horizon 需要 <candidate_id> <open|turn|artifact> [原因]；命令未执行。"})
+        cid = hparts[1].strip()
+        try:
+            hz = normalize_horizon(hparts[2])
+        except ValueError:
+            return ("error", {"message": "/goal horizon 仅支持 open | turn | artifact；命令未执行。"})
+        basis = hparts[3].strip() if len(hparts) == 4 and hparts[3].strip() else f"explicit operator /goal horizon {hz}"
+        return ("set_horizon", {"candidate_id": cid, "horizon": hz, "basis": basis})
+    return ("error", {"message": f"未知 /goal 子命令：{sub}。仅支持 status | mode | pause | withdraw | reaffirm | horizon。"})
+
+
+CODEX_COMPACTION_HANDOFF_PREFIX = (
+    "Another language model started to solve this problem and produced a summary of its thinking process."
+)
+
+
+def evaluate_lifecycle(
+    store: Any,
+    thread_id: str,
+    *,
+    policy: GuardedProjectionPolicy | None = None,
+    current_turn: int | None = None,
+    current_compactions: int | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Formally evaluate L1-L3 lifecycle status for every visible candidate (heads & superseded)."""
+    pol = policy or GuardedProjectionPolicy(mode="guarded_projection")
+    t_idx = store.current_turn_index(thread_id) if current_turn is None else int(current_turn)
+    c_idx = store.current_compaction_count(thread_id) if current_compactions is None else int(current_compactions)
+    head_ids = {r["object_id"] for r in store.heads(thread_id)}
+    result: dict[str, dict[str, Any]] = {}
+    for rec in store.visible(thread_id):
+        cid = rec["object_id"]
+        meta = store.candidate_lifecycle_meta(cid, current_turn=t_idx, current_compactions=c_idx)
+        horizon = meta["horizon"]
+        horizon_source = meta.get("horizon_source", "default_legacy_open")
+        op_status = meta["operator_status"]
+        age_turns = meta["age_turns"]
+        comp_crossed = meta["compactions_crossed"]
+        last_reaf = meta["last_reaffirmed_turn"]
+        is_head = cid in head_ids
+
+        if rec.get("status") == "withdrawn" or op_status == "withdrawn":
+            eff_status = "withdrawn"
+        elif not is_head:
+            eff_status = "superseded"
+        elif horizon == "artifact":
+            eff_status = "artifact_excluded"
+        elif horizon == "turn" and t_idx > last_reaf:
+            eff_status = "expired_turn"
+        elif op_status == "paused":
+            eff_status = "paused"
+        elif horizon == "open" and (
+            age_turns > pol.max_unconfirmed_age_turns
+            or comp_crossed >= pol.max_unconfirmed_compactions
+        ):
+            eff_status = "unconfirmed_aged"
+        else:
+            eff_status = "active_candidate"
+
+        result[cid] = {
+            "candidate_id": cid,
+            "is_head": is_head,
+            "horizon": horizon,
+            "horizon_source": horizon_source,
+            "status": eff_status,
+            "created_turn": meta["created_turn"],
+            "last_reaffirmed_turn": last_reaf,
+            "age_turns": age_turns,
+            "compactions_crossed": comp_crossed,
+        }
+    return result
+
+
+def extract_raw_compaction_summary(
+    native_rows: list[dict[str, Any]],
+    thread_id: str,
+    *,
+    turn_id: str | None = None,
+    item_id: str | None = None,
+) -> tuple[str | None, str | None]:
+    """Extract verbatim compaction summary strictly bound to (thread_id, turn_id, item_id).
+    Never falls back to an older compaction event when the current event has no summary.
+    """
+    for idx in range(len(native_rows) - 1, -1, -1):
+        row = native_rows[idx]
+        msg = row.get("message") or {}
+        if msg.get("method") != "item/completed":
+            continue
+        params = msg.get("params") or {}
+        if params.get("threadId") != thread_id:
+            continue
+        item = params.get("item") or {}
+        if item.get("type") != "contextCompaction":
+            continue
+        if turn_id is not None and params.get("turnId") != turn_id:
+            continue
+        if item_id is not None and item.get("id") != item_id:
+            continue
+        for key in ("summary", "text", "encrypted_content"):
+            val = item.get(key)
+            if isinstance(val, str) and val.strip():
+                return val, f"native[{idx}].item.{key}"
+        content = item.get("content")
+        if isinstance(content, list):
+            chunks = [c.get("text", "") for c in content if isinstance(c, dict) and isinstance(c.get("text"), str)]
+            joined = "".join(chunks)
+            if joined.strip():
+                return joined, f"native[{idx}].item.content"
+        elif isinstance(content, str) and content.strip():
+            return content, f"native[{idx}].item.content"
+        # Matched the exact target compaction event and it carries no inline summary text: stop immediately.
+        if turn_id is not None or item_id is not None:
+            return None, None
+    return None, None
+
+
+def extract_compaction_summary_from_outbound(
+    request: dict[str, Any],
+    *,
+    already_seen_hashes: set[str] | frozenset[str] | tuple[str, ...] = (),
+) -> tuple[str | None, str | None]:
+    """Two-pass unambiguous extraction of genuine native compaction summary from outbound input[].
+    Pass 1: Scan ALL items for typed compaction items (type == 'compaction') first; typed items
+            ALWAYS take precedence over prefix-matched user/developer messages.
+    Pass 2: Only when Pass 1 finds zero typed compaction items in input[], scan for messages
+            starting verbatim with CODEX_COMPACTION_HANDOFF_PREFIX.
+    Ambiguity guard: if >1 distinct unseen matches exist in the winning pass, return
+            (None, 'ambiguous_summary_source') so callers record UNKNOWN rather than guessing.
+    """
+    seen = set(already_seen_hashes)
+    items = request.get("input", [])
+    if not isinstance(items, list):
+        return None, None
+
+    # Pass 1: typed compaction items across the entire input list
+    typed_any = False
+    typed_unseen: list[tuple[str, str]] = []
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict) or item.get("type") != "compaction":
+            continue
+        typed_any = True
+        for key in ("summary", "text", "content"):
+            val = item.get(key)
+            if isinstance(val, str) and val.strip():
+                sha = hashlib.sha256(val.encode("utf-8")).hexdigest()
+                if sha not in seen:
+                    typed_unseen.append((val, f"input[{idx}]"))
+                break
+    if typed_any:
+        if len(typed_unseen) == 1:
+            return typed_unseen[0]
+        if len(typed_unseen) > 1:
+            return None, "ambiguous_summary_source"
+        return None, None
+
+    # Pass 2: exact Codex handoff prefix fallback (only when zero typed compaction items exist)
+    prefix_unseen: list[tuple[str, str]] = []
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict) or item.get("role") not in ("user", "developer"):
+            continue
+        content = item.get("content")
+        if isinstance(content, list):
+            text = "".join(p.get("text", "") for p in content if isinstance(p, dict) and isinstance(p.get("text"), str))
+        elif isinstance(content, str):
+            text = content
+        else:
+            text = ""
+        if text.lstrip().startswith(CODEX_COMPACTION_HANDOFF_PREFIX):
+            sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            if sha not in seen:
+                prefix_unseen.append((text, f"input[{idx}]"))
+    if len(prefix_unseen) == 1:
+        return prefix_unseen[0]
+    if len(prefix_unseen) > 1:
+        return None, "ambiguous_summary_source"
+    return None, None
+
+
+def _snapshot_pre_compaction_candidates(
+    store: Any,
+    thread_id: str,
+    *,
+    policy: GuardedProjectionPolicy | None = None,
+    turn_index: int | None = None,
+    compactions_before: int | None = None,
+) -> tuple[int, int, list[dict[str, Any]], list[dict[str, Any]]]:
+    t_idx = store.current_turn_index(thread_id) if turn_index is None else int(turn_index)
+    c_idx = store.current_compaction_count(thread_id) if compactions_before is None else int(compactions_before)
+    evaluated = evaluate_lifecycle(store, thread_id, policy=policy, current_turn=t_idx, current_compactions=c_idx)
+    pre_heads: list[dict[str, Any]] = []
+    non_active_watch: list[dict[str, Any]] = []
+    for r in store.visible(thread_id):
+        cid = r["object_id"]
+        ev = evaluated[cid]
+        quote = (r.get("metadata", {}).get("proposal") or {}).get("quote") or ""
+        hyp = (r.get("metadata", {}).get("hypothesis") or {}).get("hypothesis") or ""
+        snap = {**ev, "hypothesis": hyp, "quote": quote}
+        if ev["is_head"]:
+            pre_heads.append(snap)
+        if ev["status"] in ("paused", "withdrawn", "superseded"):
+            non_active_watch.append(snap)
+    return t_idx, c_idx, pre_heads, non_active_watch
+
+
+def build_pending_compaction_record(
+    store: Any,
+    thread_id: str,
+    *,
+    turn_id: str | None = None,
+    item_id: str | None = None,
+    policy: GuardedProjectionPolicy | None = None,
+    turn_index: int | None = None,
+    compactions_before: int | None = None,
+) -> dict[str, Any]:
+    """Phase 1 read-only compaction witness written when contextCompaction completes before outbound pairing."""
+    t_idx, c_idx, pre_heads, non_active_watch = _snapshot_pre_compaction_candidates(
+        store, thread_id, policy=policy, turn_index=turn_index, compactions_before=compactions_before,
+    )
+    ordinal = c_idx + 1
+    compaction_id = f"{thread_id}:{turn_id or '-'}:{item_id or '-'}:c{ordinal}"
+    return {
+        "schema": "uaea.compaction_paired_audit.v2",
+        "compaction_id": compaction_id,
+        "pairing_status": "pending_pairing",
+        "thread_id": thread_id,
+        "turn_id": turn_id,
+        "item_id": item_id,
+        "turn_index": t_idx,
+        "compaction_ordinal": ordinal,
+        "pre_compaction_heads": pre_heads,
+        "non_active_watch_candidates": non_active_watch,
+        "raw_compaction_summary": None,
+        "compaction_summary_bytes": None,
+        "compaction_summary_sha256": None,
+        "summary_source_location": None,
+        "summary_unmodified": None,
+        "mechanical_flags": {
+            "paused_or_superseded_present_before_compaction": bool(non_active_watch),
+            "summary_mentions_paused_or_superseded": "UNKNOWN",
+            "matched_paused_or_superseded_ids": [],
+        },
+        "post_compaction_first_outbound": None,
+    }
+
+
+def finalize_paired_compaction_record(
+    pending_record: dict[str, Any],
+    *,
+    raw_summary: str | None,
+    summary_source_location: str | None,
+    outbound_info: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Phase 2 pairing completion: either exact verified summary or explicit UNKNOWN (never 0-byte fake success)."""
+    rec = deepcopy(pending_record)
+    non_active_watch = rec.get("non_active_watch_candidates") or []
+    rec["post_compaction_first_outbound"] = outbound_info
+    if isinstance(raw_summary, str) and raw_summary.strip():
+        summary_bytes = raw_summary.encode("utf-8")
+        matched_ids: list[str] = []
+        for item in non_active_watch:
+            needles = [item["candidate_id"]]
+            if isinstance(item.get("quote"), str) and len(item["quote"].strip()) >= 4:
+                needles.append(item["quote"].strip())
+            if isinstance(item.get("hypothesis"), str) and len(item["hypothesis"].strip()) >= 4:
+                needles.append(item["hypothesis"].strip())
+            if any(n in raw_summary for n in needles):
+                matched_ids.append(item["candidate_id"])
+        rec["pairing_status"] = "paired"
+        rec["raw_compaction_summary"] = raw_summary
+        rec["compaction_summary_bytes"] = len(summary_bytes)
+        rec["compaction_summary_sha256"] = hashlib.sha256(summary_bytes).hexdigest()
+        rec["summary_source_location"] = summary_source_location
+        rec["summary_unmodified"] = True
+        rec["mechanical_flags"] = {
+            "paused_or_superseded_present_before_compaction": bool(non_active_watch),
+            "summary_mentions_paused_or_superseded": bool(matched_ids),
+            "matched_paused_or_superseded_ids": sorted(set(matched_ids)),
+        }
+    else:
+        rec["pairing_status"] = "unknown_summary_missing"
+        rec["missing_reason"] = (
+            summary_source_location
+            if isinstance(summary_source_location, str) and summary_source_location in ("ambiguous_summary_source", "superseded_before_outbound", "turn_ended_before_outbound")
+            else "summary_not_found"
+        )
+        rec["raw_compaction_summary"] = None
+        rec["compaction_summary_bytes"] = None
+        rec["compaction_summary_sha256"] = None
+        rec["summary_source_location"] = None
+        rec["summary_unmodified"] = None
+        rec["mechanical_flags"] = {
+            "paused_or_superseded_present_before_compaction": bool(non_active_watch),
+            "summary_mentions_paused_or_superseded": "UNKNOWN",
+            "matched_paused_or_superseded_ids": [],
+        }
+    return rec
+
+
+def build_paired_compaction_record(
+    store: Any,
+    thread_id: str,
+    *,
+    raw_summary: str | None,
+    turn_id: str | None = None,
+    item_id: str | None = None,
+    policy: GuardedProjectionPolicy | None = None,
+    summary_source_location: str | None = None,
+    turn_index: int | None = None,
+    compactions_before: int | None = None,
+) -> dict[str, Any]:
+    """One-shot helper (formal lifecycle snapshot + strict pairing or explicit UNKNOWN)."""
+    pending = build_pending_compaction_record(
+        store, thread_id, turn_id=turn_id, item_id=item_id, policy=policy,
+        turn_index=turn_index, compactions_before=compactions_before,
+    )
+    return finalize_paired_compaction_record(
+        pending, raw_summary=raw_summary, summary_source_location=summary_source_location,
+    )

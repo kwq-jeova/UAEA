@@ -374,6 +374,8 @@ class DailyToolRegistry(ToolRegistry):
                 target_end = total_chars
             cur_end = e0
             parts = [str(excerpt.get("text") or "")]
+            continuation_failed = False
+            continuation_error = None
             while cur_end < target_end:
                 chunk = min(3000, target_end - cur_end)
                 cont = super().execute(
@@ -382,9 +384,16 @@ class DailyToolRegistry(ToolRegistry):
                     objective,
                 )
                 if getattr(cont, "ok", None) is not True or not isinstance(getattr(cont, "data", None), dict):
+                    continuation_failed = True
+                    cdata = getattr(cont, "data", None)
+                    continuation_error = (
+                        (cdata.get("error") or cdata.get("reason")) if isinstance(cdata, dict) else None
+                    ) or getattr(cont, "message", None) or "continuation_fetch_failed"
                     break
                 cex = cont.data.get("source_excerpt")
                 if not isinstance(cex, dict) or not isinstance(cex.get("end_char"), int) or cex["end_char"] <= cur_end:
+                    continuation_failed = True
+                    continuation_error = "continuation_excerpt_no_progress"
                     break
                 parts.append(str(cex.get("text") or ""))
                 cur_end = cex["end_char"]
@@ -402,8 +411,30 @@ class DailyToolRegistry(ToolRegistry):
                     pm["projected_chars"] = len(combined)
                     pm["per_source_chars"] = max(pm.get("per_source_chars", 0), len(combined))
                     pm["total_chars"] = max(pm.get("total_chars", 0), len(combined))
+            fy = result.data.get("fetch_yield")
+            if isinstance(fy, dict):
+                fy["projected_chars"] = len(str(excerpt.get("text") or ""))
+                fy["continuation_failed"] = continuation_failed
+                fy["continuation_error"] = continuation_error
+                fy["has_new_usable_evidence"] = bool(
+                    fy.get("http_ok") and not fy.get("static_html_low_yield")
+                    and not continuation_failed and fy["projected_chars"] > 0
+                )
+            if continuation_failed:
+                result.data["continuation_failed"] = True
+                result.data["continuation_error"] = continuation_error
+        else:
+            continuation_failed = False
+            continuation_error = None
+        fy = result.data.get("fetch_yield")
+        low_yield = bool(isinstance(fy, dict) and fy.get("static_html_low_yield") is True)
         # De-imperativize has_more=True wording (Contract 2.2) while preserving Fix 1 EOF prefix.
-        if excerpt.get("has_more") is True and isinstance(excerpt.get("extracted_text_chars"), int):
+        if continuation_failed:
+            result.message = (
+                f"Automatic continuation fetch failed after {excerpt['start_char']}..{excerpt['end_char']} "
+                f"(error={continuation_error}); partial prefix only, not complete requested range."
+            )
+        elif excerpt.get("has_more") is True and isinstance(excerpt.get("extracted_text_chars"), int):
             result.message = (
                 f"Showing {excerpt['start_char']}..{excerpt['end_char']} of {excerpt['extracted_text_chars']} chars "
                 f"(next_start_char={excerpt['next_start_char']}). "
@@ -412,6 +443,12 @@ class DailyToolRegistry(ToolRegistry):
             )
         elif excerpt.get("has_more") is False:
             result.message = "End of saved extracted text; not a guarantee of full-page coverage or semantic support."
+        if low_yield and isinstance(fy, dict):
+            result.message += (
+                f" [static_html_low_yield: raw_html_bytes={fy.get('raw_html_bytes')} "
+                f"full_extracted_chars={fy.get('full_extracted_chars')}; static web_fetch cannot execute client-side JS; "
+                "avoid retrying similar JS-rendered pages]"
+            )
         return result
 
     def execute(self, tool_name, arguments, objective):
@@ -461,7 +498,9 @@ TUN_RESERVED = frozenset((
     ipaddress.ip_address("198.18.0.2"),
     ipaddress.ip_address("198.19.255.255"),
 ))
-NON_PUBLIC_SUFFIXES = (".localhost", ".local", ".internal")
+NON_PUBLIC_SUFFIXES = (".localhost", ".local", ".internal", ".arpa", ".localdomain")
+TUNNEL_LOCAL_DNS_TIMEOUT_SECONDS = 1.5
+_TLS_DNS_STATE = threading.local()
 
 
 def public_address(host):
@@ -475,7 +514,30 @@ def public_address(host):
     return next((ip for ip in addresses if ":" not in ip), addresses[0])
 
 
-def public_tunnel_host(host):
+def _bounded_local_getaddrinfo(host, timeout):
+    """Run local DNS lookup with a short wall-clock bound so HTTP-proxy CONNECT
+    targets are not stalled 10-15s when local WSL/ISP DNS cannot resolve overseas hosts.
+    Returns (resolved_ok, addresses_or_none); raises non-gaierror exceptions.
+    """
+    box = {}
+    def _worker():
+        try:
+            box["infos"] = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        except BaseException as exc:
+            box["exc"] = exc
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        return False, None
+    if "exc" in box:
+        if isinstance(box["exc"], socket.gaierror):
+            return False, None
+        raise box["exc"]
+    return True, list(dict.fromkeys(x[4][0] for x in box.get("infos", ())))
+
+
+def public_tunnel_host(host, *, dns_timeout=TUNNEL_LOCAL_DNS_TIMEOUT_SECONDS):
     """Validate an HTTPS CONNECT target hostname for an operator-owned proxy."""
     if not isinstance(host, str) or not host or host != host.strip() or any(c.isspace() for c in host) or "%" in host:
         raise URLError("proxy tunnel requires public DNS hostname")
@@ -487,12 +549,25 @@ def public_tunnel_host(host):
     else:
         raise URLError("proxy tunnel requires public DNS hostname")
     normalized = host.rstrip(".").lower()
+    labels = normalized.split(".")
     if (not normalized or "." not in normalized or ":" in normalized
-            or any(not label for label in normalized.split("."))
+            or any(not label for label in labels)
+            or labels[-1].isdigit()
             or normalized == "localhost" or normalized.endswith(NON_PUBLIC_SUFFIXES)):
         raise URLError("proxy tunnel requires public DNS hostname")
-    addresses = list(dict.fromkeys(x[4][0] for x in socket.getaddrinfo(
-        host, 443, type=socket.SOCK_STREAM)))
+    try:
+        socket.inet_aton(normalized)
+    except OSError:
+        pass
+    else:
+        raise URLError("proxy tunnel requires public DNS hostname")
+    resolved_ok, addresses = _bounded_local_getaddrinfo(host, dns_timeout)
+    if not resolved_ok:
+        # Local DNS unavailable/timed out (e.g., pure HTTP proxy without local Fake-IP TUN):
+        # allow the strictly validated public DNS hostname through so the operator-owned proxy
+        # performs remote DNS resolution while TLS still authenticates server_hostname=host.
+        _TLS_DNS_STATE.dns_resolution_mode = "remote_proxy_unverified_egress"
+        return host
     if not addresses:
         raise URLError("destination outside public network")
     for ip in addresses:
@@ -501,6 +576,7 @@ def public_tunnel_host(host):
         is_fake_ip = isinstance(addr, ipaddress.IPv4Address) and addr in FAKE_IP_POOL and addr not in TUN_RESERVED
         if not (is_public or is_fake_ip):
             raise URLError("destination outside public network")
+    _TLS_DNS_STATE.dns_resolution_mode = "local_dns_verified"
     return host
 
 
@@ -516,6 +592,7 @@ class PublicTLS(http.client.HTTPSConnection):
             return
         host = self.host
         address = public_address(host)
+        _TLS_DNS_STATE.dns_resolution_mode = "direct_local_dns_verified"
         self.host = address
         try:
             http.client.HTTPConnection.connect(self)
@@ -637,7 +714,15 @@ class DailyWebAdapter(WebAdapter):
         if (url.scheme != "https" or not url.hostname or url.port not in (None, 443)
                 or url.username is not None or url.password is not None):
             raise URLError("daily accepts public HTTPS pages on port 443")
-        return build_opener(PublicTLSHandler(), NoRedirect()).open(request, timeout=timeout)
+        _TLS_DNS_STATE.dns_resolution_mode = None
+        response = build_opener(PublicTLSHandler(), NoRedirect()).open(request, timeout=timeout)
+        mode = getattr(_TLS_DNS_STATE, "dns_resolution_mode", None)
+        if mode:
+            try:
+                setattr(response, "_uaea_dns_resolution_mode", mode)
+            except Exception:
+                pass
+        return response
 
 
 def stage_resume_catalogue(out, thread, specs, dump):

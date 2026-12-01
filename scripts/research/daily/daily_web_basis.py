@@ -69,7 +69,25 @@ def _shape(tool, reply, data):
                for r in rows):
             return "snippets"
     elif tool == "web_fetch":
+        if data.get("source_excerpt_status"):
+            return "other"
+        fy = data.get("fetch_yield") if isinstance(data.get("fetch_yield"), dict) else None
+        if fy is not None:
+            if (fy.get("static_html_low_yield") is True
+                    or fy.get("continuation_failed") is True
+                    or fy.get("excerpt_withdrawn") is True
+                    or fy.get("projected_chars") == 0
+                    or fy.get("has_new_usable_evidence") is False):
+                return "other"
+        if data.get("continuation_failed") is True:
+            return "other"
+        pm = data.get("projection_metrics") if isinstance(data.get("projection_metrics"), dict) else {}
         e = data.get("source_excerpt")
+        if isinstance(e, dict):
+            raw_b = pm.get("source_chars") if isinstance(pm.get("source_chars"), int) else None
+            ext_c = e.get("extracted_text_chars") if isinstance(e.get("extracted_text_chars"), int) else len(str(e.get("text") or ""))
+            if raw_b is not None and raw_b >= 50_000 and ext_c <= 500:
+                return "other"
         if isinstance(e,dict) and e.get("scope")=="extracted_snapshot_segment_not_full_page" and isinstance(e.get("text"),str) and e["text"]:
             if hashlib.sha256(e["text"].encode()).hexdigest()==e.get("text_sha256"):
                 return "excerpts"

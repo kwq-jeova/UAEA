@@ -10,6 +10,9 @@ from harness.goal_integration import digest
 from runtime.runtime_objects import RuntimeObjectRecord
 from research.goal_hypothesis import GoalResearch, candidate_head
 from research.goal_hypothesis_audit import record_binding
+from research.goal_lifecycle import (
+    LIFECYCLE_ACTIONS, GuardedProjectionPolicy, evaluate_candidates, normalize_horizon
+)
 
 def need(ok, message):
     if not ok: raise ValueError(message)
@@ -171,6 +174,10 @@ class ContinuityJournal:
         self.inputs = {}; self.observations = {}; self.observation_bindings = {}; self.versions = {}
         self.families = {}; self.bindings = {}; self.handled = {}; self.failures = {}
         self.imports = set(); self.events = []; self.origins = {}
+        self.turn_counts = {}; self.compaction_counts = {}; self.candidate_meta = {}
+        self.lifecycle_controls = {}; self.applied_control_ids = set(); self.compaction_records = []
+        self.compaction_pairings = {}; self.compaction_closed_ids = set(); self.seen_compaction_summary_hashes = set()
+        self.operator_control_count = 0
         for row in self.entries[1:]:
             p = row["payload"]; kind = row["kind"]
             if kind == "IMPORT":
@@ -197,6 +204,106 @@ class ContinuityJournal:
             elif kind == "ANNOTATION":
                 need(p["failure_class"] in ("none", "store", "projection", "semantics",
                      "reference", "conceptual", "unknown"), "Invalid research failure category")
+            elif kind == "LIFECYCLE":
+                cid = p.get("candidate_id"); action = p.get("action")
+                need(cid in self.versions and action in LIFECYCLE_ACTIONS
+                     and isinstance(p.get("basis"), str) and bool(p["basis"].strip())
+                     and p.get("changes_tool_authorization") is False
+                     and p.get("active_goal_changed") is False
+                     and p.get("is_Goal_or_authority") is False,
+                     "Invalid explicit lifecycle control")
+                rec = self.versions[cid]; tid = rec["metadata"]["thread_id"]
+                cm = self.candidate_meta[cid]
+                t_idx = p.get("turn_index")
+                need(type(t_idx) is int and t_idx >= 0, "Invalid lifecycle turn_index")
+                ctrl_id = p.get("control_id")
+                if ctrl_id is not None:
+                    need(isinstance(ctrl_id, str) and bool(ctrl_id) and ctrl_id not in self.applied_control_ids,
+                         "Duplicate or invalid lifecycle control_id")
+                    self.applied_control_ids.add(ctrl_id)
+                cur_op = self.lifecycle_controls.get(cid, {}).get("status")
+                if action in ("pause", "reaffirm"):
+                    need(rec.get("status") != "withdrawn" and cur_op != "withdrawn",
+                         "Withdrawn candidate cannot be paused or reaffirmed")
+                if action == "set_horizon":
+                    hz = normalize_horizon(p.get("horizon"))
+                    cm["horizon"] = hz
+                    cm["horizon_source"] = f"explicit_{hz}"
+                elif action == "pause":
+                    self.lifecycle_controls[cid] = {"status": "paused", "turn_index": t_idx, "basis": p["basis"]}
+                elif action == "withdraw":
+                    self.lifecycle_controls[cid] = {"status": "withdrawn", "turn_index": t_idx, "basis": p["basis"]}
+                elif action == "reaffirm":
+                    self.lifecycle_controls[cid] = {"status": "active_candidate", "turn_index": t_idx, "basis": p["basis"]}
+                    cm["last_reaffirmed_turn"] = max(cm["last_reaffirmed_turn"], t_idx)
+                    cm["last_reaffirmed_compactions"] = self.compaction_counts.get(tid, 0)
+                    if p.get("horizon") is not None:
+                        hz_r = normalize_horizon(p.get("horizon"))
+                        cm["horizon"] = hz_r
+                        cm["horizon_source"] = f"explicit_{hz_r}"
+                self.operator_control_count += 1
+            elif kind == "COMPACTION":
+                tid = p.get("thread_id")
+                pstatus = p.get("pairing_status")
+                need(isinstance(tid, str) and bool(tid)
+                     and p.get("changes_tool_authorization") is False
+                     and p.get("active_goal_changed") is False
+                     and p.get("is_Goal_or_authority") is False,
+                     "Invalid compaction witness entry")
+                if pstatus is None:
+                    # Legacy v1 paired record backward compatibility
+                    need(p.get("summary_unmodified") is True, "Invalid legacy compaction witness entry")
+                else:
+                    need(pstatus in ("pending_pairing", "paired", "unknown_summary_missing"),
+                         "Invalid compaction pairing_status")
+                    if pstatus == "paired":
+                        need(p.get("summary_unmodified") is True
+                             and type(p.get("compaction_summary_bytes")) is int
+                             and p["compaction_summary_bytes"] > 0
+                             and isinstance(p.get("compaction_summary_sha256"), str)
+                             and len(p["compaction_summary_sha256"]) == 64,
+                             "Invalid paired compaction summary proof")
+                    else:
+                        need(p.get("summary_unmodified") is None,
+                             "Unpaired/missing compaction must not assert summary_unmodified=True")
+                self.compaction_counts[tid] = self.compaction_counts.get(tid, 0) + 1
+                self.compaction_records.append(deepcopy(p))
+                if p.get("compaction_id"):
+                    need(p["compaction_id"] not in self.compaction_pairings,
+                         "Duplicate compaction_id in journal")
+                    self.compaction_pairings[p["compaction_id"]] = deepcopy(p)
+                    if pstatus in ("paired", "unknown_summary_missing"):
+                        self.compaction_closed_ids.add(p["compaction_id"])
+                if pstatus in (None, "paired") and p.get("compaction_summary_sha256") and (p.get("compaction_summary_bytes") or 0) > 0:
+                    self.seen_compaction_summary_hashes.add(p["compaction_summary_sha256"])
+            elif kind == "COMPACTION_PAIRED":
+                tid = p.get("thread_id")
+                cid_cmp = p.get("compaction_id")
+                pstatus = p.get("pairing_status")
+                need(isinstance(tid, str) and bool(tid)
+                     and isinstance(cid_cmp, str) and cid_cmp in self.compaction_pairings
+                     and pstatus in ("paired", "unknown_summary_missing")
+                     and p.get("changes_tool_authorization") is False
+                     and p.get("active_goal_changed") is False
+                     and p.get("is_Goal_or_authority") is False,
+                     "Invalid compaction pairing completion entry")
+                need(cid_cmp not in self.compaction_closed_ids,
+                     "Compaction already finalized; duplicate COMPACTION_PAIRED forbidden")
+                need(self.compaction_pairings[cid_cmp].get("thread_id") == tid,
+                     "COMPACTION_PAIRED thread_id mismatch")
+                if pstatus == "paired":
+                    need(p.get("summary_unmodified") is True
+                         and type(p.get("compaction_summary_bytes")) is int
+                         and p["compaction_summary_bytes"] > 0
+                         and isinstance(p.get("compaction_summary_sha256"), str)
+                         and len(p["compaction_summary_sha256"]) == 64,
+                         "Invalid paired compaction summary metadata")
+                    self.seen_compaction_summary_hashes.add(p["compaction_summary_sha256"])
+                else:
+                    need(p.get("summary_unmodified") is None,
+                         "Missing compaction summary must not assert summary_unmodified=True")
+                self.compaction_pairings[cid_cmp] = deepcopy(p)
+                self.compaction_closed_ids.add(cid_cmp)
             else: raise ValueError("Unsupported continuity entry")
         need(all(root in self.bindings for root in set(self.families.values())),
              "Family scope missing")
@@ -263,8 +370,22 @@ class ContinuityJournal:
             family = self.families[parent] if parent else cid
             self.families[cid] = family
             self.versions[cid] = deepcopy(record); self.handled[key] = deepcopy(p["receipt"])
+            tid = call["threadId"]
+            cur_turn = self.turn_counts.get(tid, 0)
+            cur_comp = self.compaction_counts.get(tid, 0)
+            raw_hz = record.get("metadata", {}).get("horizon")
+            hz = normalize_horizon(raw_hz)
+            hz_src = f"explicit_{hz}" if raw_hz is not None else "default_legacy_open"
+            self.candidate_meta[cid] = {
+                "horizon": hz,
+                "horizon_source": hz_src,
+                "created_turn": cur_turn,
+                "last_reaffirmed_turn": cur_turn,
+                "created_compactions": cur_comp,
+                "last_reaffirmed_compactions": cur_comp,
+            }
             if not parent and family not in self.bindings:
-                self.bindings[family] = {"kind": "local", "origin_thread": call["threadId"],
+                self.bindings[family] = {"kind": "local", "origin_thread": tid,
                                          "basis": "new proposals default to originating session; not inferred long-term scope"}
         elif name == "RESEARCH_GOAL_REJECTED":
             need(call and p["call_id"] == call["callId"]
@@ -274,6 +395,9 @@ class ContinuityJournal:
             need(key not in self.handled, "Accepted call cannot become rejected")
             need(key not in self.failures or self.failures[key] == event, "Conflicting failed Call ID")
             self.failures[key] = deepcopy(event)
+        if name == "RESEARCH_GOAL_TURN":
+            tid = event["thread_id"]
+            self.turn_counts[tid] = self.turn_counts.get(tid, 0) + 1
         self.events.append(deepcopy(event))
 
     def append(self, kind, payload):
@@ -413,6 +537,102 @@ class ContinuityJournal:
         return self.append("ANNOTATION", {"text": text, "failure_class": failure_class,
             "references": list(references), "utc": time.time(), "is_Goal_or_authority": False})
 
+    def current_turn_index(self, thread=None):
+        if thread is None:
+            return sum(self.turn_counts.values())
+        return self.turn_counts.get(thread, 0)
+
+    def current_compaction_count(self, thread):
+        return self.compaction_counts.get(thread, 0)
+
+    def candidate_lifecycle_meta(self, candidate_id, *, current_turn=None, current_compactions=None):
+        need(candidate_id in self.versions, f"Unknown candidate_id: {candidate_id}")
+        rec = self.versions[candidate_id]
+        tid = rec["metadata"]["thread_id"]
+        t_idx = self.current_turn_index(tid) if current_turn is None else int(current_turn)
+        c_idx = self.current_compaction_count(tid) if current_compactions is None else int(current_compactions)
+        cm = self.candidate_meta[candidate_id]
+        ctrl = self.lifecycle_controls.get(candidate_id)
+        return {
+            "horizon": cm["horizon"],
+            "horizon_source": cm.get("horizon_source", "default_legacy_open"),
+            "created_turn": cm["created_turn"],
+            "last_reaffirmed_turn": cm["last_reaffirmed_turn"],
+            "age_turns": max(0, t_idx - cm["last_reaffirmed_turn"]),
+            "compactions_crossed": max(0, c_idx - cm["last_reaffirmed_compactions"]),
+            "operator_status": ctrl["status"] if ctrl else None,
+        }
+
+    def event_counts(self, thread=None):
+        evs = [e for e in self.events if thread is None or e.get("thread_id") == thread]
+        return {
+            "proposals_accepted": sum(1 for e in evs if e.get("event") == "RESEARCH_GOAL_VERSION"),
+            "proposals_rejected": sum(1 for e in evs if e.get("event") == "RESEARCH_GOAL_REJECTED"),
+            "turns_observed": sum(1 for e in evs if e.get("event") == "RESEARCH_GOAL_TURN"),
+            "operator_controls": self.operator_control_count,
+            "compactions_recorded": len(self.compaction_records) if thread is None else self.compaction_counts.get(thread, 0),
+            "total_versions": len(self.visible(thread)) if thread is not None else len(self.versions),
+        }
+
+    def record_lifecycle(self, candidate_id, action, *, basis, horizon=None, turn_index=None, control_id=None):
+        """Explicit operator L4 lifecycle control; never mutates history or ActiveGoal."""
+        need(candidate_id in self.versions, f"Unknown candidate_id: {candidate_id}")
+        if control_id is not None and control_id in self.applied_control_ids:
+            return None
+        tid = self.versions[candidate_id]["metadata"]["thread_id"]
+        t_idx = self.current_turn_index(tid) if turn_index is None else int(turn_index)
+        payload = {
+            "candidate_id": candidate_id,
+            "action": action,
+            "basis": basis,
+            "turn_index": t_idx,
+            "actor": "operator",
+            "utc": time.time(),
+            "changes_tool_authorization": False,
+            "active_goal_changed": False,
+            "is_Goal_or_authority": False,
+        }
+        if horizon is not None:
+            payload["horizon"] = normalize_horizon(horizon)
+        if control_id is not None:
+            payload["control_id"] = control_id
+        return self.append("LIFECYCLE", payload)
+
+    def record_compaction(self, thread_id, paired_record):
+        """Append read-only compaction witness (Phase 1 pending_pairing or legacy paired); increments counter."""
+        pstatus = paired_record.get("pairing_status")
+        summary_unmod = paired_record.get("summary_unmodified")
+        if pstatus is None:
+            summary_unmod = True
+        payload = {
+            **deepcopy(paired_record),
+            "thread_id": thread_id,
+            "summary_unmodified": summary_unmod,
+            "changes_tool_authorization": False,
+            "active_goal_changed": False,
+            "is_Goal_or_authority": False,
+        }
+        return self.append("COMPACTION", payload)
+
+    def record_compaction_paired(self, thread_id, paired_record):
+        """Append Phase 2 compaction pairing completion (does NOT double-increment compaction counter)."""
+        payload = {
+            **deepcopy(paired_record),
+            "thread_id": thread_id,
+            "changes_tool_authorization": False,
+            "active_goal_changed": False,
+            "is_Goal_or_authority": False,
+        }
+        return self.append("COMPACTION_PAIRED", payload)
+
+    def guarded_view(self, thread, *, policy, budget=4200, compact=False,
+                     prior_entry_outcome=None, current_turn=None, native_fallback=None):
+        return evaluate_candidates(
+            self, thread, policy=policy, budget=budget, compact=compact,
+            prior_entry_outcome=prior_entry_outcome, current_turn=current_turn,
+            native_fallback=native_fallback,
+        )
+
 def import_bundle(store, bundle_path, *, global_families=()):
     """Import only a previously audited evidence-closed bundle; recheck its raw records."""
     bundle_path = Path(bundle_path)
@@ -511,10 +731,13 @@ def import_bundle(store, bundle_path, *, global_families=()):
 
 class PersistentGoals(GoalResearch):
     """Research adapter; Native origin identities stay immutable across Threads."""
-    def __init__(self, semantic, path, store):
+    def __init__(self, semantic, path, store, *, projection_policy=None, prior_entry_outcome=None):
         super().__init__(semantic, path)
         self.store = store; self.native_call = None
         self.handled = deepcopy(store.handled)
+        self.projection_policy = projection_policy
+        self.prior_entry_outcome = prior_entry_outcome
+        self.last_projection_eval = None
 
     def records(self, state):
         return [RuntimeObjectRecord(**r) for r in self.store.visible(state.thread_id)]
@@ -600,6 +823,16 @@ class PersistentGoals(GoalResearch):
     def context(self, thread_id):
         # Reuse existing authority envelope. Only the research hypothesis view is persistent.
         from research.goal_hypothesis import DESCRIPTION, TOOL
+        if self.projection_policy is not None:
+            view_obj, eval_info = self.store.guarded_view(
+                thread_id,
+                policy=self.projection_policy,
+                prior_entry_outcome=self.prior_entry_outcome,
+                native_fallback=self.path.with_name("app-server-events.jsonl"),
+            )
+            self.last_projection_eval = eval_info
+        else:
+            view_obj = self.store.view(thread_id)
         return {"uaea.goal_state": {"kind": "application", "value": json.dumps({
             "schema": "uaea.goal_integration.v1", "mode": "shadow",
             "state_sha256": digest(self._goal_state(self._state(thread_id))),
@@ -607,4 +840,4 @@ class PersistentGoals(GoalResearch):
             "goal_completion_established": False, "goal_is_not_authorization": True,
             "research_channel": TOOL, "instruction": DESCRIPTION}, ensure_ascii=False)},
             "uaea.goal_hypotheses": {"kind": "untrusted",
-                "value": json.dumps(self.store.view(thread_id), ensure_ascii=False)}}
+                "value": json.dumps(view_obj, ensure_ascii=False)}}

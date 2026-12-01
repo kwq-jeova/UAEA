@@ -12,6 +12,9 @@ from entry_helpers import assert_empty_branch_target, clone_branch_web_sources, 
 from session_manager import runtime_lease, pin_external_branch
 from terminal_input import line_reader, utf8_terminal_erase, validate_input_text
 from research.check_checkpoint import inspect as inspect_checkpoint
+from research.goal_lifecycle import (
+    PROJECTION_MODES, GuardedProjectionPolicy, parse_goal_operator_command,
+)
 BINARY=HARNESS
 original_init=study.ResearchApp.__init__
 def operator_init(self,**kw):
@@ -169,6 +172,10 @@ def main():
  modes.add_argument("--cpu-fixture",action="store_true")
  modes.add_argument("--rehearsal",action="store_true",help="Real local model, isolated researcher-authored acceptance profile")
  p.add_argument("--cpu-form-fixture",action="store_true",help=argparse.SUPPRESS)
+ p.add_argument("--goal-projection-mode",choices=PROJECTION_MODES,default="shadow_capture",
+                help="Explicit Goal projection gate: off | shadow_capture (default) | guarded_projection")
+ p.add_argument("--goal-max-age-turns",type=int,default=4,help="Max unconfirmed open head age in turns")
+ p.add_argument("--goal-max-compactions",type=int,default=1,help="Max unconfirmed compactions before unconfirmed_aged")
  a=p.parse_args()
  if a.cpu_form_fixture and not a.cpu_fixture:p.error("form fixture is CPU-only")
  if not a.profile.replace("-","").replace("_","").isalnum():p.error("simple profile name required")
@@ -252,6 +259,27 @@ def run_profile(a, home):
  study.P["source_root"]=str(workspace)
  study.CPU=a.cpu_fixture;study.CPU_MODE="form_fixture" if a.cpu_form_fixture else None;study.CPU_RUN_NAME="pilot-cpu-"+a.profile
  study.PHASE="human-input";study.ARM="on"
+ step1a_shadow_locked=(home.parent.name=="real-user" and (home.name.startswith("step1a_") or (home/".step1a-shadow-lock").is_file()))
+ requested_goal_mode=getattr(a,"goal_projection_mode","shadow_capture")
+ goal_mode="shadow_capture" if step1a_shadow_locked else requested_goal_mode
+ if step1a_shadow_locked and requested_goal_mode!="shadow_capture":
+  study.append(home/"goal-operator-controls.jsonl",{
+   "id":uuid.uuid4().hex,"action":"set_mode_rejected","requested_mode":requested_goal_mode,
+   "enforced_mode":"shadow_capture","reason":"step1a_shadow_lock","actor":"host",
+   "time":time.time(),"active_goal_changed":False,"changes_tool_authorization":False})
+  print(f"[UAEA Host · /goal] Step 1A 登记档已硬锁 shadow_capture，拒绝 CLI 切换为 {requested_goal_mode}。",flush=True)
+ goal_max_age=getattr(a,"goal_max_age_turns",4)
+ goal_max_comp=getattr(a,"goal_max_compactions",1)
+ def _sync_goal_policy():
+  study.GOAL_PROJECTION_MODE=goal_mode
+  study.GOAL_PROJECTION_LOCK_MODE="shadow_capture" if step1a_shadow_locked else None
+  study.GOAL_PROJECTION_POLICY=GuardedProjectionPolicy(
+      mode=goal_mode,max_unconfirmed_age_turns=goal_max_age,
+      max_unconfirmed_compactions=goal_max_comp)
+ _sync_goal_policy()
+ def _load_goal_controls():
+  ctrl_path=home/"goal-operator-controls.jsonl"
+  return [r for r in study.rows(ctrl_path) if r.get("action") in ("pause","withdraw","reaffirm","set_horizon")]
  server=study.cpu_server() if a.cpu_fixture else None
  try:
   print("UAEA research pilot; profile="+str(home))
@@ -266,7 +294,59 @@ def run_profile(a, home):
    with TurnInterrupt() as interrupt:
     return handle_input(text,terminal_web=terminal_web,interrupt=interrupt)
   def handle_input(text,*,terminal_web,interrupt):
-   nonlocal session_web,stopped_source,pending_branch
+   nonlocal session_web,stopped_source,pending_branch,goal_mode
+   goal_cmd=parse_goal_operator_command(text)
+   if goal_cmd is not None:
+    g_act,g_pay=goal_cmd
+    if g_act=="error":
+     print("[UAEA Host · /goal] "+g_pay["message"],flush=True)
+     return
+    if g_act=="set_mode":
+     prev_mode=goal_mode
+     if step1a_shadow_locked and g_pay["mode"]!="shadow_capture":
+      study.append(home/"goal-operator-controls.jsonl",{
+       "id":uuid.uuid4().hex,"action":"set_mode_rejected","requested_mode":g_pay["mode"],
+       "enforced_mode":"shadow_capture","previous_mode":prev_mode,"reason":"step1a_shadow_lock",
+       "actor":"operator","input_sha256":study.digest(text.encode()),"time":time.time(),
+       "active_goal_changed":False,"changes_tool_authorization":False})
+      print(f"[UAEA Host · /goal] Step 1A 登记档硬锁 shadow_capture，已拒绝切换为 {g_pay['mode']}（已记入审计日志）。",flush=True)
+      return
+     goal_mode=g_pay["mode"]
+     _sync_goal_policy()
+     study.append(home/"goal-operator-controls.jsonl",{
+      "id":uuid.uuid4().hex,"action":"set_mode","mode":goal_mode,"previous_mode":prev_mode,
+      "actor":"operator","input_sha256":study.digest(text.encode()),"time":time.time(),
+      "active_goal_changed":False,"changes_tool_authorization":False})
+     print(f"[UAEA Host · /goal] 投影门控已切换为 {goal_mode}（原模式 {prev_mode}；不改变 ActiveGoal）。",flush=True)
+     return
+    src_chk=stopped_source or (Path(pending_branch["source"]) if pending_branch is not None else previous(home,inspect_checkpoint))
+    if g_act=="status":
+     pending_ctrls=_load_goal_controls()
+     if src_chk is None or not (src_chk/"profile/goal-journal.jsonl").is_file():
+      print(f"[UAEA Host · /goal] mode={goal_mode}；当前会话尚无已落盘候选（pending_controls={len(pending_ctrls)}）。",flush=True)
+      return
+     with study.daily_host.ContinuityJournal(src_chk/"profile",create=False) as st:
+      t_id=json.loads((src_chk/"result.json").read_text()).get("thread")
+      _,ev=st.guarded_view(t_id,policy=study.GOAL_PROJECTION_POLICY,native_fallback=src_chk/"app-server-events.jsonl")
+      unapplied=[c for c in pending_ctrls if c.get("id") not in st.applied_control_ids]
+     print(json.dumps({"projection_mode":goal_mode,"pending_operator_controls":len(unapplied),
+                       "projected_heads":ev["projected_heads"],"suppressed_heads":ev["suppressed_heads"]},
+                      ensure_ascii=False,indent=2),flush=True)
+     return
+    # Explicit pause / withdraw / reaffirm / set_horizon -> local audit log only (replayed into next turn journal)
+    cid=g_pay["candidate_id"]
+    if src_chk is not None and (src_chk/"profile/goal-journal.jsonl").is_file():
+     with study.daily_host.ContinuityJournal(src_chk/"profile",create=False) as st:
+      if cid not in st.versions:
+       print(f"[UAEA Host · /goal] 未找到候选 ID：{cid}；命令未执行。",flush=True)
+       return
+    ctrl_rec={"id":uuid.uuid4().hex,"action":g_act,"candidate_id":cid,"basis":g_pay["basis"],
+              "horizon":g_pay.get("horizon"),"actor":"operator",
+              "input_sha256":study.digest(text.encode()),"time":time.time(),
+              "active_goal_changed":False,"changes_tool_authorization":False}
+    study.append(home/"goal-operator-controls.jsonl",ctrl_rec)
+    print(f"[UAEA Host · /goal] 已登记显式操作员控制：{g_act} {cid}（将于下一轮写入不可变账本；不伪造对话历史，不触及 ActiveGoal）。",flush=True)
+    return
    action,enable,task,conflict=resolve_session_web_input(text,session_web)
    if action=="conflict":
     print(conflict,flush=True)
@@ -297,7 +377,11 @@ def run_profile(a, home):
    blocked=home/"needs-review.json"
    blocked.write_text(json.dumps({"attempt":str(out),"reason":"turn in progress; cleared only after coherent seal"}))
    try:
-    result=study.run_from(source,out,text,a.guard,on_finalizing=interrupt.begin_finalization,terminal_web=terminal_web,session_web=session_web,mode="form_fixture" if a.cpu_form_fixture else None)
+    study.PENDING_GOAL_CONTROLS=_load_goal_controls()
+    try:
+     result=study.run_from(source,out,text,a.guard,on_finalizing=interrupt.begin_finalization,terminal_web=terminal_web,session_web=session_web,mode="form_fixture" if a.cpu_form_fixture else None)
+    finally:
+     study.PENDING_GOAL_CONTROLS=None
     resume=json.loads((out/"resume-manifest.json").read_text()) if (out/"resume-manifest.json").exists() else {}
    except (Exception,KeyboardInterrupt) as problem:
     # A sealed-copy failure can happen after a real final response was printed.

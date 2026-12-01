@@ -27,6 +27,7 @@ class BudgetConfig:
     no_progress_seconds: float
     max_requests: int
     max_compaction_requests: int = 0
+    final_answer_wall_reserve_seconds: float = 0.0
 
     def __post_init__(self):
         values = (self.soft_seconds, self.hard_seconds, self.no_progress_seconds)
@@ -41,6 +42,12 @@ class BudgetConfig:
                 or not isinstance(self.max_compaction_requests, int)
                 or self.max_compaction_requests < 0):
             raise ValueError("max_compaction_requests must be a non-negative integer")
+        if (isinstance(self.final_answer_wall_reserve_seconds, bool)
+                or not isinstance(self.final_answer_wall_reserve_seconds, (int, float))
+                or not math.isfinite(self.final_answer_wall_reserve_seconds)
+                or self.final_answer_wall_reserve_seconds < 0
+                or self.final_answer_wall_reserve_seconds >= self.hard_seconds):
+            raise ValueError("final_answer_wall_reserve_seconds must be in [0, hard_seconds)")
 
 
 @dataclass(frozen=True)

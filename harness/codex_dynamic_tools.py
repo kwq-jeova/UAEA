@@ -541,9 +541,41 @@ def _finalize_excerpt(original: dict[str, Any], candidate: dict[str, Any]) -> di
 
 
 
+def _recompute_fetch_yield(data: dict[str, Any]) -> None:
+    """Recompute fetch_yield strictly from the final delivered source_excerpt on the wire."""
+    fy_in = data.get("fetch_yield")
+    if not isinstance(fy_in, dict):
+        return
+    fy = deepcopy(fy_in)
+    ex_status = data.get("source_excerpt_status")
+    excerpt = data.get("source_excerpt")
+    if ex_status:
+        fy["projected_chars"] = 0
+        fy["excerpt_withdrawn"] = True
+        fy["excerpt_withdrawn_reason"] = str(ex_status)
+        fy["has_new_usable_evidence"] = False
+    elif isinstance(excerpt, dict) and isinstance(excerpt.get("text"), str):
+        actual_chars = len(excerpt["text"])
+        fy["projected_chars"] = actual_chars
+        fy["excerpt_withdrawn"] = False
+        fy["excerpt_withdrawn_reason"] = None
+        fy["has_new_usable_evidence"] = bool(
+            fy.get("http_ok") is True
+            and fy.get("static_html_low_yield") is not True
+            and fy.get("continuation_failed") is not True
+            and actual_chars > 0
+        )
+    else:
+        fy["projected_chars"] = 0
+        fy["excerpt_withdrawn"] = False
+        fy["has_new_usable_evidence"] = False
+    data["fetch_yield"] = fy
+
+
 def _fetch_projection_wire(original: dict[str, Any], candidate: dict[str, Any]) -> str:
     candidate = _finalize_excerpt(original, candidate)
     data = candidate["data"]
+    _recompute_fetch_yield(data)
     excerpt = data.get("source_excerpt")
     if data.get("source_excerpt_status"):
         candidate["message"] = "Fetch succeeded; source excerpt withheld: " + data["source_excerpt_status"]
@@ -571,6 +603,7 @@ def _bounded_fetch_evidence(payload: dict[str, Any], budget: int) -> str:
         "execution_status", "execution_succeeded", "http_attempted", "http_status", "reason",
         "content_sha256", "source_excerpt", "temporal_facts", "observation_boundary",
         "acquisition_mode", "snapshot_http_status",
+        "fetch_yield", "dns_resolution_mode",
     ) if key in data}
     # URL/access_event_id/source_excerpt already identify this source. The
     # duplicate evidence-reference object remains in the full Host observation.

@@ -334,6 +334,7 @@ class InteractiveAppServer:
         self._input_wait_seconds = 0.0
         self._native_input_responses: dict[str, tuple[str, dict]] = {}
         self._pending_user_input: str | None = None
+        self._pending_agent_message: tuple[str, str | None, str | None] | None = None
         self._dynamic_tools: list[dict[str, Any]] = []
         self.process: subprocess.Popen[str] | None = None
         self.thread_id = ""
@@ -615,7 +616,32 @@ class InteractiveAppServer:
         )
         self._report_turn_completion(completion, goal_input_id)
 
+    def _flush_pending_agent_message(self, *, as_progress: bool, confirmed: bool = True) -> None:
+        pending = getattr(self, "_pending_agent_message", None)
+        if not pending:
+            return
+        self._pending_agent_message = None
+        if isinstance(pending, tuple):
+            text, turn_id, item_id = pending
+        else:
+            text, turn_id, item_id = str(pending), None, None
+        if as_progress:
+            compact = " ".join(text.split())
+            print(f"[进展] {compact}", flush=True)
+        elif confirmed:
+            print(f"\n[ASSISTANT]\n{text}", flush=True)
+        else:
+            meta = " ".join(x for x in (f"turn={turn_id}" if turn_id else "", f"item={item_id}" if item_id else "") if x)
+            tag = f"[未确认片段 {meta}]" if meta else "[未确认片段]"
+            print(f"\n{tag}\n{text}", flush=True)
+
     def _report_turn_completion(self, completion, goal_input_id) -> None:
+        is_confirmed = bool(
+            completion is not None
+            and completion.get("error") is None
+            and ((completion.get("params") or {}).get("turn") or {}).get("status") == "completed"
+        )
+        self._flush_pending_agent_message(as_progress=False, confirmed=is_confirmed)
         if completion is not None and self.goals.mode != "off":
             turn = (completion.get("params") or {}).get("turn") or {}
             if turn.get("status") == "completed":
@@ -1050,10 +1076,22 @@ class InteractiveAppServer:
                         "turn_id": turn_id, "task_retained": True, "workflow_completed": False,
                         "automatic_identical_retry_interrupted": True})+"\n")
                 print("[UAEA] Context budget blocked; task/receipts retained. No identical automatic retry.", flush=True)
+        if method == "item/started":
+            item = (message.get("params") or {}).get("item") or {}
+            if item.get("type") == "dynamicToolCall":
+                self._flush_pending_agent_message(as_progress=True)
+            return
+        if method == "turn/completed":
+            t_status = ((params.get("turn") or {}).get("status"))
+            self._flush_pending_agent_message(as_progress=False, confirmed=(t_status == "completed"))
+        elif method == "error":
+            self._flush_pending_agent_message(as_progress=False, confirmed=False)
         if method == "item/tool/requestUserInput":
+            self._flush_pending_agent_message(as_progress=True)
             self._handle_user_input_request(message)
             return
         if method == "item/tool/call":
+            self._flush_pending_agent_message(as_progress=True)
             self._handle_tool_call(message)
             return
         if method == "thread/tokenUsage/updated":
@@ -1070,7 +1108,7 @@ class InteractiveAppServer:
             item = (message.get("params") or {}).get("item") or {}
             if item.get("type") == "agentMessage":
                 text = extract_text(item)
-                if text:
+                if text and text.strip():
                     if self.goals.mode != "off" and not (
                             self._history_bridge is not None and self._history_bridge._compaction_turn_id):
                         from harness.goal_integration import decode_final
@@ -1078,7 +1116,12 @@ class InteractiveAppServer:
                             text = decode_final(text)["answer"]
                         except (ValueError, TypeError):
                             pass
-                    print(f"\n[ASSISTANT]\n{text}", flush=True)
+                    if item.get("phase") == "commentary":
+                        self._flush_pending_agent_message(as_progress=True)
+                        print(f"[进展] {' '.join(text.split())}", flush=True)
+                    else:
+                        self._flush_pending_agent_message(as_progress=True)
+                        self._pending_agent_message = (text, params.get("turnId"), item.get("id"))
             elif item.get("type") == "dynamicToolCall":
                 print(_format_dynamic_tool_result(item), flush=True)
 

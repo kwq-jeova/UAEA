@@ -395,6 +395,43 @@ def _web_tool_result(
     event_metadata = event.get("metadata") if event else None
     if isinstance(event_metadata, dict) and isinstance(event_metadata.get("network_diagnostics"), dict):
         data["network_diagnostics"] = event_metadata["network_diagnostics"]
+    if isinstance(event_metadata, dict) and event_metadata.get("dns_resolution_mode"):
+        data["dns_resolution_mode"] = event_metadata["dns_resolution_mode"]
+    if capability == WEB_FETCH_CAPABILITY:
+        pm = data.get("projection_metrics") if isinstance(data.get("projection_metrics"), dict) else {}
+        se = data.get("source_excerpt") if isinstance(data.get("source_excerpt"), dict) else {}
+        nd = data.get("network_diagnostics") if isinstance(data.get("network_diagnostics"), dict) else {}
+        raw_bytes = (
+            event_metadata.get("raw_html_bytes")
+            if isinstance(event_metadata, dict) and isinstance(event_metadata.get("raw_html_bytes"), int)
+            else nd.get("response_bytes") if isinstance(nd.get("response_bytes"), int)
+            else pm.get("source_chars") if isinstance(pm.get("source_chars"), int)
+            else None
+        )
+        full_ext = se.get("extracted_text_chars") if isinstance(se.get("extracted_text_chars"), int) else None
+        proj_chars = len(se.get("text") or "") if se else (pm.get("projected_chars") if isinstance(pm.get("projected_chars"), int) else 0)
+        http_ok = (access_result.status == "fetched" and access_result.http_status == 200)
+        low_yield = bool(
+            http_ok and (
+                (isinstance(raw_bytes, int) and raw_bytes >= 50_000 and isinstance(full_ext, int) and full_ext <= 500)
+                or (isinstance(full_ext, int) and full_ext == 0)
+            )
+        )
+        data["fetch_yield"] = {
+            "http_ok": http_ok,
+            "raw_html_bytes": raw_bytes,
+            "full_extracted_chars": full_ext,
+            "projected_chars": proj_chars,
+            "extraction_ratio": (
+                round(full_ext / raw_bytes, 6)
+                if isinstance(raw_bytes, int) and raw_bytes > 0 and isinstance(full_ext, int)
+                else None
+            ),
+            "static_html_low_yield": low_yield,
+            "continuation_failed": False,
+            "continuation_error": None,
+            "has_new_usable_evidence": bool(http_ok and not low_yield and proj_chars > 0),
+        }
     if access_result.error:
         data["error"] = access_result.error
     outcome = _execution_outcome(access_result, event)

@@ -481,6 +481,70 @@ class DailyWebTests(unittest.TestCase):
         conn._context.wrap_socket.assert_called_once()
         self.assertEqual(conn._context.wrap_socket.call_args.kwargs["server_hostname"], "example.com")
 
+    def test_public_tunnel_host_handles_local_dns_gaierror_and_preserves_ssrf_guards(self):
+        import http.client
+        import socket
+        import time
+        from unittest.mock import MagicMock, patch
+        from urllib.error import URLError
+        from daily_web import PublicTLS, public_tunnel_host
+
+        # 1. Proxy tunnel + local DNS gaierror: strictly validated public DNS host passes through to proxy CONNECT.
+        conn = PublicTLS("127.0.0.1", 12348)
+        conn.set_tunnel("indexes.nasdaq.com", 443)
+        fake_sock = object()
+        wrapped = object()
+        conn._context = MagicMock()
+        conn._context.wrap_socket.return_value = wrapped
+        observed = {}
+
+        def fake_connect(c):
+            observed["host"] = c.host
+            observed["tunnel_host"] = c._tunnel_host
+            c.sock = fake_sock
+
+        with (patch("socket.getaddrinfo", side_effect=socket.gaierror(-3, "Temporary failure in name resolution")),
+              patch.object(http.client.HTTPConnection, "connect", fake_connect)):
+            conn.connect()
+
+        self.assertEqual(observed["host"], "127.0.0.1")
+        self.assertEqual(observed["tunnel_host"], "indexes.nasdaq.com")
+        conn._context.wrap_socket.assert_called_once_with(fake_sock, server_hostname="indexes.nasdaq.com")
+        self.assertIs(conn.sock, wrapped)
+
+        # 2. Proxy tunnel + hanging local DNS: bounded wait avoids 10s glibc stall.
+        def slow_dns(*_a, **_kw):
+            time.sleep(1.0)
+            return [(2, 1, 0, "", ("93.184.216.34", 443))]
+
+        t0 = time.monotonic()
+        with patch("socket.getaddrinfo", side_effect=slow_dns):
+            res = public_tunnel_host("www.tradingview.com", dns_timeout=0.1)
+        elapsed = time.monotonic() - t0
+        self.assertEqual(res, "www.tradingview.com")
+        self.assertLess(elapsed, 0.5)
+
+        # 3. Proxy tunnel + numeric/octal/hex IPs and .arpa/.localdomain rejected BEFORE DNS even if local DNS would fail.
+        for bad_host in ("1.0.0.127.in-addr.arpa", "box.localdomain", "0177.0.0.1", "0x7f.0.0.1", "127.1", "2130706433"):
+            with self.subTest(hardened_bad_host=bad_host), patch("socket.getaddrinfo") as dns:
+                with self.assertRaises(URLError):
+                    public_tunnel_host(bad_host)
+                dns.assert_not_called()
+
+        # 4. Proxy tunnel + private IP resolution remains strictly rejected.
+        for bad_ip in ("127.0.0.1", "10.0.0.1", "192.168.1.1"):
+            with patch("socket.getaddrinfo", return_value=[(2, 1, 0, "", (bad_ip, 443))]):
+                with self.assertRaises(URLError):
+                    public_tunnel_host("indexes.nasdaq.com")
+
+        # 5. Direct (non-proxy) path + local DNS gaierror still fails closed.
+        direct_conn = PublicTLS("indexes.nasdaq.com", 443)
+        with (patch("socket.getaddrinfo", side_effect=socket.gaierror(-3, "Temporary failure in name resolution")),
+              patch.object(http.client.HTTPConnection, "connect") as base_connect):
+            with self.assertRaises(socket.gaierror):
+                direct_conn.connect()
+            base_connect.assert_not_called()
+
     def test_web_activity_surfaces_truthful_failure_causes(self):
         from daily_web import web_activity
 

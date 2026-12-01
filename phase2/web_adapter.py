@@ -227,6 +227,9 @@ class WebAdapter:
             "metadata": {
                 **base_metadata,
                 "content_type": content_type,
+                "raw_html_bytes": len(stored_body),
+                **({"dns_resolution_mode": response_payload["dns_resolution_mode"]}
+                   if response_payload.get("dns_resolution_mode") else {}),
                 "latency_ms": round((time.monotonic() - started_at) * 1000, 3),
                 "snapshot_truncated": truncated,
             },
@@ -536,6 +539,7 @@ class WebAdapter:
                 "status": int(getattr(response, "status", 200)),
                 "content_type": str(response.headers.get("Content-Type") or ""),
                 "body": body,
+                "dns_resolution_mode": getattr(response, "_uaea_dns_resolution_mode", None),
             }
 
     def _write_snapshot(self, access_event_id: str, url: str, body: bytes, content_type: str) -> Path:

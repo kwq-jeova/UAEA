@@ -160,8 +160,42 @@ def _parse_receipt_record(rec):
     return (tool, params, reply) if isinstance(reply, dict) else (tool, params, None)
 
 
+def _is_usable_fetch_receipt(data):
+    if not isinstance(data, dict):
+        return False
+    if data.get("source_excerpt_status"):
+        return False
+    fy = data.get("fetch_yield") if isinstance(data.get("fetch_yield"), dict) else None
+    if fy is not None:
+        if (fy.get("static_html_low_yield") is True
+                or fy.get("continuation_failed") is True
+                or fy.get("excerpt_withdrawn") is True
+                or fy.get("projected_chars") == 0
+                or fy.get("has_new_usable_evidence") is False):
+            return False
+    if data.get("continuation_failed") is True:
+        return False
+    excerpt = data.get("source_excerpt") if isinstance(data.get("source_excerpt"), dict) else {}
+    text = excerpt.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return False
+    pm = data.get("projection_metrics") if isinstance(data.get("projection_metrics"), dict) else {}
+    nd = data.get("network_diagnostics") if isinstance(data.get("network_diagnostics"), dict) else {}
+    raw_b = (
+        nd.get("response_bytes") if isinstance(nd.get("response_bytes"), int)
+        else pm.get("source_chars") if isinstance(pm.get("source_chars"), int)
+        else None
+    )
+    ext_c = excerpt.get("extracted_text_chars") if isinstance(excerpt.get("extracted_text_chars"), int) else len(text)
+    if raw_b is not None and raw_b >= 50_000 and ext_c <= 500:
+        return False
+    return True
+
+
 def is_external_web_outage(receipts):
-    """True iff >=1 web_search failed with transport outage under allow_fallback=False and 0 usable web receipts."""
+    """True iff >=1 web_search failed with transport outage under allow_fallback=False,
+    NO web_search transport succeeded (even 0-result HTTP 200 proves transport recovered),
+    and 0 usable web receipts were acquired."""
     search_total = 0
     search_outage = 0
     usable_web = 0
@@ -171,9 +205,12 @@ def is_external_web_outage(receipts):
             continue
         data = reply.get("data") if isinstance(reply.get("data"), dict) else {}
         if reply.get("ok") is True:
-            if tool == "web_search" and isinstance(data.get("citable_results"), list) and data["citable_results"]:
-                usable_web += 1
-            elif tool == "web_fetch" and isinstance((data.get("source_excerpt") or {}).get("text"), str) and data["source_excerpt"]["text"]:
+            if tool == "web_search":
+                # Any successful HTTP 200 search (even with 0 citable_results) proves search transport recovered.
+                search_total += 1
+                if isinstance(data.get("citable_results"), list) and data["citable_results"]:
+                    usable_web += 1
+            elif tool == "web_fetch" and _is_usable_fetch_receipt(data):
                 usable_web += 1
             continue
         if tool == "web_search":

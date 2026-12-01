@@ -21,7 +21,13 @@ from research.continuity_checks import SSEProgress,build_call_cache,started_turn
 P=read_plan()
 P["source_root"] = str(CODE / P["source_root"])
 INPUT_ORIGIN="operator_supplied"
+from research.goal_lifecycle import (
+    GuardedProjectionPolicy, build_paired_compaction_record, build_pending_compaction_record,
+    extract_compaction_summary_from_outbound, extract_raw_compaction_summary,
+    finalize_paired_compaction_record,
+)
 ACTIVE=None;ARM=None;PHASE=None;POLICY=None;CPU=False;CPU_MODE=None;CPU_RUN_NAME="cpu"
+GOAL_PROJECTION_MODE=None;GOAL_PROJECTION_POLICY=None;PENDING_GOAL_CONTROLS=None;GOAL_PROJECTION_LOCK_MODE=None
 def append(p,v):
  with p.open("a",encoding="utf-8")as f:f.write(json.dumps(v,ensure_ascii=False)+"\n");f.flush()
 def digest(data):return hashlib.sha256(data).hexdigest()
@@ -32,12 +38,15 @@ class ExternalWebOutage(RuntimeError):pass
 def budget_stop_reason(decision):
  return "REQUEST_BUDGET_NO_RETRY" if decision["reason"]=="request_limit" else decision["reason"]
 def make_budget_config(limits):
+ hard_s=float(limits["hard_seconds"])
+ default_reserve=min(30.0,round(hard_s*0.1,3)) if hard_s>=10.0 else 0.0
  return BudgetConfig(
   soft_seconds=limits["soft_seconds"],
   hard_seconds=limits["hard_seconds"],
   no_progress_seconds=limits["idle_seconds"],
   max_requests=limits["provider_requests_per_turn"],
   max_compaction_requests=limits.get("max_compaction_requests",0),
+  final_answer_wall_reserve_seconds=float(limits.get("final_answer_wall_reserve_seconds",default_reserve)),
  )
 def validated_temperature(value):
  if value is None:return None
@@ -112,6 +121,8 @@ class Capture(daily_host.Original):
   self.repeated_web_failure=RepeatedWebFailure()
   self.web_basis=WebEvidenceBasis()
   self.compacted_receipts=[]
+  self.goal_store=None;self.goal_policy=None;self.prior_entry_outcome=None;self.goal_lock_mode=None
+  self._pending_compaction_pair=None;self._pending_compaction_pairs=[];self.last_goal_telemetry=None;self.unapplied_goal_controls=[]
   self.progress_parser=SSEProgress(self.policy,self.observe_current_event)
   kw["stream_observer"]=self.observe;super().__init__(*a,**kw)
  def observe_event(self,rid,event):
@@ -177,10 +188,29 @@ class Capture(daily_host.Original):
   expected=json.loads(host["uaea.goal_hypotheses"]["value"])
   source=next((entry for entry in d if entry.get("source")=="published_host_snapshot"),{})
   if self.count==1:dump(self.out/"pre-toggle-first-request.json",q)
-  q,proof=prepare_goal_view(q,self.arm,expected_view=expected,compact=compact,current_index=source.get("current_goal_index"))
+  effective_arm=self.arm
+  goal_telemetry=None
+  if self.goal_policy is not None and self.goal_store is not None:
+   tid=self._runtime_context["thread_id"]
+   _,goal_telemetry=self.goal_store.guarded_view(
+       tid,policy=self.goal_policy,compact=compact,
+       prior_entry_outcome=self.prior_entry_outcome,
+       native_fallback=self.out/"app-server-events.jsonl")
+   if self.goal_lock_mode=="shadow_capture":
+    if goal_telemetry.get("projection_mode")!="shadow_capture" or goal_telemetry.get("effective_wire_arm")!="off":
+     raise StopRequested("STEP1A_SHADOW_LOCK_VIOLATION")
+    goal_telemetry["step1a_shadow_locked"]=True
+   effective_arm=goal_telemetry["effective_wire_arm"]
+   goal_telemetry["attempt"]=self.count
+   self.last_goal_telemetry=goal_telemetry
+   append(self.out/"goal-projection-telemetry.jsonl",goal_telemetry)
+  q,proof=prepare_goal_view(q,effective_arm,expected_view=expected,compact=compact,current_index=source.get("current_goal_index"))
   proof["source_bindings"]=source.get("native_context_bindings",[])
   proof["expected_view"]=expected
   proof["compact"]=compact
+  if goal_telemetry is not None:
+   proof["projection_mode"]=goal_telemetry["projection_mode"]
+   proof["turn_suppression_reasons"]=goal_telemetry["turn_suppression_reasons"]
   dump(self.out/f"projection-proof-{self.count}.json",proof)
   if not proof["valid"]:
    raise StopRequested("WIRE_CONDITION_INVALID:"+repr(proof["reasons"]))
@@ -220,26 +250,62 @@ class Capture(daily_host.Original):
     self.first_web_tool=None
    # React only to a rejection of a proposal emitted in this very turn.
    # Historical unavailable-tool messages stay in place and do not trigger finalization.
-   if restrict_repeated_unavailable_web(q,self.emitted_web_calls):
+   restricted_unavail=bool(restrict_repeated_unavailable_web(q,self.emitted_web_calls))
+   if restricted_unavail:
     append(self.out/"budget-events.jsonl",{"event":"final_answer_after_repeated_unavailable_web","attempt":self.count})
    repeated=self.repeated_web_failure.project(q,last_request=last_request)
    if repeated:
     append(self.out/"budget-events.jsonl",{"event":"repeated_web_failure","attempt":self.count,**repeated})
    early_eof_closeout=bool(repeated and repeated.get("failure_kind")=="exhausted_eof_fetch" and repeated.get("final_answer_requested") is True)
+   early_noprogress_closeout=bool(repeated and repeated.get("failure_kind")=="repeated_web_no_progress" and repeated.get("final_answer_requested") is True)
+   cfg_reserve=float(getattr(self.policy.config,"final_answer_wall_reserve_seconds",0.0) or 0.0)
+   if cfg_reserve<=0.0 and self.policy.config.hard_seconds>=10.0:
+    cfg_reserve=min(30.0,round(self.policy.config.hard_seconds*0.1,3))
+   remaining_hard=self.policy.config.hard_seconds-decision.elapsed
+   wall_reserve_closeout=bool(cfg_reserve>0.0 and remaining_hard<=cfg_reserve)
+   if wall_reserve_closeout:
+    append(self.out/"budget-events.jsonl",{
+     "event":"wall_clock_final_answer_reserve","attempt":self.count,"compact":False,
+     "elapsed":round(decision.elapsed,3),"hard_seconds":self.policy.config.hard_seconds,
+     "remaining_hard_seconds":round(remaining_hard,3),"reserve_seconds":cfg_reserve,
+     "already_answer_only":bool(self.answer_only),
+    })
+    if self.answer_only or remaining_hard<=0.5:
+     self.budget_stop={**decision.to_dict(),"action":"stop","status":"budget_stop","reason":"final_answer_wall_reserve_exhausted"}
+     raise StopRequested("budget_stop:final_answer_wall_reserve_exhausted")
+   early_tool_closeout=bool(restricted_unavail or early_eof_closeout or early_noprogress_closeout or wall_reserve_closeout or (repeated and repeated.get("final_answer_requested") is True) or q.get("tool_choice")=="none")
    apply_sampling_limits(q,compact=compact)
    assert [x for x in q.get("tools",[])if x.get("name")=="goal_hypothesis"]==[json.loads((CODE/"actual-prior-tool-definition.json").read_text())],"TOOL_SCHEMA_DRIFT"
   else:
-   early_eof_closeout=False
+   cfg_reserve=float(getattr(self.policy.config,"final_answer_wall_reserve_seconds",0.0) or 0.0)
+   if cfg_reserve<=0.0 and self.policy.config.hard_seconds>=10.0:
+    cfg_reserve=min(30.0,round(self.policy.config.hard_seconds*0.1,3))
+   remaining_hard=self.policy.config.hard_seconds-decision.elapsed
+   if cfg_reserve>0.0 and remaining_hard<=cfg_reserve:
+    append(self.out/"budget-events.jsonl",{
+     "event":"wall_clock_final_answer_reserve","attempt":self.count,"compact":True,
+     "elapsed":round(decision.elapsed,3),"hard_seconds":self.policy.config.hard_seconds,
+     "remaining_hard_seconds":round(remaining_hard,3),"reserve_seconds":cfg_reserve,
+    })
+    self.budget_stop={**decision.to_dict(),"action":"stop","status":"budget_stop","reason":"final_answer_wall_reserve_exhausted"}
+    raise StopRequested("budget_stop:final_answer_wall_reserve_exhausted")
+   early_eof_closeout=False;early_noprogress_closeout=False;wall_reserve_closeout=False;early_tool_closeout=False
   decoupled_compact=compact and decision.reason=="compaction_request_admitted"
-  force_closeout=(not decoupled_compact and (decision.request_count==self.policy.config.max_requests or early_eof_closeout))
+  force_closeout=(not decoupled_compact and (decision.request_count==self.policy.config.max_requests or early_tool_closeout))
   slot=daily_delivery_check.reserve_answer(q,compact=compact,last=force_closeout)
   if not compact and q.get("tool_choice")=="none":
+   self.answer_only=True
    daily_delivery_check.attach_no_tool_stop(q)
   if slot:
-   self.answer_only=slot=="budget_answer_reserved"
+   if slot=="budget_answer_reserved":
+    self.answer_only=True
    append(self.out/"budget-events.jsonl",{"event":slot,"attempt":self.count})
    if slot=="budget_answer_reserved":
-    prefix="已重复翻页至正文末尾，提前" if early_eof_closeout else ""
+    prefix=("已重复翻页至正文末尾，提前" if early_eof_closeout
+            else "连续多次网页抓取无新有效正文，提前" if early_noprogress_closeout
+            else "剩余墙钟时间进入终答保留窗口，提前" if wall_reserve_closeout
+            else "工具连续不可用或失败，提前" if early_tool_closeout and decision.request_count<self.policy.config.max_requests
+            else "")
     print(f"[UAEA Host] {prefix}本轮进入收尾阶段（第 {self.count} 次请求，已关闭工具调用），正在生成阶段答复...",flush=True)
   if CPU and compact:
    q["metadata"]={"cpu_input":"","cpu_text":"","phase":self.phase,"attempt":self.count,"mode":"compact"}
@@ -250,7 +316,65 @@ class Capture(daily_host.Original):
   if not compact:
    compact_wire_tool_receipts(q)
   dump(self.out/f"actual-projected-request-{self.count}.json",q)
+  if not compact and (getattr(self,"_pending_compaction_pairs",None) or self._pending_compaction_pair is not None):
+   self._flush_compaction_pair(q,effective_arm,goal_telemetry)
   return q,d
+ def _queue_pending_compaction(self,pending_pair):
+  if not hasattr(self,"_pending_compaction_pairs") or self._pending_compaction_pairs is None:
+   self._pending_compaction_pairs=[]
+  self._pending_compaction_pairs.append(pending_pair)
+  self._pending_compaction_pair=pending_pair
+ def _flush_compaction_pair(self,q,effective_arm,goal_telemetry):
+  queue=list(getattr(self,"_pending_compaction_pairs",None) or [])
+  if not queue and self._pending_compaction_pair is not None:
+   queue=[self._pending_compaction_pair]
+  if not queue:
+   return
+  outbound_info=None
+  if q is not None:
+   outbound_info={
+    "attempt":self.count,
+    "body_sha256":digest(json.dumps(q,ensure_ascii=False).encode("utf-8")),
+    "projection_mode":goal_telemetry["projection_mode"] if goal_telemetry else ("legacy_"+str(self.arm)),
+    "effective_wire_arm":effective_arm,
+    "projected_head_ids":[h["candidate_id"] for h in goal_telemetry["projected_heads"]] if goal_telemetry else [],
+    "suppressed_head_ids":[h["candidate_id"] for h in goal_telemetry["suppressed_heads"]] if goal_telemetry else [],
+   }
+  # Strictly close out EVERY queued compaction 1-to-1 in FIFO order (zero silent overwrite or duplicate claiming).
+  # Pre-collect SHA-256 of ALL inline summaries present in the queue so no non-inline entry can ever
+  # claim a summary owned by an inline compaction. Any non-inline entry followed by a later compaction
+  # (inline OR non-inline, i.e. idx < len(queue) - 1) was superseded before outbound -> UNKNOWN.
+  inline_hashes={
+   digest(item["raw_compaction_summary"].encode("utf-8"))
+   for item in queue
+   if isinstance(item.get("raw_compaction_summary"),str) and item["raw_compaction_summary"].strip()
+  }
+  last_idx=len(queue)-1
+  for idx,raw_pending in enumerate(queue):
+   pending=deepcopy(raw_pending)
+   raw_sum=pending.get("raw_compaction_summary")
+   src_loc=pending.get("summary_source_location")
+   item_outbound=outbound_info
+   if not raw_sum:
+    if q is None:
+     src_loc="turn_ended_before_outbound"
+     item_outbound=None
+    elif idx!=last_idx:
+     src_loc="superseded_before_outbound"
+     item_outbound=None
+    else:
+     seen_hashes=set(getattr(self.goal_store,"seen_compaction_summary_hashes",set()) if self.goal_store is not None else set()) | inline_hashes
+     raw_sum,src_loc=extract_compaction_summary_from_outbound(q,already_seen_hashes=seen_hashes)
+   pair=finalize_paired_compaction_record(
+       pending,raw_summary=raw_sum,summary_source_location=src_loc,outbound_info=item_outbound)
+   cid_cmp=pending.get("compaction_id")
+   if (self.goal_store is not None and cid_cmp
+       and cid_cmp in getattr(self.goal_store,"compaction_pairings",{})
+       and cid_cmp not in getattr(self.goal_store,"compaction_closed_ids",set())):
+    self.goal_store.record_compaction_paired(pair["thread_id"],pair)
+   append(self.out/"compaction-paired-audit.jsonl",pair)
+  self._pending_compaction_pairs=[]
+  self._pending_compaction_pair=None
  def close(self):
   try:super().close()
   finally:self.sink.close()
@@ -266,6 +390,18 @@ class ResearchApp(daily_host.ContinuityApp):
    hosts=rows(self.events_path.parent/"host-rpc-results.jsonl")
    self._history_bridge.compacted_receipts=daily_compact_receipts.collect(
        self.thread_id,native,hosts,build_call_cache(native,hosts),self.goals.store.entries)
+   if self._history_bridge.goal_policy is not None:
+    c_turn_id=p.get("turnId")
+    c_item_id=(p.get("item") or {}).get("id")
+    pending_pair=build_pending_compaction_record(
+        self.goals.store,self.thread_id,turn_id=c_turn_id,item_id=c_item_id,
+        policy=self._history_bridge.goal_policy)
+    raw_sum,src_loc=extract_raw_compaction_summary(native,self.thread_id,turn_id=c_turn_id,item_id=c_item_id)
+    if raw_sum:
+     pending_pair["raw_compaction_summary"]=raw_sum
+     pending_pair["summary_source_location"]=src_loc
+    self.goals.store.record_compaction(self.thread_id,pending_pair)
+    self._history_bridge._queue_pending_compaction(pending_pair)
   return super()._handle_message(message)
  def _turn_lifecycle(self,event):
   super()._turn_lifecycle(event)
@@ -374,7 +510,7 @@ def seal(app,store,out,terminal_confirmed,reason):
   "host_generation":str(gen),"stop_reason":reason,"historical_call_cache_complete":complete_cache,
   "scope":"research-only; explicit successor may start a new Native Turn, never re-execute old calls"})
  return terminal_confirmed and complete_cache
-def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=None,on_finalizing=None):
+def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=None,on_finalizing=None,pending_goal_controls=None,prior_entry_outcome=None):
  global ACTIVE,POLICY,CPU_MODE
  route=WebRoute(frozenset()) if CPU else web_route(text,Path(source) if source else None,terminal_web=terminal_web,session_web=session_web)
  if route.basis=="await_topic":raise ValueError("Standalone /web needs a search topic")
@@ -474,6 +610,39 @@ def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=No
     assert store.path.read_bytes()==(source/"profile/goal-journal.jsonl").read_bytes()
    restored=True;loading[0]=False;snapshot(app,store,out,"restored-before-input")
    dump(out/"restore-proof.json",{"fresh":fresh,"source":str(source),"thread":thread,"full_Host_state_equal":not fresh,"normalizer_restored":not fresh,"Journal_bytes_equal":not fresh,"new_model_requests_during_restore":0,"new_tool_dispatches_during_restore":0,"historical_cache_entries":len(cached),"new_process":True,"original_process_absent":True})
+   resolved_prior_outcome=prior_entry_outcome
+   if resolved_prior_outcome is None and not fresh and (source/"entry-outcome.json").is_file():
+    try:resolved_prior_outcome=json.loads((source/"entry-outcome.json").read_text())
+    except (OSError,ValueError):resolved_prior_outcome={"classification":"unknown","advance_allowed":False}
+   active_goal_policy=GOAL_PROJECTION_POLICY
+   if active_goal_policy is None and GOAL_PROJECTION_MODE is not None:
+    active_goal_policy=GuardedProjectionPolicy(mode=GOAL_PROJECTION_MODE)
+   effective_goal_controls=PENDING_GOAL_CONTROLS if pending_goal_controls is None else pending_goal_controls
+   unapplied_unknown=[]
+   if effective_goal_controls:
+    for ctrl in effective_goal_controls:
+     cid_c=ctrl.get("candidate_id")
+     if cid_c in store.versions:
+      store.record_lifecycle(
+          cid_c,ctrl["action"],basis=ctrl["basis"],
+          horizon=ctrl.get("horizon"),control_id=ctrl.get("id"))
+     else:
+      miss={"event":"unapplied_unknown_candidate_id","control_id":ctrl.get("id"),
+            "action":ctrl.get("action"),"candidate_id":cid_c,"reason":"candidate_id_not_in_journal"}
+      unapplied_unknown.append(miss)
+      append(out/"goal-control-replay-audit.jsonl",miss)
+   app._history_bridge.unapplied_goal_controls=unapplied_unknown
+   if GOAL_PROJECTION_LOCK_MODE=="shadow_capture":
+    if active_goal_policy is None or active_goal_policy.mode!="shadow_capture":
+     raise StopRequested("STEP1A_SHADOW_LOCK_VIOLATION")
+   if active_goal_policy is not None:
+    app.goals.projection_policy=active_goal_policy
+    app.goals.prior_entry_outcome=resolved_prior_outcome
+    app._history_bridge.goal_store=store
+    app._history_bridge.goal_policy=active_goal_policy
+    app._history_bridge.goal_lock_mode=GOAL_PROJECTION_LOCK_MODE
+    app._history_bridge.prior_entry_outcome=resolved_prior_outcome
+    app._publish_runtime_context()
    initial_n=len(rows(out/"app-server-events.jsonl"));start=time.monotonic()
 
    POLICY=BudgetPolicy(make_budget_config(limits))
@@ -549,6 +718,21 @@ def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=No
    return result
   finally:
    if on_finalizing:on_finalizing()
+   if getattr(app._history_bridge,"_pending_compaction_pairs",None) or getattr(app._history_bridge,"_pending_compaction_pair",None) is not None:
+    app._history_bridge._flush_compaction_pair(None,None,None)
+   if getattr(app._history_bridge,"goal_policy",None) is not None:
+    obs_cls=result.get("classification") if "result" in locals() and isinstance(result,dict) else reason
+    dump(out/"goal-turn-observability.json",{
+     "schema":"uaea.goal_turn_observability.v1",
+     "projection_mode":app._history_bridge.goal_policy.mode,
+     "policy":app._history_bridge.goal_policy.to_dict(),
+     "entry_outcome_classification":obs_cls,
+     "prior_entry_outcome":app._history_bridge.prior_entry_outcome,
+     "event_counts":store.event_counts(thread) if thread else store.event_counts(),
+     "step1a_shadow_locked":bool(app._history_bridge.goal_lock_mode=="shadow_capture"),
+     "unapplied_unknown_controls":list(getattr(app._history_bridge,"unapplied_goal_controls",[])),
+     "last_request_telemetry":app._history_bridge.last_goal_telemetry,
+    })
    app.semantic_state.consume_raw_event=consume
    dump(out/"budget-policy-final.json",POLICY.snapshot())
    if restored:snapshot(app,store,out,"last-event-boundary")
