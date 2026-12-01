@@ -20,7 +20,7 @@ uaea status   # 随时查看受保护模型与会话状态
 ```
 
 - **常用快捷键**：启动页按 **`G`** 查看模型是否在线，按 **`Enter`** 继续所选会话；对话中输入 `/quit` 后，按 **`T`** 并确认即可停模型返回 PowerShell（直接按 `Enter` 保留模型现状退出，按 `M` 返回会话列表）。
-- **会话与中断恢复**：历史会话支持隐藏、恢复与只读硬链接检查点；连续按 `Ctrl+C` 会尽量完成现场封存，若末轮异常可从上一个可信检查点另开分支。独立恢复限定验证（`2026-11-27`）：3 个已有会话在原目录不可见时通过独立包、真实 Harness `0.170` 配合 CPU 测试应答器续接原 Thread，4 个新轮共重放旧工具调用 **0 次**；3 个检查点均无已保存的 Goal 候选，**非空候选的独立恢复仍待验证**。
+- **会话与中断恢复**：历史会话支持隐藏、恢复与只读硬链接检查点；连续按 `Ctrl+C` 会尽量完成现场封存，若末轮异常可从上一个可信检查点另开分支。独立恢复限定验证（`2026-11-27 ～ 2026-11-29`）：空 Goal 候选检查点下 3 个已有会话在原目录不可见时通过独立包、真实 Harness `0.170` 配合 CPU 测试应答器续接原 Thread（4 个新轮共重放旧工具调用 **0 次**）；**非空 Goal 候选**的独立恢复修复（`session_capsule.py` / `goal_continuity.py`）已完成离线 CPU 验证（`test_daily_session_capsule.py` **8/8 PASS**），真实长程人类日用稳定性仍在持续观察。
 - **详细操作指南**：[Windows 启动器与快捷键](scripts/research/daily/windows/README.md) · [Daily 恢复与 CPU 回归](scripts/research/daily/README.md) · [独立会话恢复包工具](scripts/research/daily/session_capsule.py)
 
 ---
@@ -62,14 +62,14 @@ uaea status   # 随时查看受保护模型与会话状态
 
 ---
 
-## 当前真实状态（截至 2026-11-28）
+## 当前真实状态（截至 2026-12-01）
 
 | 模块 / 里程碑 | 当前状态 | 说明 |
 |---|---|---|
-| **N1X Daily 日常入口** | 可用（持续打磨） | 基于本地 **Codex Harness `0.170`** + **Nemotron Bolt 74B (vLLM `0.32.0`)**；已完成中断封存及空 Goal 候选检查点下的 CPU 应答器独立恢复验证（4 新轮 0 旧调用重放；非空候选独立恢复待验） |
+| **N1X Daily 日常入口** | 可用（持续打磨） | 基于本地 **Codex Harness `0.170`** + **Nemotron Bolt 74B (vLLM `0.32.0`，正式 `32K` 启动口径不变)**；已完成中断封存、空候选 CPU 应答器独立恢复验证（4 新轮 0 旧调用重放），以及非空 Goal 候选独立恢复离线 CPU 修复核验（`test_daily_session_capsule.py` 8/8）；真实长程人类日用稳定性仍在持续观察 |
 | **Harness Runtime 基线** | `CLOSED` | 权威边界与失败恢复契约已冻结，无需 fork Codex Core |
 | **Phase-1 语义契约** | `FROZEN` | 子模块锁定 `1f311291`，仅复用其语义对象与边界抽象，不启用旧执行循环 |
-| **Goal Hypothesis (`M1–M5`)** | `M2` 限定存在性 / `M3 PARTIAL` / `M4–M5 UNKNOWN` | 候选修订、保存与跨会话送达已有实例；**Track B (2026-11-27/28)** 进展与 E2 有限诊断边界详见 [研究全景地图](docs/research/research-foundation-map.md) 与 [2026-11 月志](docs/research/CHANGELOG-202611.md) |
+| **Goal Hypothesis (`M1–M5`)** | `M2` 限定存在性 / `M3 PARTIAL` / `M4–M5 UNKNOWN` | 候选修订、保存与跨会话送达已有实例；**Track B (`2026-11-27 ～ 2026-12-01`)** 在 Stage 2A `E2 v1.3` 与 `64K CUDA Graph v1.4–v1.6` 按热红线/工程门禁中止后，转为隔离 `64K Eager (900s) v1.1` 完成 **24/24 首尝试全交付工程 PASS**；并列原判与补充统一 D3 双盲复核一致选定 `SELECT_COT_MEDIUM`，严格统一复核门禁收口为 `STOP_ALL_NO_STAGE_2B`（维持 `M3 = PARTIAL, M4/M5 = UNKNOWN` 且正式 `32K` 启动口径不变），详见 [研究全景地图](docs/research/research-foundation-map.md) 与 [2026-11 月志](docs/research/CHANGELOG-202611.md) |
 | **Memory 长期记忆** | `Research Reserved` | 预留研究方向：保留来源存储资产，不开放自动 Memory Admission |
 | **认知 LoRA 训练** | `Planned`（未实装） | 规划中的研究方向，当前尚未落地实现与训练闭环（现阶段聚焦 Goal 预测研究） |
 

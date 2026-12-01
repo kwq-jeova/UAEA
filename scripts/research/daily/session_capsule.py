@@ -80,11 +80,12 @@ def verify_source(run):
 
 
 def witness_files(run):
+    import pickle
     result = read(run / "result.json")
     dv = result["delivery_validation"]
     files = ["result.json", "cleanup.json", "resume-manifest.json", "latest-checkpoint.json", "input.json",
              "after-state.json", "host-state.pickle", "normalizer.pickle", "semantic-calls.json",
-             "profile/goal-journal.jsonl", "app-server-events.jsonl", "execution-contract.trajectory.jsonl",
+             "profile/goal-journal.jsonl", "app-server-events.jsonl",
              "host-rpc-results.jsonl", "web-access-policy.json", "budget-events.jsonl", "budget-policy-final.json",
              "model-http-audit.jsonl", f"actual-projected-request-{result['provider_requests']}.json"]
     require(re.fullmatch(r"[a-zA-Z0-9_-]+", dv["upstream_request_id"]), "Invalid SSE source ID")
@@ -94,7 +95,13 @@ def witness_files(run):
     generation = safe_dir(Path(resume["host_generation"]))
     require(generation.parent == run / "checkpoints", "Generation outside checkpoint")
     paths.append(generation)
-    paths.extend(run / relative(k) for k in read(generation / "manifest.json")["event_prefixes"])
+    event_prefixes = read(generation / "manifest.json")["event_prefixes"]
+    paths.extend(run / relative(k) for k in event_prefixes)
+    state = pickle.loads((run / "host-state.pickle").read_bytes())
+    has_exec_obs = any(getattr(st, "execution_observation_id", None) for st in state.runtime_objects.step_runs)
+    traj = run / "execution-contract.trajectory.jsonl"
+    if has_exec_obs or traj.exists() or "execution-contract.trajectory.jsonl" in event_prefixes:
+        paths.append(traj)
     native = safe_dir(Path(resume["native_home"]))
     require(native == DATA / "sealed/live/runs" / run.name / "codex-home", "Unexpected Native seal location")
     native_proof = native.parent / "native-copy-proof.json"

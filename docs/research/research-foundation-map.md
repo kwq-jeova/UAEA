@@ -8,7 +8,17 @@ Information boundary checkpoint: 2026-10-05（最新 authority 人工未验收�
 版本维护：[2026-11-10本地Git检查点与验证范围](../implementation/checkpoints/goal-research-checkpoint-20261110.md)。
 
 
-## 最新进度（2026-11-27–28：Daily 独立恢复 & Track B E2 有限诊断）
+## 最新进度（2026-11-29 ～ 2026-12-01：非空候选独立恢复 & Track B 64K Eager v1.1 收口）
+
+| 主题 | 实际观察 | 评价边界与里程碑口径 |
+|---|---|---|
+| **Task 1：非空 Goal 候选独立恢复（2026-11-29）** | 修复 `scripts/research/daily/session_capsule.py` 与 `scripts/research/goal_continuity.py` 在源目录离线后的累积事件溯源与前缀 fail-closed 边界；`test_daily_session_capsule.py` **8/8 PASS**，并完成离线 CPU 修复前后对照核验（仓外留档 `research-records/goal-capsule-cpu-verify-20261129/`）。 | 仅确认离线 CPU 独立恢复正确性；**真实长程人类日用稳定性仍在持续观察**，不自动提升 `M3/M4/M5` 评级。 |
+| **Track B：Stage 2A `E2 v1.3` 与 `64K CUDA Graph v1.4–v1.6` 门禁中止（2026-11-29 ～ 12-01）** | Stage 2A 4×3=12 首尝试（`track-b-e2v2-prereg-20261129/`，15/15 封存）交付 7/12、5/12 `UNKNOWN`、配对 `0/0`，触发 Stop Rule 3 记 `PARTIAL / STOP_NO_STAGE_2B`。Bolt `64K CUDA Graph (medium_effort)` 4K 无思考预热准入复测（`bolt-cg-medium-warmup4k-nothink-20261130T0825Z/`）交付 1/2 记 `PARTIAL / NO_ADMISSION`；`track-b-cot-prereg-20261130T0931Z/` `v1.4–v1.6`（32/32 封存）工程验证 `eng_verify_v16` 录 `0/2 FAIL` 后按热红线/工程门禁正式结案退出。 | 失败与中止原件完整封存，不放宽热红线与门禁；**正式 `32K` 启动配置与护栏保持零变更**。 |
+| **Track B：隔离 `64K Eager (900s) v1.1` 24/24 与双盲/补充统一 D3 复核（2026-12-01）** | 切换隔离 `64K Eager (900s) v1.1`（`track-b-cot-eager-prereg-20261201T0003Z/`，32/32 封存，`runs/cot24_eager_live_v11/`），**24/24 首尝试全交付工程 PASS**（耗时 `5,429.26s`、0 硬红线、0 热降频、50/50 空闲核验通过、Commit 最小余量 `+16.74 GiB`）。锁定后解盲原判：`CoT-OFF 6/12`（`2/2/2`）vs `CoT-Medium 9/12`（`2/3/4`），`b=3, c=0, p=0.25`，判 `SELECT_COT_MEDIUM` / `CANDIDATE_STAGE_2B_SINGLE_ELIGIBLE_MODE`。离线补充 12-cell（`S2A-01` + `S2A-03`）统一 D3/口径独立双盲复核（`supplemental_d3_recheck/`，原 `v1.1` 文件零修改）：12/12 全票一致（`S2A-01` 3 格 `Y: 1→0`），灵敏度结果为 `CoT-OFF 5/12` vs `CoT-Medium 7/12`（`b=2, c=0, p=0.50`），仍判 `SELECT_COT_MEDIUM`，整体门禁收紧为 `STOP_ALL_NO_STAGE_2B`（`b_sys=1 < 2`）。 | 隔离 `64K Eager` 仅用于受控实验，**正式 `32K` 启动口径不变**；并列保留原判与补充统一 D3 复核，审慎按 `STOP_ALL_NO_STAGE_2B` 收口，保持 **`M2` 限定存在性、`M3: PARTIAL`、`M4/M5: UNKNOWN`、`Memory: Research Reserved`**。 |
+
+仓外归档总台账与目录索引：`research-records/INDEX.md`（第 9 类）及 `archive/maintenance-records/track-b-closeout-archive-current.txt`。
+
+## 2026-11-27–28 阶段记录（Daily 独立恢复 & Track B E2 有限诊断）
 
 | 主题 | 实际观察 | 评价边界与里程碑口径 |
 |---|---|---|

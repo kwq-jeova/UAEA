@@ -303,12 +303,60 @@ class ContinuityJournal:
         old = {r["metadata"]["previous_candidate_id"] for r in records}
         return [r for r in records if r["object_id"] not in old]
 
-    def source_status(self, input_id):
+    @staticmethod
+    def _prefix_proves_input(prefix_bytes, record):
+        if not record:
+            return False
+        m = record.get("metadata") or {}
+        prov = m.get("provenance") or {}
+        try:
+            rows = [json.loads(line) for line in prefix_bytes.decode("utf-8").splitlines() if line.strip()]
+        except (UnicodeDecodeError, ValueError):
+            return False
+        for row in rows:
+            msg = row.get("message", {})
+            it = msg.get("params", {}).get("item", {})
+            if msg.get("method") == "item/completed" and it.get("type") == "userMessage":
+                par = msg["params"]
+                text = "".join(c.get("text", "") for c in it.get("content", []) if c.get("type") == "text")
+                if (par.get("turnId") == prov.get("turn_id")
+                        and par.get("threadId") == prov.get("thread_id")
+                        and text == m.get("text")
+                        and hashlib.sha256(text.encode()).hexdigest() == m.get("raw_text_sha256")):
+                    return True
+        return False
+
+    def source_status(self, input_id, *, native_fallback=None):
         origin = self.origins.get(input_id)
         if not origin: return "original_native_record_unavailable"
         p = Path(origin["path"])
         try: raw = p.read_bytes()
-        except OSError: return "original_native_record_unavailable"
+        except OSError:
+            if p.name != "app-server-events.jsonl":
+                return "original_native_record_unavailable"
+            fallback = Path(native_fallback) if native_fallback is not None else (self.root.parent / "app-server-events.jsonl")
+            try: raw = fallback.read_bytes()
+            except OSError: return "original_native_record_unavailable"
+            record = self.inputs.get(input_id)
+            expected_thread = ((record or {}).get("metadata") or {}).get("provenance", {}).get("thread_id")
+            if expected_thread:
+                try:
+                    fb_rows = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
+                except (UnicodeDecodeError, ValueError):
+                    return "original_native_prefix_mismatch"
+                seen_threads = {
+                    (r.get("message", {}).get("params") or {}).get("threadId")
+                    for r in fb_rows
+                    if (r.get("message", {}).get("params") or {}).get("threadId")
+                }
+                if seen_threads and expected_thread not in seen_threads:
+                    return "original_native_record_unavailable"
+            prefix = raw[:origin["bytes"]]
+            return ("original_native_prefix_verified"
+                    if len(prefix) == origin["bytes"]
+                    and hashlib.sha256(prefix).hexdigest() == origin["sha256"]
+                    and self._prefix_proves_input(prefix, record)
+                    else "original_native_prefix_mismatch")
         prefix = raw[:origin["bytes"]]
         return ("original_native_prefix_verified" if len(prefix) == origin["bytes"]
                 and hashlib.sha256(prefix).hexdigest() == origin["sha256"]
