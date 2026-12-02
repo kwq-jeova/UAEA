@@ -15,8 +15,9 @@ from typing import MutableMapping
 
 ENV_NAMES = frozenset({
     "SERPAPI_KEY", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy",
-    "NO_PROXY", "no_proxy",
+    "NO_PROXY", "no_proxy", "UAEA_WEB_SEARCH_DEFAULT_PROVIDER",
 })
+SUPPORTED_DEFAULT_SEARCH_PROVIDERS = frozenset({"google", "duckduckgo", "bing"})
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 
@@ -119,6 +120,14 @@ def load_web_environment(
         raise WebEnvironmentError("Invalid SERPAPI_KEY format.")
     if key:
         updates["SERPAPI_KEY"] = key
+    default_provider = (
+        target.get("UAEA_WEB_SEARCH_DEFAULT_PROVIDER", "").strip()
+        or file_values.get("UAEA_WEB_SEARCH_DEFAULT_PROVIDER", "").strip()
+    ).lower()
+    if default_provider:
+        if default_provider not in SUPPORTED_DEFAULT_SEARCH_PROVIDERS:
+            raise WebEnvironmentError("Invalid UAEA_WEB_SEARCH_DEFAULT_PROVIDER; use google, duckduckgo, or bing.")
+        updates["UAEA_WEB_SEARCH_DEFAULT_PROVIDER"] = default_provider
     key_present = bool(key)
     proxy_present = all(updates.get(name) for name in ("HTTP_PROXY", "HTTPS_PROXY"))
     if report:

@@ -15,7 +15,14 @@
   "adapter_limits": {
     "generic": {},
     "bolt-74b": {
-      "provider_requests_per_turn": 8
+      "provider_requests_per_turn": 8,
+      "chat_template_kwargs": {
+        "enable_thinking": true,
+        "medium_effort": true
+      },
+      "compact_chat_template_kwargs": {
+        "enable_thinking": false
+      }
     }
   }
 }

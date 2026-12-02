@@ -41,6 +41,9 @@ if not 1 <= cfg["port"] <= 65535 or not cfg["model"] or not Path(cfg["overlay"])
 assert args[args.index("--max-model-len") + 1] == "65536", "Expected 65536 context"
 assert args[args.index("--kv-cache-memory-bytes") + 1] == "1073741824", "Expected 1 GiB fixed KV"
 assert "--exclude-tools-when-tool-choice-none" in args, "Missing --exclude-tools-when-tool-choice-none"
+assert "--enforce-eager" not in args, "Official 64K CG launch must not pass --enforce-eager"
+assert "--compilation-config" in args, "Missing --compilation-config for 64K CG launch"
+assert json.loads(args[args.index("--compilation-config") + 1]) == {"mode": 0, "cudagraph_mode": "FULL_DECODE_ONLY", "cudagraph_capture_sizes": [1]}, "Unexpected --compilation-config"
 model = Path(args[0])
 index = json.loads((model / "model.safetensors.index.json").read_text(encoding="utf-8"))
 shards = set(index["weight_map"].values())

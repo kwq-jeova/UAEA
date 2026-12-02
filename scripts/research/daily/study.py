@@ -56,12 +56,29 @@ def validated_temperature(value):
  if temp!=temp or temp<0.0 or temp>2.0:
   raise ValueError("Unsupported temperature: "+repr(value))
  return temp
+def validated_chat_template_kwargs(value):
+ if value is None:return None
+ if not isinstance(value,dict):
+  raise ValueError("Unsupported chat_template_kwargs: "+repr(value))
+ out={}
+ for k,v in value.items():
+  if not isinstance(k,str) or not k:
+   raise ValueError("Unsupported chat_template_kwargs key: "+repr(k))
+  if not isinstance(v,(bool,int,float,str)):
+   raise ValueError("Unsupported chat_template_kwargs value for "+k+": "+repr(v))
+  out[k]=v
+ return out
 def apply_sampling_limits(q,limits=None,*,compact=False):
- if compact:return
  lim=P["limits"] if limits is None else limits
+ if compact:
+  ctk=validated_chat_template_kwargs(lim.get("compact_chat_template_kwargs"))
+  if ctk is not None:q["chat_template_kwargs"]=deepcopy(ctk)
+  return
  q["max_output_tokens"]=lim["output_tokens"]
  temp=validated_temperature(lim.get("temperature"))
  if temp is not None:q["temperature"]=temp
+ ctk=validated_chat_template_kwargs(lim.get("chat_template_kwargs"))
+ if ctk is not None:q["chat_template_kwargs"]=deepcopy(ctk)
 def guard_check(guard):
  if guard is None:return
  daily_host.check_guard(guard)
@@ -178,20 +195,37 @@ class Capture(daily_host.Original):
   if daily_delivery_check.is_external_web_outage(self.turn_web_receipts):
    append(self.out/"budget-events.jsonl",{"event":"external_web_outage","attempt":self.count,"reason":daily_delivery_check.OUTAGE})
    raise ExternalWebOutage(daily_delivery_check.OUTAGE)
+  tls=getattr(self,"_restored_context_local",None)
+  if tls is not None:tls.snapshot=None
   q,d=self.synchronized_projection(*a,**kw);q=deepcopy(q)
   compact=any(x.get("kind")=="host_context_deferred_for_compaction"for x in d)
   decision=self.policy.begin_request("provider-"+str(self.count),compact=compact)
   append(self.out/"budget-events.jsonl",{"event":"request_admission","attempt":self.count,"compact":compact,"decision":decision.to_dict()})
   if not decision.request_allowed:
    self.budget_stop=decision.to_dict();raise StopRequested(budget_stop_reason(self.budget_stop))
-  host,_omitted,_size=self._bounded_blocks(self._runtime_context["blocks"])
-  expected=json.loads(host["uaea.goal_hypotheses"]["value"])
+  runtime_ctx=getattr(tls,"snapshot",None) if tls is not None else None
+  if runtime_ctx is None:
+   ctx_lock=getattr(self,"_lock",None)
+   if ctx_lock is not None:
+    with ctx_lock:runtime_ctx=deepcopy(self._runtime_context)
+   else:
+    runtime_ctx=deepcopy(self._runtime_context)
+  if runtime_ctx is None:
+   raise ValueError("Required Host context unavailable; refusing to forward")
   source=next((entry for entry in d if entry.get("source")=="published_host_snapshot"),{})
+  snap_sha=runtime_ctx.get("context_sha256")
+  source_sha=source.get("host_context_sha256")
+  if source_sha is not None and (not snap_sha or snap_sha!=source_sha):
+   raise ValueError("Host runtime context snapshot version mismatch; refusing to forward")
+  if source.get("thread_id") is not None and source.get("thread_id")!=runtime_ctx.get("thread_id"):
+   raise ValueError("Host runtime context thread_id mismatch; refusing to forward")
+  host,_omitted,_size=self._bounded_blocks(runtime_ctx["blocks"])
+  expected=json.loads(host["uaea.goal_hypotheses"]["value"])
   if self.count==1:dump(self.out/"pre-toggle-first-request.json",q)
   effective_arm=self.arm
   goal_telemetry=None
   if self.goal_policy is not None and self.goal_store is not None:
-   tid=self._runtime_context["thread_id"]
+   tid=runtime_ctx["thread_id"]
    _,goal_telemetry=self.goal_store.guarded_view(
        tid,policy=self.goal_policy,compact=compact,
        prior_entry_outcome=self.prior_entry_outcome,
@@ -208,6 +242,9 @@ class Capture(daily_host.Original):
   proof["source_bindings"]=source.get("native_context_bindings",[])
   proof["expected_view"]=expected
   proof["compact"]=compact
+  proof["runtime_context_snapshot_sha256"]=snap_sha
+  proof["runtime_context_input_id"]=runtime_ctx.get("input_id")
+  proof["single_snapshot_consistent"]=(source_sha is None or snap_sha==source_sha)
   if goal_telemetry is not None:
    proof["projection_mode"]=goal_telemetry["projection_mode"]
    proof["turn_suppression_reasons"]=goal_telemetry["turn_suppression_reasons"]
@@ -237,7 +274,7 @@ class Capture(daily_host.Original):
       if proof["current_renderer_item_removed"] and source["current_goal_index"]<index:index-=1
       slots[key]=(index,self._render_blocks({key:host[key]})[0])
     recovery=daily_compact_receipts.project_with_priority(
-       q,self._runtime_context["thread_id"],self.compacted_receipts,host_limit=self.max_recovery_bytes,
+       q,runtime_ctx["thread_id"],self.compacted_receipts,host_limit=self.max_recovery_bytes,
        host_bytes=_size,current_index=pos,optional_slots=slots)
     append(self.out/"compact-receipt-audit.jsonl",{"attempt":self.count,**recovery})
    verified_web=self.web_basis.project(q,self.emitted_web_calls,last_request=last_request,closing=closing)
@@ -289,6 +326,7 @@ class Capture(daily_host.Original):
     })
     self.budget_stop={**decision.to_dict(),"action":"stop","status":"budget_stop","reason":"final_answer_wall_reserve_exhausted"}
     raise StopRequested("budget_stop:final_answer_wall_reserve_exhausted")
+   apply_sampling_limits(q,compact=True)
    early_eof_closeout=False;early_noprogress_closeout=False;wall_reserve_closeout=False;early_tool_closeout=False
   decoupled_compact=compact and decision.reason=="compaction_request_admitted"
   force_closeout=(not decoupled_compact and (decision.request_count==self.policy.config.max_requests or early_tool_closeout))

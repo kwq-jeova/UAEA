@@ -87,7 +87,7 @@ def collect_challenge(request, state, sampler_run, sample_fn=metrics):
  state["attempt_start_monotonic"]=started
  try:frame=sample_fn()
  finally:state["attempt_seconds"]=time.monotonic()-started
- if any(type(v) not in (int,float) or not math.isfinite(v) or v<0 for v in frame.values()):
+ if any(type(v) not in (int,float) or not math.isfinite(v) or (k!="gpu_t_limit_c" and v<0) for k,v in frame.items()):
   raise ValueError("INVALID_METRIC")
  elapsed=time.monotonic()-started
  if elapsed>2:raise TimeoutError("Linux sample exceeded 2s query budget")

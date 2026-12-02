@@ -6,6 +6,7 @@ os.umask(0o077)
 from daily_paths import DATA, HARNESS, guarded_url, launch_config
 B = DATA
 import study
+import daily_guard_gate
 from daily_source_calendar import calendar_notice
 from daily_web import RESUME_SEARCH, command_body, parse_session_web_command, permitted_tools, revokes_session_web, web_activity, web_route
 from entry_helpers import assert_empty_branch_target, clone_branch_web_sources, previous, reviewed_budget_source, verify_branch_source, verify_native_origin, write_branch_origin
@@ -35,9 +36,9 @@ def publish_natural(self):
  bridge.set_runtime_context(state["blocks"],thread_id=self.thread_id,input_id=state["input_id"])
 study.ResearchApp._publish_runtime_context_snapshot=publish_natural
 def owned_guard(guard):
- if guard is None:return
+ if guard is None:return None
  try:
-  _verify_owned_guard(guard)
+  return _verify_owned_guard(guard)
  except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
   raise study.StopRequested("RESOURCE_GUARD: "+str(exc)) from exc
 
@@ -49,7 +50,7 @@ def _verify_owned_guard(guard):
  manifest=json.loads((guard/"service/manifest.json").read_text())
  ready=json.loads((guard/"service/ready.json").read_text())
  cfg=launch_config()
- if ready.get("url")!=guarded_url(cfg) or ready.get("model")!=cfg["model"] or ready.get("context")!=cfg["context"]:raise RuntimeError("wrong guarded service")
+ def_binding=daily_guard_gate.verify_ready_and_service_binding(guard,cfg)
  os.kill(manifest["supervisor"],0)
  if Path("/proc/"+str(manifest["pgid"])+"/stat").read_text().split()[21]!=str(manifest["starttime"]):raise RuntimeError("service process identity changed")
  heart=guard/"service/heartbeat-status.json"
@@ -60,7 +61,11 @@ def _verify_owned_guard(guard):
    host=json.loads((guard/"host-metrics.json").read_text())
    linux=json.loads((guard/"linux-metrics.json").read_text())
    if host.get("run_id")==manifest["run_id"]==linux.get("guard_run_id") and host.get("valid") is True and linux.get("valid") is True:
-    study.daily_host.check_guard(guard);return
+    study.daily_host.check_guard(guard)
+    th_check=daily_guard_gate.verify_guard_thermal_ready(guard,require_recovery=False)
+    if not th_check.get("thermal_ready"):
+     raise RuntimeError("guard thermal telemetry not ready: "+str(th_check.get("reason")))
+    return def_binding
    raise RuntimeError("guard run/telemetry identity invalid")
   time.sleep(.05)
  raise RuntimeError("guard heartbeat did not advance within 3 seconds")
@@ -109,7 +114,7 @@ def classify_turn_outcome(result,resume):
          "classification":result.get("classification","unknown"),
          "stop_reason":result.get("reason",resume.get("stop_reason","unknown")),
          "policy":"No automatic continuation after incomplete delivery, budget stop, execution/resource failure or external interruption; retain attempt and require review."}
-def record_outcome(out,blocked,result,resume,problem=None):
+def record_outcome(out,blocked,result,resume,problem=None,post_turn_gate=None):
  outcome=classify_turn_outcome(result,resume)
  if problem is None and outcome["advance_allowed"]:
   try:
@@ -120,6 +125,12 @@ def record_outcome(out,blocked,result,resume,problem=None):
  if problem is not None:
   outcome.update(advance_allowed=False,state_recoverable=False,
                  entry_error=type(problem).__name__,entry_error_detail=str(problem))
+ if isinstance(post_turn_gate,dict) and post_turn_gate.get("ok") is not True:
+  outcome["advance_allowed"]=False
+  outcome["post_turn_gate_ok"]=False
+  outcome["post_turn_gate_reasons"]=list(post_turn_gate.get("reasons") or [])
+  if post_turn_gate.get("tri_id"):
+   outcome["server_terminal_state"]=post_turn_gate["tri_id"].get("server_terminal_state")
  study.dump(out/"entry-outcome.json",outcome)
  if not outcome["advance_allowed"]:
   quarantined=(outcome.get("stop_reason") in (TEXT_ONLY,PREAMBLE,OUTAGE) or outcome.get("classification")==OUTAGE_CLASS)
@@ -253,8 +264,11 @@ def run_profile(a, home):
   (workspace/"index.md").write_text("# CPU protocol fixture\nThis is not a natural user Goal.\n")
  else:
   if a.guard is None:a.guard=auto_guard()
-  owned_guard(a.guard)
-  (home/"service-reference.json").write_text(json.dumps({"guard":str(a.guard),"run_id":json.loads((a.guard/"service/manifest.json").read_text())["run_id"],"scope":"references existing protected service; does not launch or reconfigure it"}))
+  binding=owned_guard(a.guard)
+  svc_ref={"guard":str(a.guard),"run_id":json.loads((a.guard/"service/manifest.json").read_text())["run_id"],"scope":"references existing protected service; does not launch or reconfigure it"}
+  if isinstance(binding,dict):
+   svc_ref.update({k:binding[k] for k in ("service_pid","context","fixed_kv_bytes","compilation_config","enforce_eager") if k in binding})
+  (home/"service-reference.json").write_text(json.dumps(svc_ref,ensure_ascii=False,indent=2))
  study.INPUT_ORIGIN = "cpu_fixture" if a.cpu_fixture else "controlled_rehearsal" if a.rehearsal else "operator_supplied"
  study.P["source_root"]=str(workspace)
  study.CPU=a.cpu_fixture;study.CPU_MODE="form_fixture" if a.cpu_form_fixture else None;study.CPU_RUN_NAME="pilot-cpu-"+a.profile
@@ -375,20 +389,42 @@ def run_profile(a, home):
     pending_branch=None
    out=home/"runs"/("turn-"+time.strftime("%Y%m%dT%H%M%S")+"-"+uuid.uuid4().hex[:8])
    blocked=home/"needs-review.json"
+   pre_turn_gate=None
+   post_gate=None
+   if not a.cpu_fixture and a.guard is not None:
+    try:
+     pre_th=daily_guard_gate.verify_guard_thermal_ready(a.guard,max_wait_s=60.0,require_recovery=True)
+     if not pre_th.get("thermal_ready"):
+      raise RuntimeError("pre-turn guard thermal not ready: "+str(pre_th.get("reason")))
+     pre_q=daily_guard_gate.verify_vllm_queue_empty_2x(guarded_url(launch_config()))
+     if not pre_q.get("queue_empty_verified"):
+      raise RuntimeError("pre-turn vLLM queue not empty (2x /metrics kv==0 failed)")
+     pre_turn_gate={"thermal":pre_th,"queue_empty":pre_q}
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
+     raise study.StopRequested("PRE_TURN_GUARD_GATE: "+str(exc)) from exc
    blocked.write_text(json.dumps({"attempt":str(out),"reason":"turn in progress; cleared only after coherent seal"}))
    try:
     study.PENDING_GOAL_CONTROLS=_load_goal_controls()
+    turn_exc=None
     try:
      result=study.run_from(source,out,text,a.guard,on_finalizing=interrupt.begin_finalization,terminal_web=terminal_web,session_web=session_web,mode="form_fixture" if a.cpu_form_fixture else None)
+    except BaseException as exc:
+     turn_exc=exc
+     raise
     finally:
      study.PENDING_GOAL_CONTROLS=None
+     if not a.cpu_fixture and a.guard is not None and out.is_dir():
+      post_turn_info=daily_guard_gate.closeout_turn_guard_gate(
+          out,a.guard,guarded_url(launch_config()),turn_exception=turn_exc)
+      post_gate={"pre_turn":pre_turn_gate,"post_turn":post_turn_info}
+      study.dump(out/"turn-guard-gate.json",post_gate)
     resume=json.loads((out/"resume-manifest.json").read_text()) if (out/"resume-manifest.json").exists() else {}
    except (Exception,KeyboardInterrupt) as problem:
     # A sealed-copy failure can happen after a real final response was printed.
     if out.is_dir():
      try:prior_result=json.loads((out/"result.json").read_text())
      except (OSError,ValueError):prior_result={}
-     record_outcome(out,blocked,prior_result,{},problem)
+     record_outcome(out,blocked,prior_result,{},problem,post_turn_gate=(post_gate["post_turn"] if post_gate else None))
     raise
    try:
     source_note=calendar_notice(out,result)
@@ -404,8 +440,11 @@ def run_profile(a, home):
     if activity:print(activity,flush=True)
     elif not a.cpu_fixture and not policy["enabled"]:
      print("[UAEA Host] 本轮未开放网页工具。连续联网可输入 /web on。",flush=True)
-   if not record_outcome(out,blocked,result,resume)["advance_allowed"]:
+   post_turn_res=post_gate["post_turn"] if post_gate else None
+   if not record_outcome(out,blocked,result,resume,post_turn_gate=post_turn_res)["advance_allowed"]:
     if interrupt.exit_requested:return
+    if post_turn_res is not None and post_turn_res.get("ok") is not True:
+     raise RuntimeError("Post-turn guard gate failed; evidence retained at "+str(out))
     if (result.get("reason") in ("REQUEST_BUDGET_NO_RETRY","hard_time_limit",TEXT_ONLY,STAGE,DEGENERATE,PREAMBLE,OUTAGE) or result.get("classification") in ("external_interrupt",OUTAGE_CLASS)) and resume.get("resume_eligible") is True:
      stopped_source=review_stopped_turn()
      return

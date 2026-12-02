@@ -59,6 +59,7 @@ class ProviderHistoryBridge:
         self.stream_observer = stream_observer
         self.stream_observer_errors = 0
         self._runtime_context: dict[str, Any] | None = None
+        self._restored_context_local = threading.local()
         self._native_context: NativeContextIndex | None = None
         self._context_required = False
         if max_recovery_bytes <= 0:
@@ -269,25 +270,29 @@ class ProviderHistoryBridge:
         """Publish an immutable host snapshot; never obtain state from model messages."""
         with self._lock:
             self._context_required = True
-            self._runtime_context = None
-            if not thread_id or not input_id:
-                raise ValueError("Host context identity missing")
-            block = context.get("uaea.semantic_state_projection", {})
-            if block.get("kind") != "application":
-                raise ValueError("Host state projection missing")
-            projection = json.loads(block["value"])
-            if not projection.get("task_id") or not projection.get("effective_state_id"):
-                raise ValueError("Host state scope/version missing")
-            for block in context.values():
-                if block.get("kind") not in {"application", "untrusted"} or not isinstance(block.get("value"), str):
-                    raise ValueError("Invalid host context block")
-            # Keep authoritative facts outside the model window. The serialized
-            # transport copy is bounded in restore_runtime_context; rejecting here
-            # would discard the snapshot after a successful tool execution.
-            self._runtime_context = deepcopy({
-                "blocks": context, "thread_id": thread_id, "input_id": input_id,
-                "context_sha256": hashlib.sha256(json.dumps(
-                    context, sort_keys=True, ensure_ascii=False).encode()).hexdigest()})
+            try:
+                if not thread_id or not input_id:
+                    raise ValueError("Host context identity missing")
+                block = context.get("uaea.semantic_state_projection", {})
+                if block.get("kind") != "application":
+                    raise ValueError("Host state projection missing")
+                projection = json.loads(block["value"])
+                if not projection.get("task_id") or not projection.get("effective_state_id"):
+                    raise ValueError("Host state scope/version missing")
+                for block in context.values():
+                    if block.get("kind") not in {"application", "untrusted"} or not isinstance(block.get("value"), str):
+                        raise ValueError("Invalid host context block")
+                # Keep authoritative facts outside the model window. The serialized
+                # transport copy is bounded in restore_runtime_context; rejecting here
+                # would discard the snapshot after a successful tool execution.
+                snapshot = deepcopy({
+                    "blocks": context, "thread_id": thread_id, "input_id": input_id,
+                    "context_sha256": hashlib.sha256(json.dumps(
+                        context, sort_keys=True, ensure_ascii=False).encode()).hexdigest()})
+            except BaseException:
+                self._runtime_context = None
+                raise
+            self._runtime_context = snapshot
 
     def set_compaction(self, turn_id: str, active: bool) -> None:
         """Host lifecycle signal only; never infer compaction from model prose."""
@@ -445,6 +450,7 @@ class ProviderHistoryBridge:
             native = self._native_context
             required = self._context_required
             compaction = compact or self._compaction_turn_id is not None
+        self._restored_context_local.snapshot = state
         if state is None:
             if required:
                 raise ValueError("Required Host context unavailable; refusing to forward")

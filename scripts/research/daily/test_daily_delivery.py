@@ -156,10 +156,24 @@ class ReasoningEffortDeliveryTests(unittest.TestCase):
         study.apply_sampling_limits(q_normal, compact=False)
         self.assertEqual(q_normal["max_output_tokens"], 6144)
         self.assertEqual(q_normal["temperature"], 0.6)
+        if study.ADAPTER == "bolt-74b":
+            self.assertEqual(q_normal["chat_template_kwargs"], {"enable_thinking": True, "medium_effort": True})
+        else:
+            self.assertNotIn("chat_template_kwargs", q_normal)
 
         q_compact = {}
         study.apply_sampling_limits(q_compact, compact=True)
-        self.assertEqual(q_compact, {})
+        self.assertNotIn("max_output_tokens", q_compact)
+        self.assertNotIn("temperature", q_compact)
+        if study.ADAPTER == "bolt-74b":
+            self.assertEqual(q_compact, {"chat_template_kwargs": {"enable_thinking": False}})
+        else:
+            self.assertEqual(q_compact, {})
+
+        # Explicit generic limits (no chat_template_kwargs configured) stay 100% untouched on both paths.
+        q_generic_compact = {}
+        study.apply_sampling_limits(q_generic_compact, limits={"output_tokens": 6144, "temperature": 0.6}, compact=True)
+        self.assertEqual(q_generic_compact, {})
 
         q_reverted = {}
         study.apply_sampling_limits(q_reverted, limits={"output_tokens": 3072}, compact=False)

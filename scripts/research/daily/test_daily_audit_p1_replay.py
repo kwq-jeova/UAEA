@@ -798,36 +798,36 @@ class Group3Step1ALockAndSealedDenominatorTests(unittest.TestCase):
                 root / "step1a_s02" / "runs" / "turn-20261201T160000-bbb",
                 classification="completed", advance_allowed=True,
             )
-            # s03 (formal_batch): 1 clean completed turn -> passes completely
+            # s04 (formal_batch): 1 clean completed turn -> passes completely
             self._build_valid_step1a_run(
-                root / "step1a_s03" / "runs" / "turn-20261201T190000-ccc",
+                root / "step1a_s04" / "runs" / "turn-20261201T190000-ccc",
                 classification="completed", advance_allowed=True,
             )
-            # s04 (formal_batch): counterexamples -> missing entry-outcome (NO fallback to result.json!),
+            # s05 (formal_batch): counterexamples -> missing entry-outcome (NO fallback to result.json!),
             # missing proof, corrupt telemetry, and shadow_lock violation (arm="on")
             self._build_valid_step1a_run(
-                root / "step1a_s04" / "runs" / "turn-20261201T200001-noeo",
+                root / "step1a_s05" / "runs" / "turn-20261201T200001-noeo",
                 omit_entry_outcome=True,
             )
             self._build_valid_step1a_run(
-                root / "step1a_s04" / "runs" / "turn-20261201T200002-noproof",
+                root / "step1a_s05" / "runs" / "turn-20261201T200002-noproof",
                 omit_proof=True,
             )
             self._build_valid_step1a_run(
-                root / "step1a_s04" / "runs" / "turn-20261201T200003-corrupt",
+                root / "step1a_s05" / "runs" / "turn-20261201T200003-corrupt",
                 corrupt_telemetry=True,
             )
             self._build_valid_step1a_run(
-                root / "step1a_s04" / "runs" / "turn-20261201T200004-lockviol",
+                root / "step1a_s05" / "runs" / "turn-20261201T200004-lockviol",
                 projection_mode="guarded_projection", effective_wire_arm="on",
             )
 
             summary = _run_summary_cli(root)
-            # Partition check
+            # Partition check (v2.2: s01-s03 shakedown, s04+ formal_batch)
             shakedown = summary["pre_baseline_shakedown"]
             formal = summary["formal_batch"]
             self.assertEqual(shakedown["profiles"], ["step1a_s01", "step1a_s02"])
-            self.assertEqual(formal["profiles"], ["step1a_s03", "step1a_s04"])
+            self.assertEqual(formal["profiles"], ["step1a_s04", "step1a_s05"])
 
             # Shakedown s01 first threshold crossing MUST be preserved explicitly (1/1 = 100% > 27.4%)
             self.assertIsNotNone(shakedown["first_threshold_crossing"])
@@ -836,27 +836,27 @@ class Group3Step1ALockAndSealedDenominatorTests(unittest.TestCase):
             self.assertFalse(shakedown["hard_stop_gates"]["engineering_failure_rate_ok"])
 
             sessions_by_name = {s["profile"]: s for s in summary["sessions"]}
-            # Formal s03 clean completed turn passes with zero issues and preserves ordinary tool receipts
-            s03 = sessions_by_name["step1a_s03"]
-            self.assertEqual(s03["evidence_status"], "COMPLETE")
-            self.assertEqual(s03["completed_turns"], 1)
-            self.assertEqual(s03["censored_turns"], 0)
-            self.assertEqual(s03["shadow_capture_wire_violations"], 0)
-            self.assertEqual(s03["mode_deviations"], 0)
-            self.assertGreaterEqual(sum(s03["ordinary_tool_receipts_by_source"].values()), 1)
-
-            # Formal s04 counterexamples MUST ALL be flagged (ZERO silent fallback to result.json or advance_allowed=True)
+            # Formal s04 clean completed turn passes with zero issues and preserves ordinary tool receipts
             s04 = sessions_by_name["step1a_s04"]
-            self.assertEqual(s04["evidence_status"], "EVIDENCE_INCOMPLETE")
-            inc_by_run = {x["run"]: x["reasons"] for x in s04["evidence_incomplete_turns"]}
+            self.assertEqual(s04["evidence_status"], "COMPLETE")
+            self.assertEqual(s04["completed_turns"], 1)
+            self.assertEqual(s04["censored_turns"], 0)
+            self.assertEqual(s04["shadow_capture_wire_violations"], 0)
+            self.assertEqual(s04["mode_deviations"], 0)
+            self.assertGreaterEqual(sum(s04["ordinary_tool_receipts_by_source"].values()), 1)
+
+            # Formal s05 counterexamples MUST ALL be flagged (ZERO silent fallback to result.json or advance_allowed=True)
+            s05 = sessions_by_name["step1a_s05"]
+            self.assertEqual(s05["evidence_status"], "EVIDENCE_INCOMPLETE")
+            inc_by_run = {x["run"]: x["reasons"] for x in s05["evidence_incomplete_turns"]}
             self.assertIn("turn-20261201T200001-noeo", inc_by_run)
             self.assertTrue(any("entry_outcome" in i for i in inc_by_run["turn-20261201T200001-noeo"]))
             self.assertIn("turn-20261201T200002-noproof", inc_by_run)
             self.assertTrue(any("proof_index_mismatch" in i or "missing_projection_proof" in i for i in inc_by_run["turn-20261201T200002-noproof"]))
             self.assertIn("turn-20261201T200003-corrupt", inc_by_run)
             self.assertTrue(any("corrupt" in i for i in inc_by_run["turn-20261201T200003-corrupt"]))
-            self.assertGreaterEqual(s04["shadow_capture_wire_violations"], 1)
-            self.assertGreaterEqual(s04["mode_deviations"], 1)
+            self.assertGreaterEqual(s05["shadow_capture_wire_violations"], 1)
+            self.assertGreaterEqual(s05["mode_deviations"], 1)
             self.assertEqual(formal["evidence_status"], "EVIDENCE_INCOMPLETE")
             self.assertFalse(formal["hard_stop_gates"]["shadow_lock_intact"])
 
@@ -1161,37 +1161,37 @@ class Audit449FinalThreeExitsTests(unittest.TestCase):
                     Group3Step1ALockAndSealedDenominatorTests()._build_valid_step1a_run(dst)
                 return dst
 
-            # Positive clean baseline copy -> s03: host_completed=1, behavior_analyzable=1, COMPLETE, shadow_lock_intact=True
-            _seed_clean_copy("step1a_s03", "turn-20261201T210000-clean")
+            # Positive clean baseline copy -> s04: host_completed=1, behavior_analyzable=1, COMPLETE, shadow_lock_intact=True
+            _seed_clean_copy("step1a_s04", "turn-20261201T210000-clean")
 
-            # Corruption 1: corrupt actual-projected-request-1.json -> s04
-            d1 = _seed_clean_copy("step1a_s04", "turn-20261201T210001-badreq")
+            # Corruption 1: corrupt actual-projected-request-1.json -> s05
+            d1 = _seed_clean_copy("step1a_s05", "turn-20261201T210001-badreq")
             (d1 / "actual-projected-request-1.json").write_text("{truncated json", encoding="utf-8")
 
-            # Corruption 2: projection-proof valid=False + mismatched index 999 -> s05
-            d2 = _seed_clean_copy("step1a_s05", "turn-20261201T210002-badproof")
+            # Corruption 2: projection-proof valid=False + mismatched index 999 -> s06
+            d2 = _seed_clean_copy("step1a_s06", "turn-20261201T210002-badproof")
             pf_orig = json.loads((d2 / "projection-proof-1.json").read_text(encoding="utf-8"))
             pf_orig["valid"] = False
             (d2 / "projection-proof-1.json").unlink()
             (d2 / "projection-proof-999.json").write_text(json.dumps(pf_orig), encoding="utf-8")
 
-            # Corruption 3: keep model-http-audit.jsonl, delete request + proof + telemetry -> s06
-            d3 = _seed_clean_copy("step1a_s06", "turn-20261201T210003-allempty")
+            # Corruption 3: keep model-http-audit.jsonl, delete request + proof + telemetry -> s07
+            d3 = _seed_clean_copy("step1a_s07", "turn-20261201T210003-allempty")
             for fn in ("actual-projected-request-1.json", "projection-proof-1.json", "goal-projection-telemetry.jsonl"):
                 (d3 / fn).unlink(missing_ok=True)
 
             summary = _run_summary_cli(root)
             by_p = {s["profile"]: s for s in summary["sessions"]}
 
-            # Positive clean s03 passes BOTH denominators & shadow lock
-            self.assertEqual(by_p["step1a_s03"]["host_completed_turns"], 1)
-            self.assertEqual(by_p["step1a_s03"]["behavior_analyzable_turns"], 1)
-            self.assertEqual(by_p["step1a_s03"]["evidence_status"], "COMPLETE")
-            self.assertTrue(by_p["step1a_s03"]["shadow_lock_intact"])
+            # Positive clean s04 passes BOTH denominators & shadow lock
+            self.assertEqual(by_p["step1a_s04"]["host_completed_turns"], 1)
+            self.assertEqual(by_p["step1a_s04"]["behavior_analyzable_turns"], 1)
+            self.assertEqual(by_p["step1a_s04"]["evidence_status"], "COMPLETE")
+            self.assertTrue(by_p["step1a_s04"]["shadow_lock_intact"])
 
             # All 3 corrupted profiles have host_completed_turns=1 (entry-outcome untouched)
             # YET behavior_analyzable_turns MUST be 0, evidence_status=EVIDENCE_INCOMPLETE, shadow_lock_intact=False!
-            for pname in ("step1a_s04", "step1a_s05", "step1a_s06"):
+            for pname in ("step1a_s05", "step1a_s06", "step1a_s07"):
                 s = by_p[pname]
                 self.assertEqual(s["host_completed_turns"], 1, pname)
                 self.assertEqual(s["behavior_analyzable_turns"], 0, pname)
@@ -1199,10 +1199,10 @@ class Audit449FinalThreeExitsTests(unittest.TestCase):
                 self.assertFalse(s["shadow_lock_intact"], pname)
 
             # Verify exact failure reasons
-            self.assertTrue(any("corrupt_json" in r for r in by_p["step1a_s04"]["evidence_incomplete_turns"][0]["reasons"]))
-            self.assertTrue(any("not_valid" in r for r in by_p["step1a_s05"]["evidence_incomplete_turns"][0]["reasons"]))
-            self.assertTrue(any("proof_index_mismatch" in r for r in by_p["step1a_s05"]["evidence_incomplete_turns"][0]["reasons"]))
-            self.assertTrue(any("missing_all_projection_evidence_with_http_audit" in r for r in by_p["step1a_s06"]["evidence_incomplete_turns"][0]["reasons"]))
+            self.assertTrue(any("corrupt_json" in r for r in by_p["step1a_s05"]["evidence_incomplete_turns"][0]["reasons"]))
+            self.assertTrue(any("not_valid" in r for r in by_p["step1a_s06"]["evidence_incomplete_turns"][0]["reasons"]))
+            self.assertTrue(any("proof_index_mismatch" in r for r in by_p["step1a_s06"]["evidence_incomplete_turns"][0]["reasons"]))
+            self.assertTrue(any("missing_all_projection_evidence_with_http_audit" in r for r in by_p["step1a_s07"]["evidence_incomplete_turns"][0]["reasons"]))
 
             # Formal batch aggregate reflects dual denominator cleanly: 4 host_completed, ONLY 1 behavior_analyzable!
             formal = summary["formal_batch"]
@@ -1212,17 +1212,33 @@ class Audit449FinalThreeExitsTests(unittest.TestCase):
             self.assertFalse(formal["hard_stop_gates"]["shadow_lock_intact"])
 
     def test_exit3_real_step1a_s02_readonly_dedup_is_exact_17_search_14_fetch(self):
+        import shutil
         real_root = Path("/home/wqkan_wsl/uaea-n1x/research-records/m4-human-ready-20261119-v1/real-user")
         if not (real_root / "step1a_s02").is_dir():
             self.skipTest("historical step1a_s02 archive not present")
+        # 1) Verify full current real-user/step1a_s02 remains COMPLETE, shadow_lock_intact, and in shakedown
         summary = _run_summary_cli(real_root)
         by_p = {s["profile"]: s for s in summary["sessions"]}
         s02 = by_p["step1a_s02"]
+        self.assertEqual(s02["batch"], "pre_baseline_shakedown")
         self.assertEqual(s02["evidence_status"], "COMPLETE")
         self.assertTrue(s02["shadow_lock_intact"])
-        self.assertEqual(s02["host_completed_turns"], 6)
-        self.assertEqual(s02["behavior_analyzable_turns"], 6)
-        self.assertEqual(s02["ordinary_tool_receipts_by_source"], {"web_search": 17, "web_fetch": 14})
+        self.assertEqual(s02["host_completed_turns"], s02["behavior_analyzable_turns"])
+        self.assertGreaterEqual(s02["host_completed_turns"], 6)
+        # 2) Verify the exact 7-turn historical snapshot (up to #451) still deduplicates to 17 web_search / 14 web_fetch
+        orig_runs = sorted((real_root / "step1a_s02" / "runs").iterdir())
+        first_7 = [r for r in orig_runs if r.is_dir()][:7]
+        if len(first_7) == 7:
+            with tempfile.TemporaryDirectory() as td:
+                snap = Path(td) / "step1a_s02" / "runs"
+                snap.mkdir(parents=True)
+                for rd in first_7:
+                    (snap / rd.name).symlink_to(rd)
+                snap_sum = _run_summary_cli(Path(td))
+                snap_s02 = snap_sum["sessions"][0]
+                self.assertEqual(snap_s02["host_completed_turns"], 6)
+                self.assertEqual(snap_s02["behavior_analyzable_turns"], 6)
+                self.assertEqual(snap_s02["ordinary_tool_receipts_by_source"], {"web_search": 17, "web_fetch": 14})
 
 
 class Audit451FinalMicroBoundariesTests(unittest.TestCase):
@@ -1246,9 +1262,9 @@ class Audit451FinalMicroBoundariesTests(unittest.TestCase):
     def test_451_1_4101021d_deleting_only_http_audit_blocks_behavior_analyzable(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            d_clean = root / "step1a_s03" / "runs" / "turn-20261201T220000-clean"
+            d_clean = root / "step1a_s04" / "runs" / "turn-20261201T220000-clean"
             self._copy_4101021d(d_clean)
-            d_nohttp = root / "step1a_s04" / "runs" / "turn-20261201T220001-nohttp"
+            d_nohttp = root / "step1a_s05" / "runs" / "turn-20261201T220001-nohttp"
             self._copy_4101021d(d_nohttp)
             # Delete ONLY model-http-audit.jsonl (all other files intact!)
             (d_nohttp / "model-http-audit.jsonl").unlink()
@@ -1256,14 +1272,14 @@ class Audit451FinalMicroBoundariesTests(unittest.TestCase):
             summary = _run_summary_cli(root)
             by_p = {s["profile"]: s for s in summary["sessions"]}
 
-            # Positive clean s03 still passes
-            self.assertEqual(by_p["step1a_s03"]["host_completed_turns"], 1)
-            self.assertEqual(by_p["step1a_s03"]["behavior_analyzable_turns"], 1)
-            self.assertEqual(by_p["step1a_s03"]["evidence_status"], "COMPLETE")
-            self.assertTrue(by_p["step1a_s03"]["shadow_lock_intact"])
+            # Positive clean s04 still passes
+            self.assertEqual(by_p["step1a_s04"]["host_completed_turns"], 1)
+            self.assertEqual(by_p["step1a_s04"]["behavior_analyzable_turns"], 1)
+            self.assertEqual(by_p["step1a_s04"]["evidence_status"], "COMPLETE")
+            self.assertTrue(by_p["step1a_s04"]["shadow_lock_intact"])
 
-            # s04 missing HTTP anchor MUST be blocked from behavior_analyzable_turns!
-            s04 = by_p["step1a_s04"]
+            # s05 missing HTTP anchor MUST be blocked from behavior_analyzable_turns!
+            s04 = by_p["step1a_s05"]
             self.assertEqual(s04["host_completed_turns"], 1)
             self.assertEqual(s04["behavior_analyzable_turns"], 0)
             self.assertEqual(s04["evidence_status"], "EVIDENCE_INCOMPLETE")
@@ -1406,6 +1422,907 @@ class Audit451FinalMicroBoundariesTests(unittest.TestCase):
                 with self.assertRaises(study.StopRequested) as ctx:
                     cap_blk._restore(q_compact)
                 self.assertIn("final_answer_wall_reserve_exhausted", str(ctx.exception))
+
+
+class RouteB462DenominatorAndBoltCoTMediumTests(unittest.TestCase):
+    """#462 Route B regressions:
+    1) branch-origin.json recursive ancestry + step1a_s03 hidden empty shell + formal_batch s04+
+    2) Bolt-only chat_template_kwargs (normal, tool-continuation, compact) + real chat_template.jinja
+       + effective_wire_arm=='off' + COMPACTION_PAIRED + generic adapter zero-impact.
+    """
+
+    def test_r462_1_branch_origin_ancestry_and_hidden_shell_excluded_from_formal_batch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            g3 = Group3Step1ALockAndSealedDenominatorTests()
+            # s02 root (shakedown)
+            g3._build_valid_step1a_run(root / "step1a_s02" / "runs" / "turn-20261201T204854-b39caaf0")
+            # s02_01 branched directly from s02 (shakedown)
+            g3._build_valid_step1a_run(root / "step1a_s02_01" / "runs" / "turn-20261202T082500-br1")
+            (root / "step1a_s02_01" / "branch-origin.json").write_text(
+                json.dumps({"source": str(root / "step1a_s02" / "runs" / "turn-20261201T204854-b39caaf0")}),
+                encoding="utf-8",
+            )
+            # s05 branched transitively from s02_01 -> MUST ALSO be excluded from formal_batch!
+            g3._build_valid_step1a_run(root / "step1a_s05" / "runs" / "turn-20261202T090000-br2")
+            (root / "step1a_s05" / "branch-origin.json").write_text(
+                json.dumps({"source": str(root / "step1a_s02_01" / "runs" / "turn-20261202T082500-br1")}),
+                encoding="utf-8",
+            )
+            # s06 with corrupt branch-origin.json -> fail-closed to shakedown, NEVER formal_batch
+            g3._build_valid_step1a_run(root / "step1a_s06" / "runs" / "turn-20261202T090500-badbo")
+            (root / "step1a_s06" / "branch-origin.json").write_text("{corrupt", encoding="utf-8")
+            # s03 hidden empty shell (0 runs + matching dev/ino hidden marker) -> shakedown
+            s03_dir = root / "step1a_s03"
+            s03_dir.mkdir(parents=True)
+            s03_st = s03_dir.stat()
+            hidden_dir = root / ".uaea-session-manager" / "hidden"
+            hidden_dir.mkdir(parents=True)
+            (hidden_dir / "step1a_s03.json").write_text(json.dumps({"dev": s03_st.st_dev, "ino": s03_st.st_ino}), encoding="utf-8")
+            # s04 fresh delta-native formal session -> ONLY profile in formal_batch
+            g3._build_valid_step1a_run(root / "step1a_s04" / "runs" / "turn-20261202T100000-formal1")
+
+            summary = _run_summary_cli(root)
+            by_p = {s["profile"]: s for s in summary["sessions"]}
+            self.assertEqual(summary["formal_batch"]["profiles"], ["step1a_s04"])
+            self.assertEqual(summary["formal_batch"]["total_turns"], 1)
+            self.assertEqual(summary["formal_batch"]["behavior_analyzable_turns"], 1)
+            for pname in ("step1a_s02", "step1a_s02_01", "step1a_s03", "step1a_s05", "step1a_s06"):
+                self.assertEqual(by_p[pname]["batch"], "pre_baseline_shakedown", pname)
+            self.assertEqual(by_p["step1a_s02_01"]["branch_origin_ancestor"], "step1a_s02")
+            self.assertEqual(by_p["step1a_s05"]["branch_origin_ancestor"], "step1a_s02")
+            self.assertEqual(by_p["step1a_s03"]["batch_reason"], "hidden_empty_shell")
+            self.assertTrue(by_p["step1a_s06"]["batch_reason"].startswith("corrupt_branch_origin"))
+
+    def test_r462_2_live_real_user_formal_batch_is_exactly_zero(self):
+        real_root = Path("/home/wqkan_wsl/uaea-n1x/research-records/m4-human-ready-20261119-v1/real-user")
+        if not real_root.is_dir():
+            self.skipTest("real-user directory not present")
+        # Run default CLI (no --real-user-root override) to verify live default contract
+        proc = subprocess.run(
+            [sys.executable, "-B", str(SUMMARY_SCRIPT), "--json"],
+            capture_output=True, text=True, check=True,
+        )
+        summary = json.loads(proc.stdout)
+        by_p = {s["profile"]: s for s in summary["sessions"]}
+        if "step1a_s02_01" in by_p:
+            self.assertEqual(by_p["step1a_s02_01"]["batch"], "pre_baseline_shakedown")
+            self.assertEqual(by_p["step1a_s02_01"]["branch_origin_ancestor"], "step1a_s02")
+        if "step1a_s03" in by_p:
+            self.assertEqual(by_p["step1a_s03"]["batch"], "pre_baseline_shakedown")
+        # Before s04 starts, formal_batch MUST be 0 turns
+        if not any(p.startswith("step1a_s04") for p in by_p):
+            self.assertEqual(summary["formal_batch"]["profiles"], [])
+            self.assertEqual(summary["formal_batch"]["total_turns"], 0)
+            self.assertEqual(summary["formal_batch"]["host_completed_turns"], 0)
+            self.assertEqual(summary["formal_batch"]["behavior_analyzable_turns"], 0)
+
+    def test_r462_3_bolt_cot_medium_and_compact_nothink_3_paths_with_real_jinja_template(self):
+        import jinja2
+        plan_raw = json.loads((Path(__file__).resolve().parent / "plan.json").read_text(encoding="utf-8"))
+        # Verify plan.json isolation: bolt-74b has explicit kwargs; generic is untouched ({})
+        self.assertEqual(plan_raw["adapter_limits"]["generic"], {})
+        bolt_lim = {**plan_raw["limits"], **plan_raw["adapter_limits"]["bolt-74b"]}
+        generic_lim = {**plan_raw["limits"], **plan_raw["adapter_limits"]["generic"]}
+        self.assertEqual(bolt_lim["chat_template_kwargs"], {"enable_thinking": True, "medium_effort": True})
+        self.assertEqual(bolt_lim["compact_chat_template_kwargs"], {"enable_thinking": False})
+        self.assertNotIn("chat_template_kwargs", generic_lim)
+        self.assertNotIn("compact_chat_template_kwargs", generic_lim)
+
+        # Validation rejects invalid chat_template_kwargs
+        with self.assertRaises(ValueError):
+            study.validated_chat_template_kwargs(["not", "a", "dict"])
+        with self.assertRaises(ValueError):
+            study.validated_chat_template_kwargs({"enable_thinking": {"nested": True}})
+
+        # Replay all 3 paths through Capture._restore() under shadow_capture lock + Bolt limits
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            store = ContinuityJournal(tmp, create=True)
+            policy = GuardedProjectionPolicy(mode="shadow_capture")
+            cap = _make_stub_capture(tmp, arm="off")
+            cap.goal_store = store
+            cap.goal_policy = policy
+            cap.goal_lock_mode = "shadow_capture"
+            orig_limits = study.P["limits"]
+            try:
+                study.P["limits"] = bolt_lim
+
+                fake_prep = lambda payload, arm, **kw: (payload, {"valid": True, "reasons": [], "arm": arm, "current_renderer_item_removed": False})
+                orig_sync = cap.synchronized_projection
+                def _sync_stub(req, *, compact=False):
+                    if compact:
+                        return req, [{"kind": "host_context_deferred_for_compaction"}]
+                    return orig_sync(req, compact=False)
+                cap.synchronized_projection = _sync_stub
+                with patch.object(study, "prepare_goal_view", fake_prep):
+                    # Path 1: Normal user request
+                    req_normal = {
+                        "model": "nemotron-bolt-n1x",
+                        "tools": [json.loads((Path(__file__).resolve().parent / "actual-prior-tool-definition.json").read_text(encoding="utf-8"))],
+                        "input": [
+                            {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "You are a careful analyst."}]},
+                            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Analyze USD/CNY rate drivers."}]},
+                        ],
+                    }
+                    out_normal, _ = cap._restore(req_normal, compact=False)
+                    self.assertEqual(out_normal["chat_template_kwargs"], {"enable_thinking": True, "medium_effort": True})
+                    self.assertEqual(out_normal["max_output_tokens"], 6144)
+                    self.assertEqual(out_normal["temperature"], 0.6)
+                    self.assertEqual(cap.last_goal_telemetry["effective_wire_arm"], "off")
+
+                    # Path 2: Tool-continuation request (ends with function_call_output!)
+                    req_tool = {
+                        "model": "nemotron-bolt-n1x",
+                        "tools": [json.loads((Path(__file__).resolve().parent / "actual-prior-tool-definition.json").read_text(encoding="utf-8"))],
+                        "input": [
+                            {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "You are a careful analyst."}]},
+                            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Check ECB latest exchange rate."}]},
+                            {"type": "function_call", "call_id": "call_ecb_1", "name": "web_fetch", "arguments": "{\"url\":\"https://data-api.ecb.europa.eu\"}"},
+                            {"type": "function_call_output", "call_id": "call_ecb_1", "output": "{\"ok\":true,\"rate\":1.0842}"},
+                        ],
+                    }
+                    out_tool, _ = cap._restore(req_tool, compact=False)
+                    self.assertEqual(out_tool["chat_template_kwargs"], {"enable_thinking": True, "medium_effort": True})
+                    self.assertEqual(out_tool["max_output_tokens"], 6144)
+                    self.assertEqual(cap.last_goal_telemetry["effective_wire_arm"], "off")
+
+                    # Path 3: Native compaction request (compact=True)
+                    req_compact = {
+                        "model": "nemotron-bolt-n1x",
+                        "tools": [],
+                        "input": [
+                            {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "Summarize the conversation for handoff."}]},
+                            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Create a concise continuation summary."}]},
+                        ],
+                    }
+                    out_compact, _ = cap._restore(req_compact, compact=True)
+                    self.assertEqual(out_compact["chat_template_kwargs"], {"enable_thinking": False})
+                    self.assertNotIn("max_output_tokens", out_compact)
+                    self.assertNotIn("temperature", out_compact)
+                    self.assertEqual(cap.last_goal_telemetry["effective_wire_arm"], "off")
+
+                # Verify COMPACTION_PAIRED stays green when summary follows compaction
+                pending = build_pending_compaction_record(
+                    store, "t1", turn_id="u1", item_id="cmp_1", policy=policy,
+                )
+                paired = finalize_paired_compaction_record(
+                    pending,
+                    raw_summary="Summary text without think tags.",
+                    summary_source_location="outbound_request:attempt=4:input[1]",
+                    outbound_info={"attempt": 4, "sha256": "abc123"},
+                )
+                self.assertEqual(paired["pairing_status"], "paired")
+                self.assertEqual(paired["schema"], "uaea.compaction_paired_audit.v2")
+                self.assertTrue(paired["summary_unmodified"])
+
+                # Verify generic adapter injects ZERO chat_template_kwargs on all 3 paths
+                study.P["limits"] = generic_lim
+                g_norm = {}; study.apply_sampling_limits(g_norm, compact=False)
+                g_comp = {}; study.apply_sampling_limits(g_comp, compact=True)
+                self.assertNotIn("chat_template_kwargs", g_norm)
+                self.assertEqual(g_comp, {})
+            finally:
+                study.P["limits"] = orig_limits
+                store.close()
+
+        # Render all 3 outbound requests through REAL Nemotron-3.5-Bolt chat_template.jinja!
+        tmpl_path = Path("/home/wqkan_wsl/uaea-n1x/models/nemotron-3.5-bolt-74b-24gb/chat_template.jinja")
+        if not tmpl_path.is_file():
+            self.skipTest("Bolt chat_template.jinja not present")
+        env = jinja2.Environment()
+        env.filters["tojson"] = lambda v, **kw: json.dumps(v, ensure_ascii=False)
+        tmpl = env.from_string(tmpl_path.read_text(encoding="utf-8"))
+
+        def _to_msgs(req_dict):
+            msgs = []
+            for item in req_dict.get("input", []):
+                t = item.get("type")
+                if t == "message":
+                    role = "system" if item.get("role") == "developer" else item.get("role", "user")
+                    parts = item.get("content", [])
+                    txt = parts if isinstance(parts, str) else "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+                    msgs.append({"role": role, "content": txt})
+                elif t == "function_call":
+                    msgs.append({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": item["name"], "arguments": json.loads(item["arguments"])}}]})
+                elif t == "function_call_output":
+                    msgs.append({"role": "tool", "content": str(item["output"])})
+            return msgs
+
+        r_normal = tmpl.render(messages=_to_msgs(out_normal), tools=out_normal.get("tools") or [], add_generation_prompt=True, **out_normal["chat_template_kwargs"])
+        self.assertEqual(r_normal.count("\n\n{reasoning effort: efficient}"), 1)
+        self.assertTrue(r_normal.endswith("<|im_start|>assistant\n<think>\n"))
+
+        r_tool = tmpl.render(messages=_to_msgs(out_tool), tools=out_tool.get("tools") or [], add_generation_prompt=True, **out_tool["chat_template_kwargs"])
+        self.assertEqual(r_tool.count("\n\n{reasoning effort: efficient}"), 1)
+        self.assertIn("<tool_response>\n{\"ok\":true,\"rate\":1.0842}\n</tool_response>", r_tool)
+        self.assertTrue(r_tool.endswith("<|im_start|>assistant\n<think>\n"))
+
+        r_compact = tmpl.render(messages=_to_msgs(out_compact), tools=[], add_generation_prompt=True, **out_compact["chat_template_kwargs"])
+        self.assertEqual(r_compact.count("\n\n{reasoning effort: efficient}"), 0)
+        self.assertTrue(r_compact.endswith("<|im_start|>assistant\n<think></think>"))
+
+    def test_r466_v23_strict_formal_gate_with_real_study_root_hidden_layout(self):
+        with tempfile.TemporaryDirectory() as td:
+            study_root = Path(td)
+            real_user = study_root / "real-user"
+            hidden_dir = study_root / ".uaea-session-manager" / "hidden"
+            real_user.mkdir(parents=True)
+            hidden_dir.mkdir(parents=True)
+            g3 = Group3Step1ALockAndSealedDenominatorTests()
+
+            # (d) Valid fresh unhidden step1a_s04 -> MUST be admitted to formal_batch
+            g3._build_valid_step1a_run(real_user / "step1a_s04" / "runs" / "turn-20261202T110000-formal04")
+
+            # (a) Hidden step1a_s05 empty shell with matching (st_dev, st_ino) -> excluded
+            s05_dir = real_user / "step1a_s05"
+            s05_dir.mkdir(parents=True)
+            s05_st = s05_dir.stat()
+            (hidden_dir / "step1a_s05.json").write_text(json.dumps({"dev": s05_st.st_dev, "ino": s05_st.st_ino}), encoding="utf-8")
+
+            # (b) step1a_s04_01 with branch-origin.json pointing to step1a_s04 -> excluded as derived branch
+            g3._build_valid_step1a_run(real_user / "step1a_s04_01" / "runs" / "turn-20261202T111000-br04")
+            (real_user / "step1a_s04_01" / "branch-origin.json").write_text(
+                json.dumps({"source": str(real_user / "step1a_s04" / "runs" / "turn-20261202T110000-formal04")}),
+                encoding="utf-8",
+            )
+
+            # (c) real-user/step1a_eager_pilot with a completed turn -> excluded by strict formal_batch regex
+            g3._build_valid_step1a_run(real_user / "step1a_eager_pilot" / "runs" / "turn-20261202T112000-pilot")
+
+            summary = _run_summary_cli(real_user)
+            by_p = {s["profile"]: s for s in summary["sessions"]}
+
+            self.assertEqual(summary["schema"], "uaea.step1a_progress_summary.v2.4")
+            self.assertEqual(summary["formal_batch"]["profiles"], ["step1a_s04"])
+            self.assertEqual(summary["formal_batch"]["total_turns"], 1)
+            self.assertEqual(summary["formal_batch"]["behavior_analyzable_turns"], 1)
+
+            self.assertEqual(by_p["step1a_s05"]["batch"], "other")
+            self.assertEqual(by_p["step1a_s05"]["batch_reason"], "hidden_empty_shell")
+            self.assertEqual(by_p["step1a_s04_01"]["batch"], "other")
+            self.assertEqual(by_p["step1a_s04_01"]["batch_reason"], "derived_branch:step1a_s04")
+            self.assertEqual(by_p["step1a_s04_01"]["branch_origin_ancestor"], "step1a_s04")
+            self.assertEqual(by_p["step1a_eager_pilot"]["batch"], "other")
+            self.assertEqual(by_p["step1a_eager_pilot"]["batch_reason"], "non_formal_name:step1a_eager_pilot")
+
+    def test_r486_v24_dev_ino_and_permanent_formal_denominator_once_turn_exists(self):
+        with tempfile.TemporaryDirectory() as td:
+            study_root = Path(td)
+            real_user = study_root / "real-user"
+            hidden_dir = study_root / ".uaea-session-manager" / "hidden"
+            real_user.mkdir(parents=True)
+            hidden_dir.mkdir(parents=True)
+            g3 = Group3Step1ALockAndSealedDenominatorTests()
+
+            # (a) Matching dev/ino hidden step1a_s05 with 0 turns -> excluded
+            s05 = real_user / "step1a_s05"
+            s05.mkdir(parents=True)
+            st5 = s05.stat()
+            (hidden_dir / "step1a_s05.json").write_text(json.dumps({"dev": st5.st_dev, "ino": st5.st_ino}), encoding="utf-8")
+
+            # (b) Matching dev/ino hidden step1a_s06 WITH >=1 turn (a failed/incomplete turn!) -> MUST STAY in formal_batch!
+            s06 = real_user / "step1a_s06"
+            g3._build_valid_step1a_run(
+                s06 / "runs" / "turn-20261202T120000-fail1",
+                classification="task_incomplete", advance_allowed=False,
+            )
+            st6 = s06.stat()
+            (hidden_dir / "step1a_s06.json").write_text(json.dumps({"dev": st6.st_dev, "ino": st6.st_ino}), encoding="utf-8")
+
+            # (c) Mismatched dev/ino hidden marker for recreated step1a_s07 -> MUST STAY in formal_batch (not hidden)!
+            s07 = real_user / "step1a_s07"
+            g3._build_valid_step1a_run(
+                s07 / "runs" / "turn-20261202T121000-ok1",
+                classification="completed", advance_allowed=True,
+            )
+            st7 = s07.stat()
+            (hidden_dir / "step1a_s07.json").write_text(
+                json.dumps({"dev": st7.st_dev, "ino": st7.st_ino + 999999}), encoding="utf-8"
+            )
+
+            summary = _run_summary_cli(real_user)
+            by_p = {s["profile"]: s for s in summary["sessions"]}
+
+            # Formal batch MUST contain BOTH s06 (failed hidden turn!) and s07 (mismatched inode), and EXCLUDE s05 (0-turn hidden shell)!
+            self.assertEqual(summary["formal_batch"]["profiles"], ["step1a_s06", "step1a_s07"])
+            self.assertEqual(summary["formal_batch"]["total_turns"], 2)
+            self.assertEqual(summary["formal_batch"]["host_completed_turns"], 1)
+            self.assertEqual(summary["formal_batch"]["censored_turns"], 1)
+
+            self.assertEqual(by_p["step1a_s05"]["batch"], "other")
+            self.assertEqual(by_p["step1a_s05"]["batch_reason"], "hidden_empty_shell")
+            self.assertFalse(by_p["step1a_s05"]["hidden_after_turns"])
+
+            self.assertEqual(by_p["step1a_s06"]["batch"], "formal_batch")
+            self.assertTrue(by_p["step1a_s06"]["hidden_after_turns"])
+            self.assertEqual(by_p["step1a_s06"]["batch_reason"], "formal_batch_s04_plus_hidden_after_turns")
+
+            self.assertEqual(by_p["step1a_s07"]["batch"], "formal_batch")
+            self.assertFalse(by_p["step1a_s07"]["hidden_after_turns"])
+            self.assertEqual(by_p["step1a_s07"]["batch_reason"], "formal_batch_s04_plus")
+
+    def test_r490_concurrent_set_runtime_context_and_capture_restore_no_none_race(self):
+        """Regression for Turn 3 Attempt 8 host race: concurrent set_runtime_context() + Capture._restore() must never observe transient None or TypeError."""
+        from copy import deepcopy
+        import threading
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            (out / "input.json").write_text(json.dumps({"received_at": "2026-12-02T13:00:00+08:00"}), encoding="utf-8")
+            pol = study.BudgetPolicy(
+                study.BudgetConfig(max_requests=500, soft_seconds=60.0, hard_seconds=120.0, no_progress_seconds=60.0)
+            )
+            with patch.multiple(study, ACTIVE=out, ARM="off", PHASE="step1a", POLICY=pol):
+                cap = study.Capture(
+                    "http://127.0.0.1:8003",
+                    journal_path=out / "provider-history-decisions.jsonl",
+                    audit_path=out / "model-http-audit.jsonl",
+                )
+            cap.web_specs = []
+            cap.web_previous_text = None
+            cap.web_provider = None
+            cap.web_excluded_providers = frozenset()
+            cap.first_web_tool = None
+            cap.goal_store = ContinuityJournal(out, create=True)
+            cap.goal_policy = GuardedProjectionPolicy(mode="shadow_capture")
+            cap.goal_lock_mode = "shadow_capture"
+
+            def _make_context(seq: int) -> dict:
+                return {
+                    "uaea.semantic_state_projection": {
+                        "kind": "application",
+                        "value": json.dumps({"task_id": "task-r490", "effective_state_id": f"st-{seq}"}),
+                    },
+                    "uaea.current_user_request": {
+                        "kind": "untrusted",
+                        "value": json.dumps({"input_id": f"input:{seq}", "text": "hello " + ("x" * 4000)}),
+                    },
+                    "uaea.goal_hypotheses": {
+                        "kind": "untrusted",
+                        "value": json.dumps({
+                            "interpretations_only": True,
+                            "active_goal_adoption_disabled": True,
+                            "active_goal_id": "",
+                            "goal_is_not_authorization": True,
+                            "current_thread_id": "thr-r490",
+                            "heads": [],
+                            "history": [],
+                            "sources": [],
+                        }),
+                    },
+                }
+
+            cap.set_runtime_context(_make_context(0), thread_id="thr-r490", input_id="input:0")
+            prior_tool = json.loads((study.CODE / "actual-prior-tool-definition.json").read_text())
+
+            stop = threading.Event()
+            writer_errors: list[BaseException] = []
+            reader_errors: list[BaseException] = []
+            probe_none_hits = 0
+            writer_updates = 0
+            reader_restores = 0
+
+            def _writer():
+                nonlocal writer_updates
+                try:
+                    for i in range(1, 250):
+                        cap.set_runtime_context(_make_context(i), thread_id="thr-r490", input_id=f"input:{i}")
+                        writer_updates += 1
+                except BaseException as exc:
+                    writer_errors.append(exc)
+                finally:
+                    stop.set()
+
+            def _probe_raw_attr():
+                nonlocal probe_none_hits
+                while not stop.is_set():
+                    if cap._runtime_context is None:
+                        probe_none_hits += 1
+
+            wt = threading.Thread(target=_writer)
+            pt = threading.Thread(target=_probe_raw_attr)
+            wt.start()
+            pt.start()
+            try:
+                for i in range(120):
+                    req = {
+                        "model": "nemotron-bolt-n1x",
+                        "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": f"turn {i}"}]}],
+                        "tools": [deepcopy(prior_tool)],
+                        "tool_choice": "auto",
+                    }
+                    q_out, decisions = cap._restore(req)
+                    self.assertEqual(cap.last_goal_telemetry["projection_mode"], "shadow_capture")
+                    self.assertEqual(cap.last_goal_telemetry["effective_wire_arm"], "off")
+                    self.assertTrue(any(d.get("source") == "published_host_snapshot" for d in decisions))
+                    self.assertEqual(q_out["chat_template_kwargs"], {"enable_thinking": True, "medium_effort": True})
+                    reader_restores += 1
+                    if stop.is_set() and reader_restores >= 60:
+                        break
+            except BaseException as exc:
+                reader_errors.append(exc)
+            finally:
+                stop.set()
+                wt.join(timeout=15)
+                pt.join(timeout=15)
+
+            self.assertEqual(writer_errors, [])
+            self.assertEqual(reader_errors, [])
+            self.assertEqual(probe_none_hits, 0)
+            self.assertGreaterEqual(writer_updates, 100)
+            self.assertGreaterEqual(reader_restores, 60)
+
+            # Fail-closed check: invalid set_runtime_context MUST still clear _runtime_context to None
+            # and subsequent _restore MUST raise ValueError (never TypeError: 'NoneType' is not subscriptable)
+            with self.assertRaises(ValueError):
+                cap.set_runtime_context({}, thread_id="thr-r490", input_id="input:bad")
+            self.assertIsNone(cap._runtime_context)
+            with self.assertRaises(ValueError):
+                cap._restore({
+                    "model": "nemotron-bolt-n1x",
+                    "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "after invalid"}]}],
+                    "tools": [deepcopy(prior_tool)],
+                    "tool_choice": "auto",
+                })
+            cap.goal_store.close()
+            cap.close()
+
+    def test_r492_exit1_single_immutable_snapshot_no_cross_version_split(self):
+        """Exit 1 counterexample: force concurrent set_runtime_context(st-1) right between Bridge restore_runtime_context(st-0)
+        and Capture._restore() Daily projection -> base projection, web authority block, and projection-proof MUST all stay on st-0."""
+        from copy import deepcopy
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            (out / "input.json").write_text(json.dumps({"received_at": "2026-12-02T13:30:00+08:00"}), encoding="utf-8")
+            pol = study.BudgetPolicy(
+                study.BudgetConfig(max_requests=20, soft_seconds=60.0, hard_seconds=120.0, no_progress_seconds=60.0)
+            )
+            with patch.multiple(study, ACTIVE=out, ARM="off", PHASE="step1a", POLICY=pol):
+                cap = study.Capture(
+                    "http://127.0.0.1:8003",
+                    journal_path=out / "provider-history-decisions.jsonl",
+                    audit_path=out / "model-http-audit.jsonl",
+                )
+            cap.web_specs = []
+            cap.web_previous_text = None
+            cap.web_provider = "google"
+            cap.web_excluded_providers = frozenset()
+            cap.first_web_tool = None
+            cap.goal_store = ContinuityJournal(out, create=True)
+            cap.goal_policy = GuardedProjectionPolicy(mode="shadow_capture")
+            cap.goal_lock_mode = "shadow_capture"
+
+            def _mk(ver: str) -> dict:
+                return {
+                    "uaea.semantic_state_projection": {
+                        "kind": "application",
+                        "value": json.dumps({"task_id": "task-exit1", "effective_state_id": ver}),
+                    },
+                    "uaea.current_user_request": {
+                        "kind": "untrusted",
+                        "value": json.dumps({"input_id": f"input:{ver}", "text": f"prompt {ver}"}),
+                    },
+                    "uaea.goal_hypotheses": {
+                        "kind": "untrusted",
+                        "value": json.dumps({
+                            "interpretations_only": True,
+                            "active_goal_adoption_disabled": True,
+                            "active_goal_id": "",
+                            "goal_is_not_authorization": True,
+                            "current_thread_id": "thr-exit1",
+                            "heads": [],
+                            "history": [],
+                            "sources": [],
+                        }),
+                    },
+                }
+
+            cap.set_runtime_context(_mk("st-0"), thread_id="thr-exit1", input_id="input:st-0")
+            st0_sha = cap._runtime_context["context_sha256"]
+            prior_tool = json.loads((study.CODE / "actual-prior-tool-definition.json").read_text())
+
+            orig_sync = cap.synchronized_projection
+            def _race_after_bridge(req, *, compact=False):
+                res = orig_sync(req, compact=compact)
+                # Mutate bridge to st-1 AFTER base projection took st-0 snapshot, BEFORE Capture._restore continues!
+                cap.set_runtime_context(_mk("st-1"), thread_id="thr-exit1", input_id="input:st-1")
+                return res
+
+            cap.synchronized_projection = _race_after_bridge
+            observed_authority = []
+            orig_web_notice = study.current_web_notice
+            def _spy_web_notice(*args, **kwargs):
+                observed_authority.append(deepcopy(kwargs.get("authority_block")))
+                return orig_web_notice(*args, **kwargs)
+
+            with patch.object(study, "current_web_notice", _spy_web_notice):
+                q_out, decisions = cap._restore({
+                    "model": "nemotron-bolt-n1x",
+                    "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "check"}]}],
+                    "tools": [deepcopy(prior_tool)],
+                    "tool_choice": "auto",
+                })
+            # Bridge now holds st-1, yet base projection, Daily web authority block, and proof MUST strictly reflect st-0!
+            self.assertNotEqual(cap._runtime_context["context_sha256"], st0_sha)
+            pub = next(d for d in decisions if d.get("source") == "published_host_snapshot")
+            self.assertEqual(pub["effective_state_id"], "st-0")
+            self.assertEqual(pub["host_context_sha256"], st0_sha)
+            self.assertEqual(len(observed_authority), 1)
+            self.assertEqual(json.loads(observed_authority[0]["value"])["effective_state_id"], "st-0")
+
+            wire_blob = json.dumps(q_out, ensure_ascii=False)
+            self.assertIn("st-0", wire_blob)
+            self.assertNotIn("st-1", wire_blob)
+
+            proof = json.loads((out / "projection-proof-1.json").read_text(encoding="utf-8"))
+            self.assertEqual(proof["runtime_context_snapshot_sha256"], st0_sha)
+            self.assertEqual(proof["runtime_context_input_id"], "input:st-0")
+            self.assertTrue(proof["single_snapshot_consistent"])
+
+            # Fail-closed check: tampered decision hash disagreeing with snapshot MUST raise ValueError
+            def _tampered_sync(req, *, compact=False):
+                rq, decs = orig_sync(req, compact=compact)
+                decs = deepcopy(decs)
+                for item in decs:
+                    if item.get("source") == "published_host_snapshot":
+                        item["host_context_sha256"] = "0" * 64
+                return rq, decs
+
+            cap.synchronized_projection = _tampered_sync
+            with self.assertRaises(ValueError) as ve:
+                cap._restore({
+                    "model": "nemotron-bolt-n1x",
+                    "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "tamper"}]}],
+                    "tools": [deepcopy(prior_tool)],
+                    "tool_choice": "auto",
+                })
+            self.assertIn("snapshot version mismatch", str(ve.exception))
+            cap.goal_store.close()
+            cap.close()
+
+    def test_r492_exit2_tri_id_and_archived_sse_replay_via_daily_guard_gate(self):
+        import daily_guard_gate as dgg
+
+        t3_dir = Path("/home/wqkan_wsl/uaea-n1x/research-records/m4-human-ready-20261119-v1/rehearsal-profiles/cg_medium_daily_accept_20261202/runs/turn-20261202T125440-2f98c8e6")
+        if not t3_dir.is_dir():
+            self.skipTest("archived Turn 3 directory absent")
+
+        recs = dgg.correlate_http_audit_to_host_attempts(t3_dir)
+        self.assertEqual(len(recs), 8)
+        r8 = recs[-1]
+        self.assertEqual(r8["http_sequence"], 8)
+        self.assertEqual(r8["http_audit_uuid"], "e81f4945-5d3a-43af-9b6f-0122f810debc")
+        self.assertEqual(r8["host_attempt"], 9)
+        self.assertTrue(r8["sha256_matched"])
+        self.assertEqual(r8["server_resp_id"], "resp_967c8747a659756c")
+        self.assertFalse(r8["server_terminal_observed"])
+        # UUID is never accepted as server_resp_id for cancel
+        self.assertFalse(dgg.is_valid_server_resp_id(r8["http_audit_uuid"]))
+        self.assertTrue(dgg.is_valid_server_resp_id(r8["server_resp_id"]))
+        res_bad = dgg.send_cancel_resp_id("http://127.0.0.1:8003/v1/responses", r8["http_audit_uuid"])
+        self.assertFalse(res_bad["sent"])
+
+    def test_r492_stage2_official_cg_launch_and_pilot_guard_gate(self):
+        import daily_guard_gate as dgg
+
+        # 1) Official bolt-64k-launch args verified CG (65536 / FULL_DECODE_ONLY / [1] / 1 GiB KV, no --enforce-eager)
+        args_p = DAILY / "bolt-64k-launch/isolated-launch/bolt-serve-args.json"
+        args = json.loads(args_p.read_text(encoding="utf-8"))
+        self.assertNotIn("--enforce-eager", args)
+        self.assertEqual(args[args.index("--max-model-len") + 1], "65536")
+        self.assertEqual(args[args.index("--kv-cache-memory-bytes") + 1], "1073741824")
+        self.assertEqual(json.loads(args[args.index("--compilation-config") + 1]), dgg.EXPECTED_CG_COMPILATION_CONFIG)
+
+        # 2) verify_ready_and_service_binding + verify_guard_thermal_ready + verify_vllm_queue_empty_2x
+        with tempfile.TemporaryDirectory() as td:
+            g = Path(td)
+            (g / "service").mkdir()
+            run_id = "11111111-2222-3333-4444-555555555555"
+            (g / "service/manifest.json").write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
+            (g / "service/ready.json").write_text(json.dumps({
+                "ready": True, "model": "nemotron-bolt-n1x", "url": "http://127.0.0.1:8003",
+                "context": 65536, "fixed_kv_bytes": 1073741824, "enforce_eager": False,
+                "compilation_config": dgg.EXPECTED_CG_COMPILATION_CONFIG,
+                "run_id": run_id, "service_pid": 4242,
+            }), encoding="utf-8")
+            fake_cmd = [
+                "vllm", "serve", "model", "--max-model-len", "65536",
+                "--kv-cache-memory-bytes", "1073741824",
+                "--compilation-config", json.dumps(dgg.EXPECTED_CG_COMPILATION_CONFIG),
+            ]
+            cfg = {"port": 8003, "model": "nemotron-bolt-n1x", "context": 65536, "fixed_kv_bytes": 1073741824}
+            bound = dgg.verify_ready_and_service_binding(g, cfg, cmdline_fn=lambda pid: fake_cmd if pid == 4242 else None)
+            self.assertTrue(bound["verified"])
+            self.assertEqual(bound["service_pid"], 4242)
+
+            # Reject live --enforce-eager mismatch
+            with self.assertRaises(RuntimeError):
+                dgg.verify_ready_and_service_binding(g, cfg, cmdline_fn=lambda pid: [*fake_cmd, "--enforce-eager"])
+
+            # Thermal gate: rejects missing thermal-status.json, accepts fresh advancing seq, rejects core>=82C
+            clk = [0.0]
+            th_missing = dgg.verify_guard_thermal_ready(
+                g, max_wait_s=3.5, require_recovery=True,
+                clock_fn=lambda: clk[0], sleep_fn=lambda dt: clk.__setitem__(0, clk[0] + dt),
+            )
+            self.assertFalse(th_missing["thermal_ready"])
+            self.assertIn("missing", th_missing["reason"])
+
+            now_u = [1796200000.0]
+            th_clk = [0.0]
+            seq_box = [10]
+            def _write_th(seq_val: int, temp: float = 68.0, tl: float = 22.0, stop: str | None = None):
+                (g / "thermal-status.json").write_text(json.dumps({
+                    "run_id": run_id, "seq": seq_val, "utc": now_u[0] - 0.2,
+                    "valid": True, "gpu_temp_c": temp, "gpu_t_limit_c": tl,
+                    "hw_thermal_slowdown": 0, "sw_thermal_slowdown": 0, "stop_reason": stop,
+                }), encoding="utf-8")
+            _write_th(10)
+            def _tick_advance(dt: float):
+                th_clk[0] += dt
+                now_u[0] += dt
+                seq_box[0] += 1
+                _write_th(seq_box[0])
+            th_ok = dgg.verify_guard_thermal_ready(
+                g, max_wait_s=5.0, require_recovery=True,
+                clock_fn=lambda: th_clk[0], now_utc_fn=lambda: now_u[0], sleep_fn=_tick_advance,
+            )
+            self.assertTrue(th_ok["thermal_ready"])
+            self.assertTrue(th_ok["seq_advanced"])
+            self.assertEqual(th_ok["gpu_temp_c"], 68.0)
+
+            _write_th(20, temp=82.0, tl=8.0, stop="GPU_CORE_TEMP_GE_82C")
+            th_hot = dgg.verify_guard_thermal_ready(
+                g, max_wait_s=5.0, require_recovery=True,
+                clock_fn=lambda: th_clk[0], now_utc_fn=lambda: now_u[0], sleep_fn=lambda dt: th_clk.__setitem__(0, th_clk[0] + dt),
+            )
+            self.assertFalse(th_hot["thermal_ready"])
+            self.assertIn("GPU_CORE_TEMP_GE_82C", th_hot["reason"])
+
+            # Strict 2x queue-empty gate rejects kv=None and passes 2x finite 0.0
+            q_clk = [0.0]
+            seq = iter([
+                {"metrics_ok": True, "http_status": 200, "running": 1.0, "waiting": 0.0, "kv_cache_usage_perc": 0.1},
+                {"metrics_ok": True, "http_status": 200, "running": 0.0, "waiting": 0.0, "kv_cache_usage_perc": 0.0},
+                {"metrics_ok": True, "http_status": 200, "running": 0.0, "waiting": 0.0, "kv_cache_usage_perc": 0.0},
+            ])
+            q_res = dgg.verify_vllm_queue_empty_2x(
+                "http://127.0.0.1:8003", max_wait_s=10.0, poll_interval_s=1.0,
+                metrics_fn=lambda: next(seq), clock_fn=lambda: q_clk[0],
+                sleep_fn=lambda dt: q_clk.__setitem__(0, q_clk[0] + dt),
+            )
+            self.assertTrue(q_res["queue_empty_verified"])
+            self.assertEqual(len(q_res["polls"]), 3)
+
+    def test_r498_1_pilot_post_turn_gate_failure_blocks_latest_while_preserving_delivery(self):
+        """#498 Fix 1 counterexample: real pilot.run_profile() with pre-turn OK, delivered answer, and
+        post-turn queue_empty_verified=False MUST keep delivery_complete=True, force advance_allowed=False,
+        preserve needs-review.json, and NOT advance latest.json."""
+        import daily_guard_gate as dgg
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            guard = root / "guard"
+            (guard / "service").mkdir(parents=True)
+            run_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+            (guard / "service/manifest.json").write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
+            home = root / "rehearsal-profiles" / "r498_post_gate_block"
+            home.mkdir(parents=True)
+            prev_latest = {"checkpoint": str(home / "runs/turn-prev"), "thread": "thr-prev", "state_recoverable": True, "delivery_complete": True}
+            (home / "latest.json").write_text(json.dumps(prev_latest), encoding="utf-8")
+            inp = root / "in.txt"
+            inp.write_text("hello test\n", encoding="utf-8")
+
+            q_calls = [0]
+            def _fake_q(_url, **_kw):
+                q_calls[0] += 1
+                if q_calls[0] == 1:
+                    return {"queue_empty_verified": True, "after_s": 1.0, "polls": []}
+                return {"queue_empty_verified": False, "after_s": 30.0, "polls": []}
+
+            def _fake_th(_g, **_kw):
+                return {"thermal_ready": True, "run_id": run_id, "gpu_temp_c": 62.0, "gpu_t_limit_c": 32.0, "seq_advanced": True}
+
+            def _fake_run_from(source, out, text, g, **_kw):
+                out.mkdir(parents=True, exist_ok=True)
+                (out / "resume-manifest.json").write_text(json.dumps({"resume_eligible": True}), encoding="utf-8")
+                (out / "web-access-policy.json").write_text(json.dumps({"enabled": False, "tool_names": []}), encoding="utf-8")
+                res = {
+                    "thread": "thr-prev", "turn": "turn-new", "terminal": "completed",
+                    "classification": "completed", "answers": ["已完整交付答案"],
+                    "delivery_validation": {"delivery_complete": True, "terminal_confirmed": True},
+                    "new_calls": [],
+                }
+                (out / "result.json").write_text(json.dumps(res), encoding="utf-8")
+                return res
+
+            args = SimpleNamespace(
+                profile="r498_post_gate_block", expected_profile=None, guard=guard,
+                input_file=inp, branch_from=None, cpu_fixture=False, rehearsal=True,
+                cpu_form_fixture=False, goal_projection_mode="shadow_capture",
+                goal_max_age_turns=4, goal_max_compactions=1,
+            )
+            with patch.object(pilot, "owned_guard", return_value={"verified": True, "run_id": run_id}), \
+                 patch.object(pilot, "previous", return_value=None), \
+                 patch.object(pilot, "inspect_checkpoint", return_value=None), \
+                 patch.object(pilot, "verify_native_origin", return_value=None), \
+                 patch.object(pilot, "calendar_notice", return_value=None), \
+                 patch.object(dgg, "verify_guard_thermal_ready", side_effect=_fake_th), \
+                 patch.object(dgg, "verify_vllm_queue_empty_2x", side_effect=_fake_q), \
+                 patch.object(study, "run_from", side_effect=_fake_run_from):
+                with self.assertRaises(RuntimeError) as ctx:
+                    pilot.run_profile(args, home)
+                self.assertIn("Post-turn guard gate failed", str(ctx.exception))
+
+            # latest.json MUST remain untouched at prev_latest!
+            self.assertEqual(json.loads((home / "latest.json").read_text(encoding="utf-8")), prev_latest)
+            # needs-review.json MUST exist!
+            self.assertTrue((home / "needs-review.json").is_file())
+            run_dirs = sorted((home / "runs").iterdir())
+            self.assertEqual(len(run_dirs), 1)
+            eo = json.loads((run_dirs[0] / "entry-outcome.json").read_text(encoding="utf-8"))
+            self.assertTrue(eo["delivery_complete"])
+            self.assertFalse(eo["advance_allowed"])
+            self.assertFalse(eo["post_turn_gate_ok"])
+            tgg = json.loads((run_dirs[0] / "turn-guard-gate.json").read_text(encoding="utf-8"))
+            self.assertFalse(tgg["post_turn"]["ok"])
+            self.assertIn("queue_empty_verification_failed", tgg["post_turn"]["reasons"])
+
+    def test_r498_2_pilot_abnormal_closeout_cancels_real_resp_id_before_queue_check_and_unknown(self):
+        """#498 Fix 2 counterexample: real pilot.run_profile() abnormal closeout MUST
+        (a) correlate Tri-ID by SHA-256 and send /cancel to real resp_* BEFORE 2x queue check (never UUID);
+        (b) when no server terminal / no resp_*, keep server_terminal_state='UNKNOWN' and never cancel UUID."""
+        import daily_guard_gate as dgg
+
+        for case_name, include_resp_id in (("with_resp_id", True), ("without_resp_id", False)):
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                guard = root / "guard"
+                (guard / "service").mkdir(parents=True)
+                run_id = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+                (guard / "service/manifest.json").write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
+                home = root / "rehearsal-profiles" / f"r498_abn_{case_name}"
+                home.mkdir(parents=True)
+                inp = root / "in.txt"
+                inp.write_text("trigger abnormal\n", encoding="utf-8")
+
+                call_order: list[str] = []
+                bridge_uuid = "11111111-2222-3333-4444-555555555555"
+                real_resp = "resp_pilot_live_abort_99"
+
+                def _fake_cancel(ep, rid):
+                    call_order.append(f"cancel:{rid}")
+                    return {"sent": True, "server_resp_id": rid, "http_status": 200}
+
+                q_n = [0]
+                def _fake_q(_url, **_kw):
+                    q_n[0] += 1
+                    if q_n[0] > 1:
+                        call_order.append("queue_empty")
+                    return {"queue_empty_verified": True, "after_s": 1.0, "polls": []}
+
+                def _fake_th(_g, **_kw):
+                    return {"thermal_ready": True, "run_id": run_id, "gpu_temp_c": 61.0, "gpu_t_limit_c": 33.0, "seq_advanced": True}
+
+                def _fake_run_from(source, out, text, g, **_kw):
+                    out.mkdir(parents=True, exist_ok=True)
+                    req_obj = {"model": "nemotron-bolt-n1x", "input": [{"role": "user", "content": "hi"}]}
+                    (out / "actual-projected-request-1.json").write_text(json.dumps(req_obj), encoding="utf-8")
+                    fwd_sha = hashlib.sha256(json.dumps(req_obj, ensure_ascii=False).encode("utf-8")).hexdigest()
+                    (out / "model-http-audit.jsonl").write_text(
+                        json.dumps({"event": "request_prepared", "sequence": 1, "request_id": bridge_uuid, "forwarded_bytes_sha256": fwd_sha}) + "\n",
+                        encoding="utf-8",
+                    )
+                    sdir = out / "streams" / bridge_uuid
+                    sdir.mkdir(parents=True)
+                    if include_resp_id:
+                        (sdir / "upstream.sse").write_text(
+                            f'event: response.created\ndata: {{"type":"response.created","response":{{"id":"{real_resp}","status":"in_progress"}}}}\n\n',
+                            encoding="utf-8",
+                        )
+                    else:
+                        (sdir / "upstream.sse").write_text("", encoding="utf-8")
+                    raise RuntimeError("simulated_stream_drop")
+
+                args = SimpleNamespace(
+                    profile=f"r498_abn_{case_name}", expected_profile=None, guard=guard,
+                    input_file=inp, branch_from=None, cpu_fixture=False, rehearsal=True,
+                    cpu_form_fixture=False, goal_projection_mode="shadow_capture",
+                    goal_max_age_turns=4, goal_max_compactions=1,
+                )
+                with patch.object(pilot, "owned_guard", return_value={"verified": True, "run_id": run_id}), \
+                     patch.object(pilot, "previous", return_value=None), \
+                     patch.object(dgg, "verify_guard_thermal_ready", side_effect=_fake_th), \
+                     patch.object(dgg, "verify_vllm_queue_empty_2x", side_effect=_fake_q), \
+                     patch.object(dgg, "send_cancel_resp_id", side_effect=_fake_cancel), \
+                     patch.object(study, "run_from", side_effect=_fake_run_from):
+                    with self.assertRaises(RuntimeError):
+                        pilot.run_profile(args, home)
+
+                rd = sorted((home / "runs").iterdir())[-1]
+                tgg = json.loads((rd / "turn-guard-gate.json").read_text(encoding="utf-8"))
+                pt = tgg["post_turn"]
+                self.assertFalse(pt["ok"])
+                self.assertEqual(pt["tri_id"]["host_attempt"], 1)
+                self.assertEqual(pt["tri_id"]["http_audit_uuid"], bridge_uuid)
+                self.assertTrue(pt["tri_id"]["sha256_matched"])
+                self.assertEqual(pt["tri_id"]["server_terminal_state"], "UNKNOWN")
+                if include_resp_id:
+                    self.assertEqual(pt["tri_id"]["server_resp_id"], real_resp)
+                    self.assertEqual(call_order, [f"cancel:{real_resp}", "queue_empty"])
+                    self.assertTrue(pt["cancel_receipt"]["sent"])
+                else:
+                    self.assertIsNone(pt["tri_id"]["server_resp_id"])
+                    self.assertEqual(call_order, ["queue_empty"])
+                    self.assertFalse(pt["cancel_receipt"]["sent"])
+
+    def test_r498_3_stale_60s_thermal_status_rejected_and_fresh_advancing_seq_accepted(self):
+        """#498 Fix 3 counterexample:
+        (a) Healthy thermal-status.json with same run_id but 60s stale MUST return thermal_ready=False;
+        (b) Fresh <3s healthy thermal-status.json with static (non-advancing) seq MUST return thermal_ready=False;
+        (c) Fresh <3s healthy thermal-status.json with advancing seq MUST return thermal_ready=True."""
+        import daily_guard_gate as dgg
+
+        with tempfile.TemporaryDirectory() as td:
+            g = Path(td)
+            (g / "service").mkdir()
+            run_id = "cccccccc-dddd-eeee-ffff-000000000000"
+            (g / "service/manifest.json").write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
+
+            # (a) Same run_id, healthy temp/TL, but stale by 60.0s -> thermal_ready=False!
+            base_utc = 1796200100.0
+            (g / "thermal-status.json").write_text(json.dumps({
+                "run_id": run_id, "seq": 50, "utc": base_utc - 60.0,
+                "valid": True, "gpu_temp_c": 58.0, "gpu_t_limit_c": 36.0,
+                "hw_thermal_slowdown": 0, "sw_thermal_slowdown": 0, "stop_reason": None,
+            }), encoding="utf-8")
+            clk_a = [0.0]
+            res_stale = dgg.verify_guard_thermal_ready(
+                g, max_wait_s=10.0, require_recovery=True,
+                clock_fn=lambda: clk_a[0], now_utc_fn=lambda: base_utc + clk_a[0],
+                sleep_fn=lambda dt: clk_a.__setitem__(0, clk_a[0] + dt),
+            )
+            self.assertFalse(res_stale["thermal_ready"])
+            self.assertIn("stale", res_stale["reason"])
+            self.assertGreaterEqual(res_stale["age_s"], 60.0)
+
+            # (b) Fresh (<3s) healthy reading, but seq NEVER advances (stuck at 50) -> thermal_ready=False!
+            clk_b = [0.0]
+            (g / "thermal-status.json").write_text(json.dumps({
+                "run_id": run_id, "seq": 50, "utc": base_utc - 0.1,
+                "valid": True, "gpu_temp_c": 58.0, "gpu_t_limit_c": 36.0,
+                "hw_thermal_slowdown": 0, "sw_thermal_slowdown": 0, "stop_reason": None,
+            }), encoding="utf-8")
+            res_static = dgg.verify_guard_thermal_ready(
+                g, max_wait_s=10.0, require_recovery=True,
+                clock_fn=lambda: clk_b[0], now_utc_fn=lambda: base_utc + 0.1,
+                sleep_fn=lambda dt: clk_b.__setitem__(0, clk_b[0] + dt),
+            )
+            self.assertFalse(res_static["thermal_ready"])
+            self.assertIn("seq_not_advancing", res_static["reason"])
+
+            # (c) Fresh (<3s) healthy reading AND seq advances 50 -> 51 -> thermal_ready=True!
+            clk_c = [0.0]
+            now_c = [base_utc]
+            def _advance_sleep(dt: float):
+                clk_c[0] += dt
+                now_c[0] += dt
+                (g / "thermal-status.json").write_text(json.dumps({
+                    "run_id": run_id, "seq": 51, "utc": now_c[0] - 0.1,
+                    "valid": True, "gpu_temp_c": 58.0, "gpu_t_limit_c": 36.0,
+                    "hw_thermal_slowdown": 0, "sw_thermal_slowdown": 0, "stop_reason": None,
+                }), encoding="utf-8")
+            res_ok = dgg.verify_guard_thermal_ready(
+                g, max_wait_s=10.0, require_recovery=True,
+                clock_fn=lambda: clk_c[0], now_utc_fn=lambda: now_c[0], sleep_fn=_advance_sleep,
+            )
+            self.assertTrue(res_ok["thermal_ready"])
+            self.assertTrue(res_ok["seq_advanced"])
+            self.assertEqual(res_ok["observed_seq"], 51)
+            self.assertLessEqual(res_ok["age_s"], 3.0)
+
 
 if __name__ == "__main__":
     unittest.main()

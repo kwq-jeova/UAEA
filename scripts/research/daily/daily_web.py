@@ -681,9 +681,28 @@ class DailyWebAdapter(WebAdapter):
             or "TimeoutError" in (cause, exc_type)
         )
 
+    @staticmethod
+    def _configured_default_search_provider() -> str:
+        from harness.observation_boundary import CapabilityInputError
+        raw = os.environ.get("UAEA_WEB_SEARCH_DEFAULT_PROVIDER", "").strip().lower()
+        if not raw:
+            return ""
+        if raw not in ("google", "duckduckgo", "bing"):
+            raise CapabilityInputError(f"Unsupported UAEA_WEB_SEARCH_DEFAULT_PROVIDER={raw!r}; no query sent")
+        return raw
+
     def search(self, connection, query, *, max_results=5, constraints=None):
         from harness.observation_boundary import CapabilityInputError
+        from phase2.web_adapter import WebSearchConstraints
         provider = getattr(constraints, "provider", "")
+        if not provider and not self.required_provider:
+            default_provider = self._configured_default_search_provider()
+            if default_provider:
+                if default_provider in self.excluded_providers:
+                    raise CapabilityInputError(f"Default search provider {default_provider} is excluded; no query sent")
+                base = constraints if constraints is not None else WebSearchConstraints(allow_fallback=False)
+                constraints = replace(base, provider=default_provider)
+                provider = default_provider
         if self.required_provider and provider != self.required_provider:
             raise CapabilityInputError(f"This input specifies provider={self.required_provider}; no query sent")
         if self.excluded_providers and (not provider or provider in self.excluded_providers):

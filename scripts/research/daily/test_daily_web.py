@@ -613,5 +613,120 @@ class CurrentWebNoticePromptTests(unittest.TestCase):
         self.assertIn("不要输出 <tool_call>",txt_off)
 
 
+
+
+class DefaultSearchProviderGoogleTests(unittest.TestCase):
+    def _make_conn(self, root: Path):
+        import memory.sqlite_store as ms
+        conn = ms.connect(root / "source.sqlite")
+        ms.initialize(conn)
+        return conn
+
+    def test_default_provider_google_used_when_omitted_and_recorded_truthfully(self):
+        import os, tempfile
+        from unittest.mock import patch
+        from phase2.web_adapter import WebSearchConstraints
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            conn = self._make_conn(root)
+            try:
+                adapter = DailyWebAdapter(snapshot_root=root / "snapshots", retry_backoff_seconds=0)
+                fake_payload = {
+                    "search_metadata": {"status": "Success"},
+                    "search_parameters": {"engine": "google", "q": "ECB EUR USD"},
+                    "organic_results": [
+                        {"title": "ECB EXR", "link": "https://data-api.ecb.europa.eu/exr", "snippet": "Daily euro FX rates"},
+                    ],
+                }
+                with patch.dict(os.environ, {"UAEA_WEB_SEARCH_DEFAULT_PROVIDER": "google", "SERPAPI_KEY": "test_key_123456"}, clear=False), \
+                     patch("phase2.web_adapter.google_search", return_value=fake_payload) as mock_g, \
+                     patch.object(adapter, "fetch_url", side_effect=AssertionError("must not fall back to DDG")):
+                    res = adapter.search(conn, "ECB EUR USD", max_results=3, constraints=WebSearchConstraints(allow_fallback=False))
+                self.assertEqual(mock_g.call_count, 1)
+                self.assertEqual(res.status, "fetched")
+                self.assertEqual(len(res.search_results), 1)
+                meta = adapter._event_metadata(conn, res.access_event_id)
+                self.assertEqual(meta["requested_provider"], "google")
+                self.assertEqual(meta["actual_provider"], "google")
+                self.assertEqual(meta["search_provider"], "www.google.com")
+                self.assertEqual(meta["acquisition_backend"], "serpapi")
+            finally:
+                conn.close()
+
+    def test_default_provider_google_missing_key_fails_truthfully_without_ddg_fallback(self):
+        import os, tempfile
+        from unittest.mock import patch
+        from phase2.web_adapter import WebSearchConstraints
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            conn = self._make_conn(root)
+            try:
+                adapter = DailyWebAdapter(snapshot_root=root / "snapshots", retry_backoff_seconds=0)
+                env_no_key = {k: v for k, v in os.environ.items() if k != "SERPAPI_KEY"}
+                env_no_key["UAEA_WEB_SEARCH_DEFAULT_PROVIDER"] = "google"
+                with patch.dict(os.environ, env_no_key, clear=True), \
+                     patch.object(adapter, "fetch_url", side_effect=AssertionError("must NOT silently fall back to DDG")):
+                    res = adapter.search(conn, "ECB EUR USD", max_results=3, constraints=WebSearchConstraints(allow_fallback=False))
+                self.assertNotEqual(res.status, "fetched")
+                meta = adapter._event_metadata(conn, res.access_event_id)
+                self.assertEqual(meta["requested_provider"], "google")
+                self.assertIsNone(meta["actual_provider"])
+                self.assertFalse(meta.get("fallback_occurred", False))
+            finally:
+                conn.close()
+
+    def test_explicit_duckduckgo_override_still_honored_when_default_is_google(self):
+        import os, tempfile
+        from unittest.mock import patch
+        from phase2.web_adapter import WebAccessResult, WebSearchConstraints
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            conn = self._make_conn(root)
+            try:
+                adapter = DailyWebAdapter(snapshot_root=root / "snapshots", retry_backoff_seconds=0)
+                fake_ddg = WebAccessResult(
+                    "ev-ddg-1", "https://duckduckgo.com/html/?q=test", "fetched", 200, "", "ok"
+                )
+                with patch.dict(os.environ, {"UAEA_WEB_SEARCH_DEFAULT_PROVIDER": "google"}, clear=False), \
+                     patch("phase2.web_adapter.google_search", side_effect=AssertionError("must honor explicit duckduckgo")), \
+                     patch.object(adapter, "fetch_url", return_value=fake_ddg) as mock_fetch:
+                    res = adapter.search(
+                        conn, "test", max_results=3,
+                        constraints=WebSearchConstraints(provider="duckduckgo", allow_fallback=False),
+                    )
+                self.assertEqual(mock_fetch.call_count, 1)
+                self.assertIn("duckduckgo.com", mock_fetch.call_args.args[1])
+                self.assertEqual(res.status, "fetched")
+            finally:
+                conn.close()
+
+    def test_invalid_default_provider_fails_closed_in_env_and_adapter(self):
+        import os, tempfile
+        from unittest.mock import patch
+        from harness.observation_boundary import CapabilityInputError
+        from phase2 import web_environment as web_env
+        from phase2.web_adapter import WebSearchConstraints
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            env_file = root / "web.env"
+            env_file.write_text("UAEA_WEB_SEARCH_DEFAULT_PROVIDER=yahoo\n", encoding="utf-8")
+            os.chmod(env_file, 0o600)
+            with self.assertRaises(web_env.WebEnvironmentError):
+                web_env.load_web_environment(path=env_file, environ={}, report=False)
+
+            env_file.write_text("UAEA_WEB_SEARCH_DEFAULT_PROVIDER=google\n", encoding="utf-8")
+            target = {}
+            web_env.load_web_environment(path=env_file, environ=target, report=False)
+            self.assertEqual(target["UAEA_WEB_SEARCH_DEFAULT_PROVIDER"], "google")
+
+            conn = self._make_conn(root)
+            try:
+                adapter = DailyWebAdapter(snapshot_root=root / "snapshots", retry_backoff_seconds=0)
+                with patch.dict(os.environ, {"UAEA_WEB_SEARCH_DEFAULT_PROVIDER": "yahoo"}, clear=False):
+                    with self.assertRaises(CapabilityInputError):
+                        adapter.search(conn, "test", max_results=3, constraints=WebSearchConstraints(allow_fallback=False))
+            finally:
+                conn.close()
+
 if __name__ == "__main__":
     unittest.main()

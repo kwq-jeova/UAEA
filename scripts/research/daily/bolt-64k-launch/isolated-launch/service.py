@@ -27,7 +27,11 @@ pids=subprocess.check_output(["nvidia-smi","--query-compute-apps=pid","--format=
 if pids:
     raise RuntimeError("Existing GPU compute process; refusing simultaneous model load")
 args=json.loads((Path(__file__).resolve().parent/'bolt-serve-args.json').read_text())
+EXPECTED_CG_CC={"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1]}
 assert "--exclude-tools-when-tool-choice-none" in args
+assert "--enforce-eager" not in args, "Official 64K CG launch must not pass --enforce-eager"
+assert "--compilation-config" in args, "Missing --compilation-config"
+assert json.loads(args[args.index("--compilation-config")+1]) == EXPECTED_CG_CC
 assert args[args.index("--kv-cache-memory-bytes")+1] == "1073741824"
 assert args[args.index("--max-model-len")+1] == "65536"
 model=Path(args[0])
@@ -52,7 +56,25 @@ try:
         if time.monotonic()>deadline:raise TimeoutError("Service readiness timeout; no retry")
         time.sleep(1)
     if p.poll() is not None:raise RuntimeError(f"vLLM exited before readiness: {p.returncode}")
-    save("ready.json",{"ready":True,"model":CFG["model"],"url":url,"context":CFG["context"],"seconds":time.monotonic()-started})
+    manifest_run_id=json.loads((D/"manifest.json").read_text()).get("run_id") if (D/"manifest.json").is_file() else None
+    live_cmd=[x for x in Path(f"/proc/{p.pid}/cmdline").read_bytes().decode("utf-8",errors="replace").split("\x00") if x]
+    assert "--enforce-eager" not in live_cmd
+    live_cc=json.loads(live_cmd[live_cmd.index("--compilation-config")+1])
+    assert live_cc == EXPECTED_CG_CC
+    assert live_cmd[live_cmd.index("--max-model-len")+1] == str(CFG["context"])
+    assert live_cmd[live_cmd.index("--kv-cache-memory-bytes")+1] == str(CFG["fixed_kv_bytes"])
+    save("ready.json",{
+        "ready":True,"model":CFG["model"],"url":url,"context":CFG["context"],
+        "fixed_kv_bytes":CFG["fixed_kv_bytes"],"compilation_config":live_cc,
+        "enforce_eager":False,"run_id":manifest_run_id,"service_pid":p.pid,
+        "verified_cmdline_args":{
+            "max_model_len":CFG["context"],
+            "kv_cache_memory_bytes":CFG["fixed_kv_bytes"],
+            "compilation_config":live_cc,
+            "enforce_eager":False,
+        },
+        "seconds":time.monotonic()-started,
+    })
     print("READY",url,CFG["model"],flush=True)
     code=p.wait()
     save("outcome.json",{"exit_code":code,"seconds":time.monotonic()-started})

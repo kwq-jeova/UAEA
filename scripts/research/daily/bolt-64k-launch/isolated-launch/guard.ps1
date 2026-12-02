@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$LaunchRoot,[switch]$Check,[switch]$Smoke,[switch]$Experiment)
+param([Parameter(Mandatory=$true)][string]$LaunchRoot,[string]$RunName='',[switch]$Check,[switch]$Smoke,[switch]$Experiment)
 $ErrorActionPreference='Stop'
 $cfg=[IO.File]::ReadAllText((Join-Path $LaunchRoot 'config.json'))|ConvertFrom-Json
 if ([string]::IsNullOrWhiteSpace($cfg.gpu_adapter) -or $cfg.gpu_adapter -in '*','?' -or
@@ -14,7 +14,8 @@ $Policy=@{telemetry_protocol='single_clock_v1';mode=$Mode;service_timeout_second
  sampler_timeout_seconds=$(if($Experiment){$ServiceSeconds+300}else{$null});
  windows_fallback_seconds=$(if($Experiment){$ServiceSeconds+10}else{$null})}
 
-$name='manual-'+[DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)
+$name=if([string]::IsNullOrWhiteSpace($RunName)){'manual-'+[DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)}else{$RunName}
+if($name -notmatch '^[A-Za-z0-9._-]+$'){throw 'Invalid RunName'}
 $Root=[string]$cfg.linux_root
 $L=$Root+'/records/'+$name
 $WindowsRoot='\\wsl.localhost\'+$cfg.distro
@@ -133,10 +134,13 @@ function ReadLinuxMetrics($q){
   }
   if($g.request_seq -ne $q.request_seq -or $g.nonce -ne $q.nonce){RejectLinux 'LINUX_ACK_MISMATCH' $g $timing}
   if($g.seq -le $script:LinuxSeq){RejectLinux 'LINUX_RESPONSE_REPLAY' $g $timing}
-  foreach($key in @('utc','sample_seconds','wsl_available','wsl_total','swap_used','gpu_total','gpu_used','gpu_free')){
+  foreach($key in @('utc','sample_seconds','wsl_available','wsl_total','swap_used','gpu_total','gpu_used','gpu_free','gpu_temp_c','hw_thermal_slowdown','sw_thermal_slowdown','thermal_valid')){
    $v=$g.$key
    if($null -eq $v -or $v -is [bool] -or -not ($v -is [valuetype]) -or [double]::IsNaN([double]$v) -or [double]::IsInfinity([double]$v) -or [double]$v -lt 0){RejectLinux 'LINUX_VALUE_INVALID' $g $timing $key}
   }
+  $tl=$g.gpu_t_limit_c
+  if($null -eq $tl -or $tl -is [bool] -or -not ($tl -is [valuetype]) -or [double]::IsNaN([double]$tl) -or [double]::IsInfinity([double]$tl)){RejectLinux 'LINUX_VALUE_INVALID' $g $timing 'gpu_t_limit_c'}
+  if([int]$g.thermal_valid -ne 1){RejectLinux 'THERMAL_TELEMETRY_INVALID' $g $timing 'thermal_valid'}
   if($g.sample_seconds -gt 2){RejectLinux 'LINUX_SAMPLE_DELAY' $g $timing}
   $t1=Mono;$upper=Seconds $q.windows_t0_ticks $t1
   $timing.windows_received_ticks=$t1;$timing.causal_upper_bound_seconds=$upper
@@ -170,7 +174,101 @@ function Sensor($case){
  $x=[pscustomobject]@{case=$case;utc=$d.utc;windows=$d;wsl_gpu=$g;sample_seconds=$watch.Elapsed.TotalSeconds;challenge_seq=$q.request_seq;nonce=$q.nonce;causal_upper_bound_seconds=(Seconds $t0 (Mono))}
  $Log.WriteLine(($x|ConvertTo-Json -Depth 7 -Compress));$Log.Flush();return $x
 }
-function Reason($x){
+$script:ThermalStartTicks=$null
+$script:LastValidThermalTicks=$null
+$script:Tl12SinceTicks=$null
+$script:Tl10SinceTicks=$null
+$script:MaxTl12SpanS=0.0
+$script:MaxTl10SpanS=0.0
+$script:PeakTempC=$null
+$script:MinTLimitC=$null
+$script:ThermalWarnEpisodes=[Collections.Generic.List[object]]::new()
+$script:ActiveThermalWarn=$null
+function SaveAtomic($name,$data){
+ $p=Join-Path $Out $name;$tmp=$p+'.tmp'
+ [IO.File]::WriteAllText($tmp,($data|ConvertTo-Json -Depth 10))
+ [IO.File]::Move($tmp,$p,$true)
+}
+function ResetThermalWatchdogWindow {
+ $now=Mono
+ $script:ThermalStartTicks=$now
+ $script:LastValidThermalTicks=$now
+ $script:Tl12SinceTicks=$null
+ $script:Tl10SinceTicks=$null
+ $script:ActiveThermalWarn=$null
+}
+function EvaluateThermal($x,[bool]$UpdateState=$true){
+ $now=Mono
+ $ref=if($null -ne $script:LastValidThermalTicks){$script:LastValidThermalTicks}else{$script:ThermalStartTicks}
+ $gap=if($null -ne $ref){Seconds $ref $now}else{0.0}
+ $g=$x.wsl_gpu
+ $tv=($null -ne $g -and [int]$g.thermal_valid -eq 1)
+ $tc=if($tv){[double]$g.gpu_temp_c}else{$null}
+ $tl=if($tv){[double]$g.gpu_t_limit_c}else{$null}
+ $hw=if($tv){[int]$g.hw_thermal_slowdown}else{0}
+ $sw=if($tv){[int]$g.sw_thermal_slowdown}else{0}
+ $stopReason=$null
+ if($gap -gt 3.0){$stopReason='THERMAL_TELEMETRY_STALL_GT_3S'}
+ elseif(-not $tv){$stopReason='THERMAL_TELEMETRY_INVALID'}
+ elseif($hw -ne 0){$stopReason='HW_THERMAL_SLOWDOWN'}
+ elseif($sw -ne 0){$stopReason='SW_THERMAL_SLOWDOWN'}
+ elseif($tc -ge 82.0){$stopReason='GPU_CORE_TEMP_GE_82C'}
+ elseif($tl -le 5.0){$stopReason='GPU_T_LIMIT_LE_5C'}
+ if($UpdateState -and $tv){
+  $script:LastValidThermalTicks=$now
+  if($null -eq $script:PeakTempC -or $tc -gt $script:PeakTempC){$script:PeakTempC=$tc}
+  if($null -eq $script:MinTLimitC -or $tl -lt $script:MinTLimitC){$script:MinTLimitC=$tl}
+  if($tl -le 12.0){
+   if($null -eq $script:Tl12SinceTicks){
+    $script:Tl12SinceTicks=$now
+    $script:ActiveThermalWarn=[ordered]@{started_utc=$x.utc;ended_utc=$x.utc;duration_s=0.0;min_t_limit_c=$tl;max_temp_c=$tc;recovered=$false}
+    $script:ThermalWarnEpisodes.Add($script:ActiveThermalWarn)
+   }
+   $span12=Seconds $script:Tl12SinceTicks $now
+   if($span12 -gt $script:MaxTl12SpanS){$script:MaxTl12SpanS=$span12}
+   if($null -ne $script:ActiveThermalWarn){
+    $script:ActiveThermalWarn.ended_utc=$x.utc
+    $script:ActiveThermalWarn.duration_s=[Math]::Round($span12,3)
+    if($tl -lt $script:ActiveThermalWarn.min_t_limit_c){$script:ActiveThermalWarn.min_t_limit_c=$tl}
+    if($tc -gt $script:ActiveThermalWarn.max_temp_c){$script:ActiveThermalWarn.max_temp_c=$tc}
+   }
+   if($null -eq $stopReason -and $span12 -ge 60.0){$stopReason='GPU_T_LIMIT_LE_12C_60S'}
+  }else{
+   if($null -ne $script:ActiveThermalWarn){
+    $script:ActiveThermalWarn.ended_utc=$x.utc
+    $script:ActiveThermalWarn.recovered=$true
+    $script:ActiveThermalWarn.recovered_t_limit_c=$tl
+    $script:ActiveThermalWarn=$null
+   }
+   $script:Tl12SinceTicks=$null
+  }
+  if($tl -le 10.0){
+   if($null -eq $script:Tl10SinceTicks){$script:Tl10SinceTicks=$now}
+   $span10=Seconds $script:Tl10SinceTicks $now
+   if($span10 -gt $script:MaxTl10SpanS){$script:MaxTl10SpanS=$span10}
+   if($null -eq $stopReason -and $span10 -ge 30.0){$stopReason='GPU_T_LIMIT_LE_10C_30S'}
+  }else{
+   $script:Tl10SinceTicks=$null
+  }
+  $recOk=($tl -gt 12.0 -and $tc -lt 80.0 -and $hw -eq 0 -and $sw -eq 0 -and $null -eq $stopReason)
+  SaveAtomic 'thermal-status.json' ([ordered]@{
+   schema='uaea.n1x.guard_thermal_status.v1'
+   run_id=$RunId;seq=$x.windows.seq;case=$x.case;valid=$true;utc=$x.utc
+   monotonic_seconds=([Math]::Round((Seconds $script:ThermalStartTicks $now),3))
+   sample_gap_s=[Math]::Round($gap,3)
+   gpu_temp_c=$tc;gpu_t_limit_c=$tl
+   hw_thermal_slowdown=$hw;sw_thermal_slowdown=$sw
+   peak_temp_c=$script:PeakTempC;min_t_limit_c=$script:MinTLimitC
+   max_tl12_span_s=[Math]::Round($script:MaxTl12SpanS,3)
+   max_tl10_span_s=[Math]::Round($script:MaxTl10SpanS,3)
+   warning_active=($null -ne $script:Tl12SinceTicks)
+   warning_episodes_count=$script:ThermalWarnEpisodes.Count
+   recovery_ok=$recOk;stop_reason=$stopReason
+  })
+ }
+ return $stopReason
+}
+function Reason($x,[bool]$UpdateThermal=$true){
  if($x.sample_seconds -gt 3){return 'SENSOR_DELAY'}
  if($x.wsl_gpu.gpu_total -ne [long]$cfg.dedicated_bytes){return 'GPU_CAPACITY_CHANGED'}
  if($x.wsl_gpu.gpu_used -ge [long]$cfg.gpu_stop_bytes){return $gpuStopName}
@@ -179,6 +277,8 @@ function Reason($x){
  if($x.windows.physical_available -lt 6GB){return 'WINDOWS_PHYSICAL'}
  if($x.wsl_gpu.wsl_available -lt 4GB){return 'WSL_MEMORY'}
  if($x.wsl_gpu.swap_used -gt 256MB){return 'WSL_SWAP'}
+ $th=EvaluateThermal $x $UpdateThermal
+ if($th){return $th}
  # Shared counters are fresh mandatory telemetry, not spare capacity to add to Dedicated.
  # Host physical/Commit stops remain independently active for Shared-backed pressure.
  return $null
@@ -186,27 +286,29 @@ function Reason($x){
 $Active=$null;$MetricsStarted=$false
 try{
  $mm=Linux 'metrics_start';$MetricsStarted=$true;$script:LinuxRunId=$mm.run_id
- $initial=Sensor 'initial';$why=Reason $initial;if($why){throw "Preflight unsafe: $why"}
- if($Check){Save 'check.json' @{PASS=$true;model_started=$false;thresholds_unchanged=$true};Write-Output 'CHECK PASS; no model started';return}
+ $script:ThermalStartTicks=Mono;$script:LastValidThermalTicks=$null
+ $initial=Sensor 'initial';$why=Reason $initial $true;if($why){throw "Preflight unsafe: $why"}
+ if($Check){Save 'check.json' @{PASS=$true;model_started=$false;thresholds_unchanged=$true;thermal_redlines_active=$true};Write-Output 'CHECK PASS; no model started';return}
  $cases=if($Smoke){@('guard_smoke_limit','guard_smoke_stale')}else{@('guard_smoke_limit','guard_smoke_stale','service')}
  foreach($case in $cases){
   if($case -eq 'service'){
    foreach($f in @('guard-smoke-limit.json','guard-smoke-stale.json')){if(-not ([IO.File]::ReadAllText((Join-Path $Out $f))|ConvertFrom-Json).PASS){throw "Gate failed: $f"}}
   }
+  ResetThermalWatchdogWindow
   $Active=$case;$manifest=Linux 'start' $case;Write-Output "START $case"
   $sw=[Diagnostics.Stopwatch]::StartNew();$reason=$null;$stopped=$null;$readyShown=$false
   $fallback=if($case -eq 'service'){$Policy.windows_fallback_seconds}else{130}
   $lastNotice=-300
 
   while($true){
-   $sample=Sensor $case;$reason=Reason $sample
+   $sample=Sensor $case;$reason=Reason $sample ($case -ne 'guard_smoke_stale')
    if($case -eq 'service' -and -not $readyShown -and [IO.File]::Exists((Join-Path $Out 'service/ready.json'))){
     Write-Output ("[READY] http://127.0.0.1:$($cfg.port) $($cfg.model); lifecycle="+$Mode+$(if($Experiment){"; finite experiment deadline"}else{"; runs until user stop, failure, or safety guard"}))
     $readyShown=$true
    }
    if($case -eq 'guard_smoke_limit' -and [IO.File]::Exists((Join-Path $Out "$case/phase.json"))){
     $sim=$sample|ConvertTo-Json -Depth 8|ConvertFrom-Json;$sim.wsl_gpu.gpu_used=[long]$cfg.gpu_stop_bytes
-    $reason=Reason $sim
+    $reason=Reason $sim $false
     if($reason -ne $gpuStopName){throw 'Simulated dedicated stop failed'}
    }
    if($case -eq 'guard_smoke_stale' -and [IO.File]::Exists((Join-Path $Out "$case/phase.json"))){Start-Sleep -Milliseconds 3500}
