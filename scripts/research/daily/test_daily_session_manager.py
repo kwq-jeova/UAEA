@@ -61,8 +61,59 @@ class DailySessionManagerTests(unittest.TestCase):
         self.assertGreater(plan["reclaimable_bytes"], 0)
         with self.assertRaises(ValueError):
             self.catalog.purge("old", "")
+        self.assertIn("old", [s["name"] for s in self.catalog.listing()["sessions"] if s["hidden"]])
         self.catalog.visibility("old", False)
         self.assertEqual((old / "evidence").read_text(), "original")
+
+    def test_owner_can_purge_hidden_managed_session_without_audit(self):
+        run, seal = self.run_and_seal()
+        self.assertFalse(self.catalog.purge_plan("sample")["allowed"])
+        self.catalog.visibility("sample", True)
+        plan = self.catalog.purge_plan("sample")
+        self.assertTrue(plan["allowed"])
+        (run / "changed").write_text("new material")
+        with self.assertRaisesRegex(ValueError, "预览已过期"):
+            self.catalog.purge("sample", plan["token"])
+        token = self.catalog.purge_plan("sample")["token"]
+        self.assertTrue(self.catalog.purge("sample", token)["deleted"])
+        self.assertFalse(self.home.exists())
+        self.assertFalse(seal.exists())
+        self.assertEqual(self.catalog.listing()["sessions"], [])
+
+    def test_audit_hold_blocks_owner_confirmation_until_review(self):
+        self.catalog.visibility("sample", True)
+        owner_token = self.catalog.purge_plan("sample")["token"]
+        self.catalog.hold("sample")
+        self.assertIn(sm.REVIEW_NEEDED, self.catalog.purge_plan("sample")["blockers"])
+        with self.assertRaisesRegex(ValueError, "审计"):
+            self.catalog.purge("sample", owner_token)
+        audit_token = self.approval()
+        with self.assertRaisesRegex(ValueError, "预览已过期"):
+            self.catalog.purge("sample", owner_token)
+        self.assertTrue(self.catalog.purge("sample", audit_token)["deleted"])
+
+    def test_bad_audit_record_never_grants_owner_deletion(self):
+        self.catalog.visibility("sample", True)
+        token = self.catalog.purge_plan("sample")["token"]
+        sm.write(self.catalog.mark("releases", "sample"), {})
+        self.assertFalse(self.catalog.purge_plan("sample")["allowed"])
+        with self.assertRaisesRegex(ValueError, "审计"):
+            self.catalog.purge("sample", token)
+        self.assertTrue(self.home.is_dir())
+
+    def test_interrupted_owner_deletion_can_resume_without_audit(self):
+        self.catalog.visibility("sample", True)
+        token = self.catalog.purge_plan("sample")["token"]
+        with patch.object(Path, "rename", side_effect=OSError("interrupted")), self.assertRaises(OSError):
+            self.catalog.purge("sample", token)
+        with self.assertRaisesRegex(ValueError, "正在清理"):
+            self.catalog.hold("sample")
+        fresh = sm.Catalog(self.base)
+        plan = fresh.purge_plan("sample")
+        self.assertTrue(plan["pending"] and plan["allowed"])
+        self.assertEqual(plan["token"], token)
+        self.assertTrue(fresh.purge("sample", token)["deleted"])
+        self.assertEqual(fresh.listing()["sessions"], [])
 
     def test_shared_file_seal_usage_and_safe_delete(self):
         run, seal = self.run_and_seal()
@@ -78,6 +129,7 @@ class DailySessionManagerTests(unittest.TestCase):
         self.assertEqual(row["bytes"], self.catalog.listing()["total_allocated_bytes"])
         token = self.approval()
         self.assertTrue(self.catalog.purge("sample", token)["deleted"])
+        self.assertFalse(self.catalog.listing()["sessions"])
         self.assertFalse(self.home.exists())
         self.assertFalse(seal.exists())
         self.assertEqual(external.read_bytes(), b"x" * 9000)
@@ -178,7 +230,8 @@ class DailySessionManagerTests(unittest.TestCase):
 
     def test_new_dependency_before_first_rename_blocks_interrupted_purge(self):
         run, _ = self.run_and_seal()
-        token = self.approval()
+        self.catalog.visibility("sample", True)
+        token = self.catalog.purge_plan("sample")["token"]
         with patch.object(Path, "rename", side_effect=OSError("interrupt before rename")), self.assertRaises(OSError):
             self.catalog.purge("sample", token)
         target = self.base / "rehearsal-profiles/other"
@@ -230,6 +283,7 @@ class DailySessionManagerTests(unittest.TestCase):
         self.assertFalse(self.catalog.purge_plan("sample")["allowed"])
 
     def test_browsing_never_contends_with_native_nonblocking_session_lock(self):
+        self.catalog.visibility("sample", True)
         lock = self.home / "session.lock"
         with lock.open("a+") as f:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)

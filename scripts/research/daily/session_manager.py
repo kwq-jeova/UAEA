@@ -19,6 +19,8 @@ from daily_paths import DATA
 GROUPS = ("real-user", "cpu-profiles", "rehearsal-profiles")
 META = ".uaea-session-manager"
 APPROVAL = "uaea.session-audit-release.v1"
+AUDIT_HOLD = "uaea.session-audit-hold.v1"
+REVIEW_NEEDED = "外部审计依赖未核清或核准已过期"
 
 
 def valid(name):
@@ -459,16 +461,39 @@ class Catalog:
         if entry["dependants"]:
             blockers.append("仍被引用：" + "、".join(entry["dependants"]))
         blockers.extend(index[1] + entry["storage_issues"])
-        release = stored(self.mark("releases", name))
-        if (release.get("schema") != APPROVAL or release.get("profile") != name
+        release = self.audit_record(name)
+        if release is not None and (release.get("schema") != APPROVAL or release.get("profile") != name
                 or release.get("fingerprint") != entry["fingerprint"] or not self.approval_valid(release, roots)):
-            blockers.append("外部审计依赖未核清或核准已过期")
-        token = hashlib.sha256(json.dumps([str(self.base), name, entry["fingerprint"], release],
+            blockers.append(REVIEW_NEEDED)
+        reason = ("留档核准有效，确认会话名后可删除" if release is not None else
+                  "未发现已登记依赖。请自行判断仓外引用，确认会话名后可删除。")
+        token = hashlib.sha256(json.dumps([str(self.base), name, profile_identity(self.home(name)), entry["fingerprint"], release],
                                          sort_keys=True).encode()).hexdigest()
-        return dict(allowed=not blockers, reason="；".join(blockers) or "审核通过",
+        return dict(allowed=not blockers, reason="；".join(blockers) or reason,
                     blockers=blockers, token=token if not blockers else None,
                     name=name, dependants=entry["dependants"], fingerprint=entry["fingerprint"],
-                    bytes=entry["bytes"], reclaimable_bytes=entry["reclaimable_bytes"]), roots
+                    bytes=entry["bytes"], reclaimable_bytes=entry["reclaimable_bytes"]), roots, release
+
+    def audit_record(self, name):
+        path = self.mark("releases", name)
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return None
+        return load(path)
+
+    def hold(self, name):
+        """Reserve a managed session for research; reuse the existing review/release slot."""
+        with lease(self.base, exclusive=True):
+            if self.transaction(name):
+                raise ValueError("会话正在清理，不能登记留档")
+            home = self.home(name)
+            created = stored(self.mark("created", name))
+            info = home.stat()
+            if (created.get("dev"), created.get("ino")) != (info.st_dev, info.st_ino):
+                raise ValueError("历史或研究档案已受保护")
+            write(self.mark("releases", name), {"schema": AUDIT_HOLD, "profile": name})
+            return {"name": name, "held": True}
 
     def approval_valid(self, record, roots):
         if (record.get("external_dependencies") != [] or not isinstance(record.get("reviewer"), str)
@@ -491,9 +516,11 @@ class Catalog:
         # A separate reviewer supplies a dated external record bound to one immutable inventory.
         # No approval is manufactured by displaying the menu or confirming a destructive action.
         with lease(self.base, exclusive=True):
-            plan, roots = self.plan(name)
+            if self.transaction(name):
+                raise ValueError("会话正在清理，不能更改审计记录")
+            plan, roots, _ = self.plan(name)
             if not stored(self.mark("created", name)) or any(
-                    x != "外部审计依赖未核清或核准已过期" for x in plan["blockers"]):
+                    x != REVIEW_NEEDED for x in plan["blockers"]):
                 raise ValueError(plan["reason"])
             record = load(path)
             if (record.get("schema") != APPROVAL or record.get("profile") != name
@@ -528,8 +555,8 @@ class Catalog:
             for item, root in zip(tx["roots"], roots):
                 if os.path.lexists(root) and usage([safe_dir(root)], mountpoints)[2] != item["fingerprint"]:
                     blockers.append("确认后原目录内容已变化，保留现场")
-            release = stored(self.mark("releases", name))
-            if release != tx["release"] or not self.approval_valid(release, roots):
+            release = self.audit_record(name)
+            if release != tx["release"] or (release is not None and not self.approval_valid(release, roots)):
                 blockers.append("外部审核证明已失效，保留现场")
         if active:
             blockers.append("正在使用：" + "、".join(active))
@@ -548,14 +575,16 @@ class Catalog:
         with lease(self.base, exclusive=True):
             tx = self.transaction(name)
             if tx is None:
-                plan, roots = self.plan(name, probe_busy=True)
-                if not plan["allowed"] or not token or token != plan["token"]:
-                    raise ValueError("清理未获准或预览已过期：" + plan["reason"])
+                plan, roots, release = self.plan(name, probe_busy=True)
+                if not plan["allowed"]:
+                    raise ValueError("清理未获准：" + plan["reason"])
+                if not token or token != plan["token"]:
+                    raise ValueError("清理预览已过期，请重新核对并确认")
                 # Keep the session and all associated seals identifiable after a process interruption.
                 # A lock acquired by an old process is checked by plan(); modern pilots hold the data lease.
                 mountpoints = mounts()
                 tx = dict(id=uuid.uuid4().hex, name=name, token=token,
-                          release=load(self.mark("releases", name)),
+                          release=release,
                           roots=[{"path": str(root), "dev": root.stat().st_dev, "ino": root.stat().st_ino,
                                   "fingerprint": usage([root], mountpoints)[2]} for root in roots])
                 write(self.mark("pending", name), tx)
@@ -607,7 +636,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("list")
-    for action in ("new", "hide", "restore", "resume-plan", "purge-plan", "purge", "review"):
+    for action in ("new", "hide", "restore", "hold", "resume-plan", "purge-plan", "purge", "review"):
         cmd = commands.add_parser(action)
         cmd.add_argument("name")
         if action == "purge":
@@ -623,6 +652,8 @@ def main():
             result = catalog.new(args.name)
         elif args.action in ("hide", "restore"):
             result = catalog.visibility(args.name, args.action == "hide")
+        elif args.action == "hold":
+            result = catalog.hold(args.name)
         elif args.action == "resume-plan":
             result = catalog.inspect_resume(args.name)
         elif args.action == "purge-plan":

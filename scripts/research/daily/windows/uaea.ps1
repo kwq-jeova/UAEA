@@ -216,20 +216,32 @@ function Import-AuditReview($Selected) {
 
 function Request-Purge($Selected) {
     $plan = Invoke-UaeaJson 'session_manager' @('purge-plan', $Selected.name)
-    Write-Host ('永久删除  ' + (Get-Printable $Selected.name))
+    Write-Host ('永久删除预览  ' + (Get-Printable $Selected.name))
     Write-Host ('预计释放  ' + (Format-Size $plan.reclaimable_bytes))
     if (@($plan.dependants | Where-Object { $_ }).Count) {
         Write-Host ('依赖分支  ' + (Get-Printable ($plan.dependants -join ', ')))
     }
     Write-Host (Get-Printable $plan.reason)
-    if ($plan.allowed -ne $true -or !$plan.token) { Wait-Menu; return }
-    $confirm = Read-Host '输入上方完整会话名以永久删除，回车取消'
-    if ($confirm -ceq $Selected.name) {
-        $result = Invoke-UaeaJson 'session_manager' @('purge', $Selected.name, '--token', $plan.token)
-        if ($result.deleted -eq $true) { Write-Host ('已永久删除 ' + (Get-Printable $Selected.name)) }
-        else { throw '清理尚未收到完成回执，请刷新查看。' }
+    if ($plan.allowed -ne $true -or !$plan.token) {
+        if ($plan.pending) { Write-Host '清理尚未完成，会话仍在已移除列表。' -ForegroundColor Yellow }
+        else { Write-Host '未执行删除，会话仍在已移除列表。' -ForegroundColor Yellow }
+        if ($Selected.managed -and $plan.fingerprint -and
+            $plan.blockers -contains '外部审计依赖未核清或核准已过期') {
+            Write-Host '核清外部引用后，按 I 导入本会话的审计记录，再按 P 重试。'
+        }
         Wait-Menu
+        return
     }
+    $confirm = Read-Host '输入上方完整会话名以永久删除，回车取消'
+    if (!$confirm) { Write-Host '已取消，会话仍在已移除列表。' }
+    elseif ($confirm -cne $Selected.name) {
+        Write-Host '会话名不匹配，未执行删除。' -ForegroundColor Yellow
+    } else {
+        $result = Invoke-UaeaJson 'session_manager' @('purge', $Selected.name, '--token', $plan.token)
+        if ($result.deleted -ne $true -or $result.name -cne $Selected.name) { throw '清理尚未收到该会话的完成回执，请刷新查看。' }
+        Write-Host ('已永久删除 ' + (Get-Printable $Selected.name))
+    }
+    Wait-Menu
 }
 
 function Write-ShortcutCell($Entry, [int]$Column, [int]$Width, [ConsoleColor]$KeyColor) {
@@ -399,7 +411,7 @@ function Show-Launcher([bool]$Removed) {
     $selectedColor = if ($lightBackground) { 'DarkCyan' } else { 'Cyan' }
     $keyColor = if ($lightBackground) { 'DarkBlue' } else { 'DarkYellow' }
     $dailyKeys = [ordered]@{'↑↓'='选择会话'; Enter='继续会话'; N='新建会话'; X='移出列表'; 'R/Tab'='已移除会话'; Esc='退出菜单'}
-    $removedKeys = [ordered]@{'↑↓'='选择会话'; R='恢复会话'; P='永久清理'; I='导入审计记录'; 'Esc/Tab'='返回列表'}
+    $removedKeys = [ordered]@{'↑↓'='选择会话'; R='恢复会话'; 'P/Del'='预览永久删除'; I='导入审计记录'; 'Esc/Tab'='返回列表'}
     $serviceKeys = [ordered]@{G='查看模型状态'; S='启动模型'; T='停止模型并退出'; V='查看存储'; F5='刷新状态'}
     $index = 0
     $refresh = $true
@@ -462,7 +474,7 @@ function Show-Launcher([bool]$Removed) {
                     }
                 }
                 'I' { if ($Removed -and $selected) { Import-AuditReview $selected; $refresh=$true } }
-                'P' { if ($Removed -and $selected) { Request-Purge $selected; $refresh=$true } }
+                { $_ -in @('P','Delete') } { if ($Removed -and $selected) { Request-Purge $selected; $refresh=$true } }
                 'S' { $service = Get-OrStartModelService }
                 'T' {
                     if ((Show-ExitOptions -StopFirst) -eq 'Exit') { return }
