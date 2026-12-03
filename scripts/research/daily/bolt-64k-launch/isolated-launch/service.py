@@ -37,6 +37,16 @@ EXPECTED_WARMUP_PAYLOAD_SHA256 = (
 )
 EXPECTED_WARMUP_PAYLOAD_BYTES = 15919
 EXPECTED_WARMUP_INPUT_TOKENS = 2771
+# Thermal separation of duties (v2.6). Startup warmup intentionally keeps the STRICTER gate: pre-/post-warmup
+# admission requires a fresh (<=3.0s), advancing, same-run_id sample with core < 80C & T.Limit > 12C, and any
+# single-sample T.Limit <= 5C / core >= 82C / hw-sw slowdown / Guard stop aborts warmup fail-closed.
+# In-flight Guard (guard.ps1) stops instantly on T.Limit <= 0C, core >= 82C, hw/sw slowdown, >3s telemetry stall
+# and memory redlines, but stops on T.Limit <= 5C only when sustained >= 15s (GPU_T_LIMIT_LE_5C_SUSTAINED_15S).
+STARTUP_WARMUP_THERMAL_POLICY_NOTE = (
+    "startup warmup enforces the stricter admission gate (core < 80C & T.Limit > 12C, fresh advancing same-run_id "
+    "sample; single-sample T.Limit <= 5C aborts warmup); in-flight Guard stops on T.Limit <= 5C only when "
+    "sustained >= 15s, with instant stops on T.Limit <= 0C, core >= 82C, hw/sw slowdown, >3s stall and memory"
+)
 
 
 class _GuardTerminated(RuntimeError):
@@ -330,6 +340,7 @@ def run_startup_warmup(
         "payload_sha256": None,
         "expected_payload_sha256": EXPECTED_WARMUP_PAYLOAD_SHA256,
         "expected_input_tokens": EXPECTED_WARMUP_INPUT_TOKENS,
+        "thermal_policy_note": STARTUP_WARMUP_THERMAL_POLICY_NOTE,
         "pre_warmup_gate": None,
         "warmup_request": {
             "sent": False,

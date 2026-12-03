@@ -23,6 +23,13 @@ EXPECTED_FIXED_KV_BYTES = 1073741824
 RECOVERY_T_LIMIT_GT_C = 12.0
 RECOVERY_CORE_LT_C = 80.0
 MAX_THERMAL_AGE_S = 3.0
+# v2.6 continuous-window thermal policy (mirrors guard.ps1):
+#   instant hard limits: core >= 82C, T.Limit <= 0C, hw/sw slowdown, Guard stop_reason;
+#   T.Limit <= 5C is a transient warning that Guard stops only when sustained >= 15s.
+HARD_CORE_GE_C = 82.0
+HARD_T_LIMIT_LE_C = 0.0
+TRANSIENT_T_LIMIT_LE_C = 5.0
+SUSTAINED_T_LIMIT_LE_5C_WINDOW_S = 15.0
 
 
 def _finite_float(val: Any) -> Optional[float]:
@@ -442,9 +449,16 @@ def verify_guard_thermal_ready(
     clock_fn: Callable[[], float] = time.monotonic,
     now_utc_fn: Callable[[], float] = time.time,
     sleep_fn: Callable[[float], None] = time.sleep,
+    tolerate_transient_tl_le5: bool = False,
 ) -> Dict[str, Any]:
     """Verify live Guard thermal-status.json bound to Guard run_id, fresh (<=3.0s), with advancing seq,
-    and optionally recovered (T.Limit > 12C & core < 80C). Never returns thermal_ready=True on stale or static seq."""
+    and optionally recovered (T.Limit > 12C & core < 80C). Never returns thermal_ready=True on stale or static seq.
+
+    tolerate_transient_tl_le5=False (default; strict pre-turn dispatch): any T.Limit <= 5C fails immediately.
+    tolerate_transient_tl_le5=True (post-turn closeout / in-flight liveness): while Guard has NOT published a
+    stop_reason, a transient 0C < T.Limit <= 5C (core < 82C, hw/sw == 0) is not a hard failure; with
+    require_recovery=True it enters the bounded recovery wait (core < 80C & T.Limit > 12C within max_wait_s).
+    core >= 82C, T.Limit <= 0C, hw/sw slowdown and any Guard stop_reason always fail immediately."""
     manifest = json.loads((guard / "service/manifest.json").read_text(encoding="utf-8"))
     run_id = manifest["run_id"]
     t0 = float(clock_fn())
@@ -455,6 +469,15 @@ def verify_guard_thermal_ready(
     last_temp_c: Optional[float] = None
     last_tl_c: Optional[float] = None
     last_reason = "thermal_status_unavailable"
+    transient_tl_le5_samples = 0
+
+    def _policy_fields() -> Dict[str, Any]:
+        if not tolerate_transient_tl_le5:
+            return {}
+        return {
+            "transient_tl_le5_tolerated": True,
+            "transient_tl_le5_samples": transient_tl_le5_samples,
+        }
 
     def _fail(reason: str) -> Dict[str, Any]:
         return {
@@ -469,6 +492,7 @@ def verify_guard_thermal_ready(
             "gpu_temp_c": last_temp_c,
             "gpu_t_limit_c": last_tl_c,
             "recovery_checked": require_recovery,
+            **_policy_fields(),
         }
 
     while True:
@@ -556,10 +580,23 @@ def verify_guard_thermal_ready(
             return _fail("thermal_status_missing_temp_or_tlimit")
         if hw not in (0, False) or sw not in (0, False):
             return _fail(f"guard_thermal_slowdown_active:hw={hw},sw={sw}")
-        if temp_c >= 82.0 or tl_c <= 5.0:
+        if tolerate_transient_tl_le5:
+            if temp_c >= HARD_CORE_GE_C or tl_c <= HARD_T_LIMIT_LE_C:
+                return _fail(f"guard_thermal_hard_redline:temp={temp_c}C,t_limit={tl_c}C")
+            if tl_c <= TRANSIENT_T_LIMIT_LE_C:
+                transient_tl_le5_samples += 1
+        elif temp_c >= HARD_CORE_GE_C or tl_c <= TRANSIENT_T_LIMIT_LE_C:
             return _fail(f"guard_thermal_hard_redline:temp={temp_c}C,t_limit={tl_c}C")
 
         if not require_recovery or (tl_c > RECOVERY_T_LIMIT_GT_C and temp_c < RECOVERY_CORE_LT_C):
+            # Unrounded monotonic deadline is checked BEFORE declaring success: a recovery first observed
+            # after max_wait_s (e.g. 60.05s) is a timeout, never a pass.
+            elapsed_exact = float(clock_fn()) - t0
+            if elapsed_exact > float(max_wait_s):
+                return _fail(
+                    f"thermal_recovery_timeout:recovered_after_deadline:elapsed={elapsed_exact:.3f}s>{float(max_wait_s)}s,"
+                    f"temp={temp_c}C,t_limit={tl_c}C"
+                )
             return {
                 "thermal_ready": True,
                 "run_id": run_id,
@@ -574,6 +611,7 @@ def verify_guard_thermal_ready(
                 "hw_thermal_slowdown": bool(hw),
                 "sw_thermal_slowdown": bool(sw),
                 "recovery_checked": require_recovery,
+                **_policy_fields(),
             }
         last_reason = (
             f"thermal_recovery_timeout:temp={temp_c}C(need<{RECOVERY_CORE_LT_C}C),"
@@ -598,7 +636,9 @@ def closeout_turn_guard_gate(
     1) Runs Tri-ID byte-SHA-256 correlation (host_attempt / http_audit_uuid / server_resp_id).
     2) On abnormal exit or missing server terminal, cancels ONLY captured server_resp_id (resp_*),
        preserving server_terminal_state='UNKNOWN' when absent.
-    3) Independently verifies 2x strict /metrics queue-empty (kv==0.0) and fresh Guard thermal recovery."""
+    3) Independently verifies 2x strict /metrics queue-empty (kv==0.0) and fresh Guard thermal recovery.
+       When Guard has not stopped (stop_reason is None), a transient T.Limit <= 5C enters the bounded 60s
+       recovery wait (core < 80C & T.Limit > 12C) instead of failing immediately (v2.6)."""
     tri_records = correlate_http_audit_to_host_attempts(turn_dir) if turn_dir.is_dir() else []
     last_rec = tri_records[-1] if tri_records else None
     host_attempt = last_rec["host_attempt"] if last_rec else None
@@ -626,7 +666,8 @@ def closeout_turn_guard_gate(
             }
 
     q_fn = queue_verify_fn or (lambda: verify_vllm_queue_empty_2x(url))
-    th_fn = thermal_verify_fn or (lambda: verify_guard_thermal_ready(guard, max_wait_s=60.0, require_recovery=True))
+    th_fn = thermal_verify_fn or (lambda: verify_guard_thermal_ready(
+        guard, max_wait_s=60.0, require_recovery=True, tolerate_transient_tl_le5=True))
 
     reasons: List[str] = []
     if turn_exception is not None:

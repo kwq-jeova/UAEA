@@ -180,6 +180,8 @@ $script:Tl12SinceTicks=$null
 $script:Tl10SinceTicks=$null
 $script:MaxTl12SpanS=0.0
 $script:MaxTl10SpanS=0.0
+$script:Tl5SinceTicks=$null
+$script:MaxTl5SpanS=0.0
 $script:PeakTempC=$null
 $script:MinTLimitC=$null
 $script:ThermalWarnEpisodes=[Collections.Generic.List[object]]::new()
@@ -195,6 +197,7 @@ function ResetThermalWatchdogWindow {
  $script:LastValidThermalTicks=$now
  $script:Tl12SinceTicks=$null
  $script:Tl10SinceTicks=$null
+ $script:Tl5SinceTicks=$null
  $script:ActiveThermalWarn=$null
 }
 function EvaluateThermal($x,[bool]$UpdateState=$true){
@@ -213,7 +216,7 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
  elseif($hw -ne 0){$stopReason='HW_THERMAL_SLOWDOWN'}
  elseif($sw -ne 0){$stopReason='SW_THERMAL_SLOWDOWN'}
  elseif($tc -ge 82.0){$stopReason='GPU_CORE_TEMP_GE_82C'}
- elseif($tl -le 5.0){$stopReason='GPU_T_LIMIT_LE_5C'}
+ elseif($tl -le 0.0){$stopReason='GPU_T_LIMIT_LE_0C'}
  if($UpdateState -and $tv){
   $script:LastValidThermalTicks=$now
   if($null -eq $script:PeakTempC -or $tc -gt $script:PeakTempC){$script:PeakTempC=$tc}
@@ -250,6 +253,16 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
   }else{
    $script:Tl10SinceTicks=$null
   }
+  # T.Limit <= 5C is a continuous monotonic-clock window (owner-approved v2.6): a single sample only warns;
+  # >= 15.0s contiguous stops; any reading above 5C resets the window. T.Limit <= 0C stays an instant stop.
+  if($tl -le 5.0){
+   if($null -eq $script:Tl5SinceTicks){$script:Tl5SinceTicks=$now}
+   $span5=Seconds $script:Tl5SinceTicks $now
+   if($span5 -gt $script:MaxTl5SpanS){$script:MaxTl5SpanS=$span5}
+   if($null -eq $stopReason -and $span5 -ge 15.0){$stopReason='GPU_T_LIMIT_LE_5C_SUSTAINED_15S'}
+  }else{
+   $script:Tl5SinceTicks=$null
+  }
   $recOk=($tl -gt 12.0 -and $tc -lt 80.0 -and $hw -eq 0 -and $sw -eq 0 -and $null -eq $stopReason)
   SaveAtomic 'thermal-status.json' ([ordered]@{
    schema='uaea.n1x.guard_thermal_status.v1'
@@ -261,6 +274,10 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
    peak_temp_c=$script:PeakTempC;min_t_limit_c=$script:MinTLimitC
    max_tl12_span_s=[Math]::Round($script:MaxTl12SpanS,3)
    max_tl10_span_s=[Math]::Round($script:MaxTl10SpanS,3)
+   tl5_span_s=$(if($null -ne $script:Tl5SinceTicks){[Math]::Round((Seconds $script:Tl5SinceTicks $now),3)}else{0.0})
+   max_tl5_span_s=[Math]::Round($script:MaxTl5SpanS,3)
+   tl5_warning_active=($null -ne $script:Tl5SinceTicks)
+   thermal_policy='tl_le5_sustained_15s_v1'
    warning_active=($null -ne $script:Tl12SinceTicks)
    warning_episodes_count=$script:ThermalWarnEpisodes.Count
    recovery_ok=$recOk;stop_reason=$stopReason

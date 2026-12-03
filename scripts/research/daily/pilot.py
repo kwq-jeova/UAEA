@@ -62,7 +62,7 @@ def _verify_owned_guard(guard):
    linux=json.loads((guard/"linux-metrics.json").read_text())
    if host.get("run_id")==manifest["run_id"]==linux.get("guard_run_id") and host.get("valid") is True and linux.get("valid") is True:
     study.daily_host.check_guard(guard)
-    th_check=daily_guard_gate.verify_guard_thermal_ready(guard,require_recovery=False)
+    th_check=daily_guard_gate.verify_guard_thermal_ready(guard,require_recovery=False,tolerate_transient_tl_le5=True)
     if not th_check.get("thermal_ready"):
      raise RuntimeError("guard thermal telemetry not ready: "+str(th_check.get("reason")))
     return def_binding
@@ -393,12 +393,13 @@ def run_profile(a, home):
    post_gate=None
    if not a.cpu_fixture and a.guard is not None:
     try:
-     pre_th=daily_guard_gate.verify_guard_thermal_ready(a.guard,max_wait_s=60.0,require_recovery=True)
-     if not pre_th.get("thermal_ready"):
-      raise RuntimeError("pre-turn guard thermal not ready: "+str(pre_th.get("reason")))
+     # Queue first; the strict thermal admission runs strictly AFTER 2x empty /metrics, right before run_from.
      pre_q=daily_guard_gate.verify_vllm_queue_empty_2x(guarded_url(launch_config()))
      if not pre_q.get("queue_empty_verified"):
       raise RuntimeError("pre-turn vLLM queue not empty (2x /metrics kv==0 failed)")
+     pre_th=daily_guard_gate.verify_guard_thermal_ready(a.guard,max_wait_s=60.0,require_recovery=True,tolerate_transient_tl_le5=False)
+     if not pre_th.get("thermal_ready"):
+      raise RuntimeError("pre-turn guard thermal not ready: "+str(pre_th.get("reason")))
      pre_turn_gate={"thermal":pre_th,"queue_empty":pre_q}
     except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
      raise study.StopRequested("PRE_TURN_GUARD_GATE: "+str(exc)) from exc
