@@ -337,6 +337,7 @@ try{
    Save 'experiment-ended.json' @{reason='experiment_deadline';expected=$true;seconds=$ServiceSeconds;workflow_completed=$false;remaining=$state.remaining}
    Write-Output '[EXPERIMENT END] finite deadline reached; owned model stopped; this is not Workflow completion.'
   }elseif($reason -or $state.guard_reason){throw "Safety stop during $case; reason=$reason supervisor=$($state.guard_reason); no automatic retry"}
+   elseif($case -eq 'service' -and $state.exit_code -ne 0){throw "Service exited non-zero during $case; exit_code=$($state.exit_code); no automatic retry"}
  }
  Save 'completed.json' @{completed=$true;scope='controller lifecycle only';workflow_completed=$false;model_started=(-not $Smoke);per_stage_attempt_limit=1;no_automatic_retry=$true}
 }catch{Save 'monitor-exception.json' @{message=$_.Exception.Message;active=$Active;primary_sensor_failure=$script:PrimarySensorFailure};throw}

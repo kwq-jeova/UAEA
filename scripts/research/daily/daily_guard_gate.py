@@ -66,16 +66,31 @@ def iter_response_lines_read1(
         yield raw_line.decode("utf-8", errors="replace")
 
 
+_TERMINAL_EVENT_TO_STATUS: Dict[str, str] = {
+    "response.completed": "completed",
+    "response.incomplete": "incomplete",
+    "response.failed": "failed",
+    "response.cancelled": "cancelled",
+    "error": "failed",
+}
+
+
 def parse_sse_tri_id_stream(
     resp: Any,
     *,
     abort_check_fn: Callable[[], bool] = lambda: False,
 ) -> Dict[str, Any]:
-    """Parse SSE stream via read1(), capturing real server_resp_id (resp_*) from response.created immediately."""
+    """Parse SSE stream via read1(), capturing real server_resp_id (resp_*) and detecting ID/terminal contradictions."""
     state: Dict[str, Any] = {
         "server_resp_id": None,
+        "observed_response_ids": [],
+        "response_id_conflict": False,
         "server_terminal_observed": False,
+        "server_terminal_event": None,
         "server_terminal_status": None,
+        "terminal_events": [],
+        "terminal_contradiction": False,
+        "terminal_contradiction_reasons": [],
         "incomplete_details": None,
         "usage": {},
     }
@@ -99,24 +114,66 @@ def parse_sse_tri_id_stream(
             return
         if not isinstance(obj, dict):
             return
-        t = obj.get("type") or ev or ""
+        json_type = obj.get("type") if isinstance(obj.get("type"), str) else ""
+        sse_ev = ev if isinstance(ev, str) else ""
+        t = json_type or sse_ev
         resp_obj = obj.get("response") if isinstance(obj.get("response"), dict) else None
         cand_id = None
         if resp_obj and isinstance(resp_obj.get("id"), str):
             cand_id = resp_obj["id"]
         elif isinstance(obj.get("response_id"), str):
             cand_id = obj["response_id"]
-        if is_valid_server_resp_id(cand_id) and state["server_resp_id"] is None:
-            state["server_resp_id"] = cand_id
-        if t in ("response.completed", "response.incomplete", "response.failed", "response.cancelled"):
+        if isinstance(cand_id, str) and cand_id:
+            if cand_id not in state["observed_response_ids"]:
+                state["observed_response_ids"].append(cand_id)
+            if is_valid_server_resp_id(cand_id):
+                if state["server_resp_id"] is None:
+                    state["server_resp_id"] = cand_id
+                elif cand_id != state["server_resp_id"]:
+                    state["response_id_conflict"] = True
+            if len(state["observed_response_ids"]) > 1:
+                state["response_id_conflict"] = True
+
+        is_terminal = (t in _TERMINAL_EVENT_TO_STATUS) or (sse_ev in _TERMINAL_EVENT_TO_STATUS)
+        if json_type and sse_ev and json_type != sse_ev and is_terminal:
+            state["terminal_contradiction"] = True
+            state["terminal_contradiction_reasons"].append(
+                f"sse_event_type_mismatch:event={sse_ev},type={json_type}"
+            )
+        if is_terminal:
+            ev_key = t if t in _TERMINAL_EVENT_TO_STATUS else sse_ev
+            expected_status = _TERMINAL_EVENT_TO_STATUS[ev_key]
+            inner_status = (
+                resp_obj.get("status")
+                if (resp_obj and isinstance(resp_obj.get("status"), str) and resp_obj.get("status"))
+                else None
+            )
+            state["terminal_events"].append(
+                {"event": ev_key, "inner_status": inner_status, "response_id": cand_id}
+            )
+            if len(state["terminal_events"]) > 1:
+                state["terminal_contradiction"] = True
+                state["terminal_contradiction_reasons"].append(
+                    f"multiple_terminal_events:{[e['event'] for e in state['terminal_events']]}"
+                )
+            if inner_status is not None and inner_status != expected_status:
+                state["terminal_contradiction"] = True
+                state["terminal_contradiction_reasons"].append(
+                    f"terminal_event_status_contradiction:event={ev_key},inner_status={inner_status}"
+                )
             state["server_terminal_observed"] = True
+            if state["server_terminal_event"] is None:
+                state["server_terminal_event"] = ev_key
+            if state["terminal_contradiction"]:
+                state["server_terminal_status"] = "contradictory"
+            elif state["response_id_conflict"]:
+                state["server_terminal_status"] = "id_conflict"
+            else:
+                state["server_terminal_status"] = expected_status
             if resp_obj:
-                state["server_terminal_status"] = resp_obj.get("status") or t.split(".")[-1]
                 state["incomplete_details"] = resp_obj.get("incomplete_details")
                 if isinstance(resp_obj.get("usage"), dict):
                     state["usage"] = resp_obj["usage"]
-            else:
-                state["server_terminal_status"] = t.split(".")[-1]
 
     for line in iter_response_lines_read1(resp, abort_check_fn=abort_check_fn):
         if line == "":
@@ -127,6 +184,10 @@ def parse_sse_tri_id_stream(
         elif line.startswith("data:"):
             data_lines.append(line[5:].lstrip())
     _flush()
+    if state["terminal_contradiction"] and state["server_terminal_status"] == "completed":
+        state["server_terminal_status"] = "contradictory"
+    if state["response_id_conflict"] and state["server_terminal_status"] == "completed":
+        state["server_terminal_status"] = "id_conflict"
     return state
 
 
@@ -134,8 +195,14 @@ def extract_server_resp_id_from_sse_file(sse_path: Path) -> Dict[str, Any]:
     if not sse_path.is_file():
         return {
             "server_resp_id": None,
+            "observed_response_ids": [],
+            "response_id_conflict": False,
             "server_terminal_observed": False,
+            "server_terminal_event": None,
             "server_terminal_status": None,
+            "terminal_events": [],
+            "terminal_contradiction": False,
+            "terminal_contradiction_reasons": [],
             "incomplete_details": None,
             "usage": {},
         }
