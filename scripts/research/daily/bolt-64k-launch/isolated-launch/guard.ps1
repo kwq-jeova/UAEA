@@ -252,7 +252,7 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
    if($null -eq $script:Tl10SinceTicks){$script:Tl10SinceTicks=$now}
    $span10=Seconds $script:Tl10SinceTicks $now
    if($span10 -gt $script:MaxTl10SpanS){$script:MaxTl10SpanS=$span10}
-   if($null -eq $stopReason -and $span10 -ge 30.0){$stopReason='GPU_T_LIMIT_LE_10C_30S'}
+   if($null -eq $stopReason -and $span10 -ge 45.0){$stopReason='GPU_T_LIMIT_LE_10C_45S'}
   }else{
    $script:Tl10SinceTicks=$null
   }
@@ -297,7 +297,7 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
    max_core85_span_s=[Math]::Round($script:MaxCore85SpanS,3)
    core85_warning_active=($null -ne $script:Core85SinceTicks)
    core85_warning_code=$core85Warn
-   thermal_policy='core_ge85_15s_ge88_tl_le5_15s_v2'
+   thermal_policy='core_ge85_15s_ge88_tl_le5_15s_tl_le10_45s_v3'
    warning_active=($null -ne $script:Tl12SinceTicks)
    warning_episodes_count=$script:ThermalWarnEpisodes.Count
    recovery_ok=$recOk;stop_reason=$stopReason
