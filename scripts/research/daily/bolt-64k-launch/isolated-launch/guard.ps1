@@ -182,6 +182,8 @@ $script:MaxTl12SpanS=0.0
 $script:MaxTl10SpanS=0.0
 $script:Tl5SinceTicks=$null
 $script:MaxTl5SpanS=0.0
+$script:Core85SinceTicks=$null
+$script:MaxCore85SpanS=0.0
 $script:PeakTempC=$null
 $script:MinTLimitC=$null
 $script:ThermalWarnEpisodes=[Collections.Generic.List[object]]::new()
@@ -198,6 +200,7 @@ function ResetThermalWatchdogWindow {
  $script:Tl12SinceTicks=$null
  $script:Tl10SinceTicks=$null
  $script:Tl5SinceTicks=$null
+ $script:Core85SinceTicks=$null
  $script:ActiveThermalWarn=$null
 }
 function EvaluateThermal($x,[bool]$UpdateState=$true){
@@ -215,7 +218,7 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
  elseif(-not $tv){$stopReason='THERMAL_TELEMETRY_INVALID'}
  elseif($hw -ne 0){$stopReason='HW_THERMAL_SLOWDOWN'}
  elseif($sw -ne 0){$stopReason='SW_THERMAL_SLOWDOWN'}
- elseif($tc -ge 82.0){$stopReason='GPU_CORE_TEMP_GE_82C'}
+ elseif($tc -ge 88.0){$stopReason='GPU_CORE_TEMP_GE_88C'}
  elseif($tl -le 0.0){$stopReason='GPU_T_LIMIT_LE_0C'}
  if($UpdateState -and $tv){
   $script:LastValidThermalTicks=$now
@@ -263,6 +266,19 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
   }else{
    $script:Tl5SinceTicks=$null
   }
+  # core >= 85C is a continuous monotonic-clock window (owner-approved Option 2): transient warning below 15.0s
+  # (GPU_CORE_TEMP_GE_85C_TRANSIENT); >= 15.0s contiguous stops (GPU_CORE_TEMP_GE_85C_SUSTAINED_15S);
+  # any reading < 85C resets the timer cleanly to 0.0s. core >= 88C is a single-point instant stop.
+  $core85Warn=$null
+  if($tc -ge 85.0){
+   if($null -eq $script:Core85SinceTicks){$script:Core85SinceTicks=$now}
+   $spanCore85=Seconds $script:Core85SinceTicks $now
+   if($spanCore85 -gt $script:MaxCore85SpanS){$script:MaxCore85SpanS=$spanCore85}
+   if($null -eq $stopReason -and $spanCore85 -ge 15.0){$stopReason='GPU_CORE_TEMP_GE_85C_SUSTAINED_15S'}
+   elseif($null -eq $stopReason){$core85Warn='GPU_CORE_TEMP_GE_85C_TRANSIENT'}
+  }else{
+   $script:Core85SinceTicks=$null
+  }
   $recOk=($tl -gt 12.0 -and $tc -lt 80.0 -and $hw -eq 0 -and $sw -eq 0 -and $null -eq $stopReason)
   SaveAtomic 'thermal-status.json' ([ordered]@{
    schema='uaea.n1x.guard_thermal_status.v1'
@@ -277,7 +293,11 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
    tl5_span_s=$(if($null -ne $script:Tl5SinceTicks){[Math]::Round((Seconds $script:Tl5SinceTicks $now),3)}else{0.0})
    max_tl5_span_s=[Math]::Round($script:MaxTl5SpanS,3)
    tl5_warning_active=($null -ne $script:Tl5SinceTicks)
-   thermal_policy='tl_le5_sustained_15s_v1'
+   core85_span_s=$(if($null -ne $script:Core85SinceTicks){[Math]::Round((Seconds $script:Core85SinceTicks $now),3)}else{0.0})
+   max_core85_span_s=[Math]::Round($script:MaxCore85SpanS,3)
+   core85_warning_active=($null -ne $script:Core85SinceTicks)
+   core85_warning_code=$core85Warn
+   thermal_policy='core_ge85_15s_ge88_tl_le5_15s_v2'
    warning_active=($null -ne $script:Tl12SinceTicks)
    warning_episodes_count=$script:ThermalWarnEpisodes.Count
    recovery_ok=$recOk;stop_reason=$stopReason

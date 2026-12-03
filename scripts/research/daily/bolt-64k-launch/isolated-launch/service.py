@@ -37,15 +37,15 @@ EXPECTED_WARMUP_PAYLOAD_SHA256 = (
 )
 EXPECTED_WARMUP_PAYLOAD_BYTES = 15919
 EXPECTED_WARMUP_INPUT_TOKENS = 2771
-# Thermal separation of duties (v2.6). Startup warmup intentionally keeps the STRICTER gate: pre-/post-warmup
+# Thermal separation of duties. Startup warmup intentionally keeps the STRICTER gate: pre-/post-warmup
 # admission requires a fresh (<=3.0s), advancing, same-run_id sample with core < 80C & T.Limit > 12C, and any
-# single-sample T.Limit <= 5C / core >= 82C / hw-sw slowdown / Guard stop aborts warmup fail-closed.
-# In-flight Guard (guard.ps1) stops instantly on T.Limit <= 0C, core >= 82C, hw/sw slowdown, >3s telemetry stall
-# and memory redlines, but stops on T.Limit <= 5C only when sustained >= 15s (GPU_T_LIMIT_LE_5C_SUSTAINED_15S).
+# single-sample T.Limit <= 5C / core >= 85C / hw-sw slowdown / Guard stop aborts warmup fail-closed.
+# In-flight Guard (guard.ps1) stops instantly on T.Limit <= 0C, core >= 88C, hw/sw slowdown, >3s telemetry stall
+# and memory redlines, and stops on core >= 85C or T.Limit <= 5C when sustained >= 15s.
 STARTUP_WARMUP_THERMAL_POLICY_NOTE = (
     "startup warmup enforces the stricter admission gate (core < 80C & T.Limit > 12C, fresh advancing same-run_id "
-    "sample; single-sample T.Limit <= 5C aborts warmup); in-flight Guard stops on T.Limit <= 5C only when "
-    "sustained >= 15s, with instant stops on T.Limit <= 0C, core >= 82C, hw/sw slowdown, >3s stall and memory"
+    "sample; single-sample core >= 85C or T.Limit <= 5C aborts warmup); in-flight Guard stops on core >= 85C or "
+    "T.Limit <= 5C when sustained >= 15s, with instant stops on core >= 88C, T.Limit <= 0C, hw/sw slowdown, >3s stall and memory"
 )
 
 
@@ -148,7 +148,7 @@ def _inspect_guard_abort(
                 return f"guard_thermal_slowdown_during_warmup:hw={hw},sw={sw}"
             tc = st.get("gpu_temp_c")
             tl = st.get("gpu_t_limit_c")
-            if (isinstance(tc, (int, float)) and not isinstance(tc, bool) and tc >= 82.0) or (
+            if (isinstance(tc, (int, float)) and not isinstance(tc, bool) and tc >= 85.0) or (
                 isinstance(tl, (int, float)) and not isinstance(tl, bool) and tl <= 5.0
             ):
                 return f"guard_thermal_hard_redline_during_warmup:temp={tc},t_limit={tl}"
@@ -250,7 +250,7 @@ def _verify_pre_post_thermal_snapshot(
     if hw not in (0, False) or sw not in (0, False):
         base["reason"] = f"pre_post_guard_thermal_slowdown_active:hw={hw},sw={sw}"
         return base
-    if temp_c >= 82.0 or tl_c <= 5.0:
+    if temp_c >= 85.0 or tl_c <= 5.0:
         base["reason"] = f"pre_post_guard_thermal_hard_redline:temp={temp_c}C,t_limit={tl_c}C"
         return base
     if "recovery_ok" in st and st.get("recovery_ok") is not True:

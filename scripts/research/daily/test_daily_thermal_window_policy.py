@@ -60,7 +60,7 @@ $wanted=@('Mono','Seconds','SaveAtomic','ResetThermalWatchdogWindow','EvaluateTh
 $funcs=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst]},$true) | Where-Object { $wanted -contains $_.Name })
 if($funcs.Count -ne $wanted.Count){throw ('missing guard.ps1 functions; found: '+(($funcs|ForEach-Object{$_.Name}) -join ','))}
 foreach($f in $funcs){ . ([scriptblock]::Create($f.Extent.Text)) }
-$initRe='^\$script:(ThermalStartTicks|LastValidThermalTicks|Tl\d+SinceTicks|MaxTl\d+SpanS|PeakTempC|MinTLimitC|ThermalWarnEpisodes|ActiveThermalWarn)='
+$initRe='^\$script:(ThermalStartTicks|LastValidThermalTicks|Tl\d+SinceTicks|MaxTl\d+SpanS|Core85SinceTicks|MaxCore85SpanS|PeakTempC|MinTLimitC|ThermalWarnEpisodes|ActiveThermalWarn)='
 $inits=@($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Extent.Text -match $initRe })
 $freq=[double][Diagnostics.Stopwatch]::Frequency
 $script:FakeTicks=[long]0
@@ -168,9 +168,22 @@ SYNTHETIC_SCENARIOS: List[Dict[str, Any]] = [
     # SYNTHETIC: single-sample T.Limit <= 0C -> instant stop.
     {"name": "synthetic_tl0_instant_stop", "stop_on_first": True,
      "samples": [_sample(0, 60.0, 30.0), _sample(1, 79.0, 0.0)]},
-    # SYNTHETIC: single-sample core >= 82C -> instant stop.
-    {"name": "synthetic_core82_instant_stop", "stop_on_first": True,
-     "samples": [_sample(0, 60.0, 30.0), _sample(1, 82.0, 15.0)]},
+    # SYNTHETIC: core = 84.9C sustained > 15s (TL=9C, hw=sw=0) -> ZERO core85 warning, ZERO stop.
+    {"name": "synthetic_core84_9_sustained_no_warn_no_stop", "stop_on_first": True,
+     "samples": [_sample(t, 84.9, 9.0) for t in range(0, 19)]},
+    # SYNTHETIC: core = 85.0C sustained 14.0s -> transient warning (GPU_CORE_TEMP_GE_85C_TRANSIENT), NO stop.
+    {"name": "synthetic_core85_14s_warning_only", "stop_on_first": True,
+     "samples": [_sample(t, 85.0, 15.0) for t in range(0, 15)]},
+    # SYNTHETIC: core = 85.0C sustained 15.0s -> STOP (GPU_CORE_TEMP_GE_85C_SUSTAINED_15S).
+    {"name": "synthetic_core85_sustained_15s_stops", "stop_on_first": True,
+     "samples": [_sample(t, 85.0, 15.0) for t in range(0, 17)]},
+    # SYNTHETIC: core = 85.5C for 10s -> dip to 84.9C -> 85.5C for 10s -> resets cleanly, NO stop.
+    {"name": "synthetic_core85_reset_on_dip", "stop_on_first": True,
+     "samples": ([_sample(t, 85.5, 15.0) for t in range(0, 11)] + [_sample(11, 84.9, 15.0)]
+                 + [_sample(t, 85.5, 15.0) for t in range(12, 23)])},
+    # SYNTHETIC: single-sample core >= 88.0C -> INSTANT STOP (GPU_CORE_TEMP_GE_88C).
+    {"name": "synthetic_core88_instant_stop", "stop_on_first": True,
+     "samples": [_sample(0, 60.0, 30.0), _sample(1, 88.0, 15.0)]},
     # SYNTHETIC: single-sample hw / sw thermal slowdown -> instant stop.
     {"name": "synthetic_hw_slowdown_instant_stop", "stop_on_first": True,
      "samples": [_sample(0, 60.0, 30.0), _sample(1, 65.0, 25.0, hw=1)]},
@@ -179,9 +192,11 @@ SYNTHETIC_SCENARIOS: List[Dict[str, Any]] = [
     # SYNTHETIC: valid telemetry stall > 3.0s -> instant stop.
     {"name": "synthetic_telemetry_stall_gt_3s", "stop_on_first": True,
      "samples": [_sample(0, 60.0, 30.0), _sample(3.5, 60.0, 30.0)]},
-    # SYNTHETIC: unchanged sustained windows (T.Limit <= 10C >= 30s).
+    # SYNTHETIC: unchanged sustained windows (T.Limit <= 10C >= 30s, T.Limit <= 12C >= 60s).
     {"name": "synthetic_tl10_sustained_30s_unchanged", "stop_on_first": True,
      "samples": [_sample(t, 78.0, 8.0) for t in range(0, 32)]},
+    {"name": "synthetic_tl12_sustained_60s_unchanged", "stop_on_first": True,
+     "samples": [_sample(t, 75.0, 11.0) for t in range(0, 62)]},
 ]
 
 
@@ -216,12 +231,17 @@ class GuardPs1ContinuousWindowEvaluatorTests(unittest.TestCase):
     def test_guard_source_has_window_policy_and_no_single_point_tl5_stop(self):
         src = GUARD_PS1.read_text(encoding="utf-8")
         self.assertIn(" elseif($tl -le 0.0){$stopReason='GPU_T_LIMIT_LE_0C'}", src)
-        self.assertIn(" elseif($tc -ge 82.0){$stopReason='GPU_CORE_TEMP_GE_82C'}", src)
+        self.assertIn(" elseif($tc -ge 88.0){$stopReason='GPU_CORE_TEMP_GE_88C'}", src)
+        self.assertNotIn("$stopReason='GPU_CORE_TEMP_GE_82C'}", src)
+        self.assertIn("$spanCore85 -ge 15.0){$stopReason='GPU_CORE_TEMP_GE_85C_SUSTAINED_15S'}", src)
+        self.assertIn("$core85Warn='GPU_CORE_TEMP_GE_85C_TRANSIENT'", src)
         self.assertIn("$span5 -ge 15.0){$stopReason='GPU_T_LIMIT_LE_5C_SUSTAINED_15S'}", src)
         self.assertNotIn("$stopReason='GPU_T_LIMIT_LE_5C'}", src)
         self.assertIn("$span10 -ge 30.0){$stopReason='GPU_T_LIMIT_LE_10C_30S'}", src)
         self.assertIn("$span12 -ge 60.0){$stopReason='GPU_T_LIMIT_LE_12C_60S'}", src)
-        self.assertGreaterEqual(self._r("synthetic_tl0_instant_stop")["init_statements"], 12)
+        for mem_redline in ("WINDOWS_COMMIT", "WINDOWS_PHYSICAL", "WSL_MEMORY", "WSL_SWAP", "GPU_CAPACITY_CHANGED"):
+            self.assertIn(mem_redline, src)
+        self.assertGreaterEqual(self._r("synthetic_tl0_instant_stop")["init_statements"], 14)
 
     def test_synthetic_tl5_below_15s_warns_only(self):
         r = self._r("synthetic_tl5_14s_warning_only")
@@ -231,7 +251,7 @@ class GuardPs1ContinuousWindowEvaluatorTests(unittest.TestCase):
         self.assertTrue(st["tl5_warning_active"])
         self.assertAlmostEqual(st["tl5_span_s"], 14.0, places=2)
         self.assertAlmostEqual(st["max_tl5_span_s"], 14.0, places=2)
-        self.assertEqual(st["thermal_policy"], "tl_le5_sustained_15s_v1")
+        self.assertEqual(st["thermal_policy"], "core_ge85_15s_ge88_tl_le5_15s_v2")
 
     def test_synthetic_tl5_sustained_15s_stops(self):
         r = self._r("synthetic_tl5_sustained_15s_stops")
@@ -250,7 +270,7 @@ class GuardPs1ContinuousWindowEvaluatorTests(unittest.TestCase):
     def test_synthetic_single_point_instant_stops(self):
         expected = {
             "synthetic_tl0_instant_stop": "GPU_T_LIMIT_LE_0C",
-            "synthetic_core82_instant_stop": "GPU_CORE_TEMP_GE_82C",
+            "synthetic_core88_instant_stop": "GPU_CORE_TEMP_GE_88C",
             "synthetic_hw_slowdown_instant_stop": "HW_THERMAL_SLOWDOWN",
             "synthetic_sw_slowdown_instant_stop": "SW_THERMAL_SLOWDOWN",
             "synthetic_telemetry_stall_gt_3s": "THERMAL_TELEMETRY_STALL_GT_3S",
@@ -261,10 +281,97 @@ class GuardPs1ContinuousWindowEvaluatorTests(unittest.TestCase):
                 self.assertEqual(r["first_stop"], reason)
                 self.assertEqual(r["first_stop_index"], 1)
 
-    def test_synthetic_tl10_30s_window_unchanged(self):
-        r = self._r("synthetic_tl10_sustained_30s_unchanged")
-        self.assertEqual(r["first_stop"], "GPU_T_LIMIT_LE_10C_30S")
-        self.assertEqual(r["first_stop_index"], 30)
+    def test_synthetic_tl10_30s_and_tl12_60s_windows_unchanged(self):
+        r10 = self._r("synthetic_tl10_sustained_30s_unchanged")
+        self.assertEqual(r10["first_stop"], "GPU_T_LIMIT_LE_10C_30S")
+        self.assertEqual(r10["first_stop_index"], 30)
+        r12 = self._r("synthetic_tl12_sustained_60s_unchanged")
+        self.assertEqual(r12["first_stop"], "GPU_T_LIMIT_LE_12C_60S")
+        self.assertEqual(r12["first_stop_index"], 60)
+
+    def test_synthetic_core85_window_and_84_9_and_reset_and_88_ceiling(self):
+        # 84.9C sustained > 15s (TL=9C, hw=sw=0) -> ZERO core85 warning, ZERO stop.
+        r84 = self._r("synthetic_core84_9_sustained_no_warn_no_stop")
+        self.assertIsNone(r84["first_stop"])
+        st84 = r84["final_status"]
+        self.assertIsNone(st84["stop_reason"])
+        self.assertFalse(st84["core85_warning_active"])
+        self.assertIsNone(st84["core85_warning_code"])
+        self.assertEqual(st84["core85_span_s"], 0.0)
+        self.assertEqual(st84["max_core85_span_s"], 0.0)
+
+        # 85.0C sustained 14.0s -> warning (GPU_CORE_TEMP_GE_85C_TRANSIENT), NO stop.
+        r14 = self._r("synthetic_core85_14s_warning_only")
+        self.assertIsNone(r14["first_stop"])
+        st14 = r14["final_status"]
+        self.assertIsNone(st14["stop_reason"])
+        self.assertTrue(st14["core85_warning_active"])
+        self.assertEqual(st14["core85_warning_code"], "GPU_CORE_TEMP_GE_85C_TRANSIENT")
+        self.assertAlmostEqual(st14["core85_span_s"], 14.0, places=2)
+        self.assertAlmostEqual(st14["max_core85_span_s"], 14.0, places=2)
+
+        # 85.0C sustained 15.0s -> STOP (GPU_CORE_TEMP_GE_85C_SUSTAINED_15S).
+        r15 = self._r("synthetic_core85_sustained_15s_stops")
+        self.assertEqual(r15["first_stop"], "GPU_CORE_TEMP_GE_85C_SUSTAINED_15S")
+        self.assertEqual(r15["first_stop_index"], 15)
+        self.assertEqual(r15["final_status"]["stop_reason"], "GPU_CORE_TEMP_GE_85C_SUSTAINED_15S")
+
+        # 85.5C for 10s -> dip to 84.9C -> 85.5C for 10s -> timer resets cleanly, NO stop.
+        r_rst = self._r("synthetic_core85_reset_on_dip")
+        self.assertIsNone(r_rst["first_stop"])
+        st_rst = r_rst["final_status"]
+        self.assertIsNone(st_rst["stop_reason"])
+        self.assertTrue(st_rst["core85_warning_active"])
+        self.assertEqual(st_rst["core85_warning_code"], "GPU_CORE_TEMP_GE_85C_TRANSIENT")
+        self.assertAlmostEqual(st_rst["core85_span_s"], 10.0, places=2)
+        self.assertAlmostEqual(st_rst["max_core85_span_s"], 10.0, places=2)
+
+    def test_real_step1a_s06_turn2_prefix_replay_zero_core_warning_zero_stop(self):
+        s06_path = Path("/home/wqkan_wsl/uaea-n1x/nemotron-bolt/records/manual-20261203T060448Z-8cfbde40/resource-samples.jsonl")
+        if not s06_path.is_file():
+            self.skipTest("real step1a_s06 Guard record not present")
+        self.assertEqual(
+            hashlib.sha256(s06_path.read_bytes()).hexdigest(),
+            "26d1bda249a09dc2f61294468f6b61a1fb2f78ada0f7ffad01e14752b6bac9e4",
+            "sealed step1a_s06 raw resource-samples.jsonl changed",
+        )
+        samples = []
+        t0 = None
+        for ln in s06_path.read_text(encoding="utf-8").splitlines():
+            if not ln.strip():
+                continue
+            o = json.loads(ln)
+            seq = o.get("challenge_seq")
+            if seq is None or not (4214 <= seq <= 4242):
+                continue
+            g = o["wsl_gpu"]
+            u = float(g.get("utc", o["utc"]))
+            if t0 is None:
+                t0 = u
+            samples.append(_sample(
+                u - t0, g["gpu_temp_c"], g["gpu_t_limit_c"],
+                int(g.get("hw_thermal_slowdown") or 0), int(g.get("sw_thermal_slowdown") or 0),
+                int(g.get("thermal_valid") or 0),
+            ))
+        self.assertEqual(len(samples), 29)
+        self.assertEqual(max(s["temp"] for s in samples), 82.0)
+        self.assertEqual(min(s["tl"] for s in samples), 9.0)
+        res = _run_guard_evaluator(
+            [{"name": "real_s06_turn2_seq_4214_4242", "stop_on_first": False, "samples": samples}],
+            _pwsh_path(),
+        )["real_s06_turn2_seq_4214_4242"]
+        self.assertIsNone(res["first_stop"], res["stops"])
+        st = res["final_status"]
+        self.assertIsNone(st["stop_reason"])
+        self.assertFalse(st["core85_warning_active"])
+        self.assertIsNone(st["core85_warning_code"])
+        self.assertEqual(st["core85_span_s"], 0.0)
+        self.assertEqual(st["tl5_span_s"], 0.0)
+        self.assertEqual(st["peak_temp_c"], 82.0)
+        self.assertEqual(st["min_t_limit_c"], 9.0)
+        # Counterfactual trajectory after legacy 82C truncation remains UNKNOWN.
+        replay_verdict = {"prefix_outcome": "zero_core85_warning_zero_stop", "post_truncation": "UNKNOWN"}
+        self.assertEqual(replay_verdict["post_truncation"], "UNKNOWN")
 
     def test_real_raw_prefix_replays_single_tl5_sample_warns_only(self):
         if not self.real_meta:
@@ -366,7 +473,8 @@ class DailyGuardGateTransientTlTests(unittest.TestCase):
     def test_post_turn_hard_limits_still_fail_immediately(self):
         cases = {
             "tl0": ((79.0, 0.0, 0, 0, None), "guard_thermal_hard_redline"),
-            "core82": ((82.0, 9.0, 0, 0, None), "guard_thermal_hard_redline"),
+            "core88": ((88.0, 9.0, 0, 0, None), "guard_thermal_hard_redline"),
+            "guard_stop_core85_15s": ((85.5, 9.0, 0, 0, "GPU_CORE_TEMP_GE_85C_SUSTAINED_15S"), "guard_thermal_redline_active:GPU_CORE_TEMP_GE_85C_SUSTAINED_15S"),
             "hw": ((70.0, 20.0, 1, 0, None), "guard_thermal_slowdown_active"),
             "sw": ((70.0, 20.0, 0, 1, None), "guard_thermal_slowdown_active"),
             "guard_stop": ((79.0, 5.0, 0, 0, "GPU_T_LIMIT_LE_5C_SUSTAINED_15S"), "guard_thermal_redline_active:GPU_T_LIMIT_LE_5C_SUSTAINED_15S"),
@@ -385,6 +493,25 @@ class DailyGuardGateTransientTlTests(unittest.TestCase):
         self.assertFalse(res["thermal_ready"])
         self.assertIn("guard_thermal_hard_redline", res["reason"])
         self.assertNotIn("transient_tl_le5_tolerated", res)
+
+    def test_in_flight_gate_core_83_5_and_transient_85_5_pass_while_88_and_guard_stop_reject(self):
+        # 83.5C normal in-flight passes with 0 transient core85 samples.
+        r83 = self._verify(lambda t: (83.5, 9.0, 0, 0, None), require_recovery=False, tolerate_transient_tl_le5=True)
+        self.assertTrue(r83["thermal_ready"], r83)
+        self.assertEqual(r83["transient_core_ge85_samples"], 0)
+        # 85.5C transient (< 15s, stop_reason=None) passes in-flight and counts transient_core_ge85_samples.
+        r85 = self._verify(lambda t: (85.5, 9.0, 0, 0, None), require_recovery=False, tolerate_transient_tl_le5=True)
+        self.assertTrue(r85["thermal_ready"], r85)
+        self.assertEqual(r85["transient_core_ge85_samples"], 1)
+        # 88.0C hard ceiling fails immediately in-flight.
+        r88 = self._verify(lambda t: (88.0, 9.0, 0, 0, None), require_recovery=False, tolerate_transient_tl_le5=True)
+        self.assertFalse(r88["thermal_ready"])
+        self.assertIn("guard_thermal_hard_redline", r88["reason"])
+        # Active Guard GPU_CORE_TEMP_GE_85C_SUSTAINED_15S fails immediately in-flight.
+        r_gs = self._verify(lambda t: (85.5, 9.0, 0, 0, "GPU_CORE_TEMP_GE_85C_SUSTAINED_15S"),
+                            require_recovery=False, tolerate_transient_tl_le5=True)
+        self.assertFalse(r_gs["thermal_ready"])
+        self.assertIn("guard_thermal_redline_active:GPU_CORE_TEMP_GE_85C_SUSTAINED_15S", r_gs["reason"])
 
     def test_in_flight_liveness_defers_transient_tl5_to_guard_window(self):
         res = self._verify(lambda t: (79.0, 5.0, 0, 0, None), require_recovery=False, tolerate_transient_tl_le5=True)
@@ -455,8 +582,11 @@ class PilotPostTurnTransientTlCloseoutTests(unittest.TestCase):
         def _q(_url, **_kw):
             order.append("queue")
             if pre_turn_state is not None and order.count("queue") == 1:
-                # Guard publishes a fresh same-run_id 79C / TL5 sample while the 2nd /metrics empty poll runs.
-                pre_turn_state.update(temp=79.0, tl=5.0)
+                # Guard publishes a fresh same-run_id hot/TL5 sample while the 2nd /metrics empty poll runs.
+                pre_turn_state.update(
+                    temp=pre_turn_state.get("after_temp", 79.0),
+                    tl=pre_turn_state.get("after_tl", 5.0),
+                )
             return {"queue_empty_verified": True, "after_s": 1.0, "polls": []}
 
         def _run_from(source, out, text, g, **_kw):
@@ -575,6 +705,52 @@ class PilotPostTurnTransientTlCloseoutTests(unittest.TestCase):
         latest = json.loads((r["home"] / "latest.json").read_text(encoding="utf-8"))
         self.assertEqual(latest["checkpoint"], str(r["rd"]))
         self.assertFalse((r["home"] / "needs-review.json").exists())
+
+    def test_pre_turn_gate_runs_after_queue_and_rejects_core81_and_core85(self):
+        for hot_temp, expected_err in ((81.0, "thermal_recovery_timeout"), (85.0, "guard_thermal_hard_redline")):
+            with self.subTest(hot_temp=hot_temp):
+                r = self._run(
+                    lambda t: (45.0, 50.0, 0, 0, None),
+                    f"pre_turn_hot_{int(hot_temp)}",
+                    pre_turn_state={"temp": 45.0, "tl": 50.0, "after_temp": hot_temp, "after_tl": 15.0},
+                )
+                self.assertEqual(r["order"], ["queue", "thermal"])
+                self.assertEqual(r["thermal_calls"],
+                                 [{"max_wait_s": 60.0, "require_recovery": True, "tolerate_transient_tl_le5": False}])
+                self.assertEqual(r["run_from_calls"], 0)
+                self.assertIsNotNone(r["error"])
+                self.assertIn("PRE_TURN_GUARD_GATE", str(r["error"]))
+                self.assertIn(expected_err, str(r["error"]))
+                self.assertEqual(r["run_dirs"], [])
+                self.assertEqual(json.loads((r["home"] / "latest.json").read_text(encoding="utf-8")), r["prev_latest"])
+
+    def test_post_turn_core85_5_recovery_at_59_6s_vs_60_05s_deadline(self):
+        # Cooling 85.5C -> 78.0C / TL 16.0C at 59.6s -> sealed and latest advances.
+        ok = self._run(lambda t: (85.5, 9.0, 0, 0, None) if t < 59.5 else (78.0, 16.0, 0, 0, None),
+                       "core85_5_recovers_59_6s", first_sleep=0.1)
+        self.assertIsNone(ok["error"])
+        th = ok["tgg"]["post_turn"]["thermal"]
+        self.assertTrue(th["thermal_ready"])
+        self.assertGreater(th["transient_core_ge85_samples"], 0)
+        self.assertAlmostEqual(th["waited_s"], 59.6, places=2)
+        self.assertTrue(ok["eo"]["advance_allowed"])
+        self.assertEqual(json.loads((ok["home"] / "latest.json").read_text(encoding="utf-8"))["checkpoint"], str(ok["rd"]))
+        self.assertFalse((ok["home"] / "needs-review.json").exists())
+        # Cooling 85.5C -> 78.0C / TL 16.0C first observed at 60.05s -> timeout, completed preserved, latest unchanged.
+        late = self._run(lambda t: (85.5, 9.0, 0, 0, None) if t < 60.0 else (78.0, 16.0, 0, 0, None),
+                         "core85_5_recovers_60_05s", first_sleep=0.05)
+        self.assertIsNotNone(late["error"])
+        self.assertIn("Post-turn guard gate failed", str(late["error"]))
+        pt = late["tgg"]["post_turn"]
+        self.assertFalse(pt["ok"])
+        self.assertIn("thermal_recovery_timeout:recovered_after_deadline", pt["thermal"]["reason"])
+        self.assertIn("elapsed=60.050s", pt["thermal"]["reason"])
+        self.assertEqual(pt["tri_id"]["server_terminal_state"], "completed")
+        self.assertTrue(late["eo"]["delivery_complete"])
+        self.assertFalse(late["eo"]["advance_allowed"])
+        self.assertEqual(late["eo"]["server_terminal_state"], "completed")
+        self.assertTrue((late["home"] / "needs-review.json").is_file())
+        self.assertEqual(json.loads((late["home"] / "latest.json").read_text(encoding="utf-8")), late["prev_latest"])
 
     def test_transient_tl5_not_recovering_blocks_latest_and_preserves_completed_terminal(self):
         r = self._run(lambda t: (79.0, 5.0, 0, 0, None), "tl5_transient_no_recovery")
