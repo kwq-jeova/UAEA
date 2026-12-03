@@ -509,5 +509,521 @@ class GoalLifecycleContractTests(unittest.TestCase):
                 self.assertEqual(rec["post_compaction_first_outbound"]["suppressed_head_ids"], [cid])
                 self.assertIsNone(cap._pending_compaction_pair)
 
+
+class RouterRejectionContinuityTests(unittest.TestCase):
+    """Real step1a_s05 Turn 1 replay + 5 fail-closed adversarial counterexamples."""
+
+    S05_TURN1 = Path(
+        "/home/wqkan_wsl/uaea-n1x/research-records/m4-human-ready-20261119-v1"
+        "/real-user/step1a_s05/runs/turn-20261203T140729-f68a175c"
+    )
+    ROUTER_OID = "harness-event:fco_01a23a85-6cab-7df1-877f-a4318df1000a"
+
+    def _load_s05_readonly(self):
+        from research.goal_continuity import lines as gc_lines
+        traj = gc_lines(self.S05_TURN1 / "execution-contract.trajectory.jsonl")
+        native = gc_lines(self.S05_TURN1 / "app-server-events.jsonl")
+        after = json.loads((self.S05_TURN1 / "after-state.json").read_text(encoding="utf-8"))
+        steps = after["snapshot"]["workflow_continuity"]["attempts"]
+        return traj, native, steps
+
+    def test_real_step1a_s05_turn1_replay_and_journal_roundtrip(self):
+        import pickle, shutil
+        from copy import deepcopy
+        from research.goal_continuity import PersistentGoals, verified_observations
+
+        self.assertTrue(self.S05_TURN1.is_dir(), f"Missing real archive: {self.S05_TURN1}")
+        traj, native, steps = self._load_s05_readonly()
+
+        # 1. Direct verified_observations() binds 6 execution:* + 1 router-rejected harness-event:* = 7
+        obs = verified_observations(traj, native, steps)
+        self.assertEqual(len(obs), 7)
+        exec_ids = [k for k in obs if k.startswith("execution:")]
+        self.assertEqual(len(exec_ids), 6)
+        self.assertIn(self.ROUTER_OID, obs)
+        rej = obs[self.ROUTER_OID]
+        self.assertEqual(rej["observation_id"], self.ROUTER_OID)
+        self.assertEqual(rej["tool_name"], "web_search")
+        self.assertEqual(rej["capability"], "web_search")
+        self.assertEqual(rej["status"], "failure")
+        self.assertEqual(rej["message"], "unsupported call: web_search")
+        self.assertTrue(rej["data"]["router_rejected"])
+        self.assertEqual(rej["data"]["native_event_id"], "fco_01a23a85-6cab-7df1-877f-a4318df1000a")
+        self.assertEqual(rej["data"]["call_id"], "chatcmpl-tool-8ae219a9934c43df")
+        self.assertEqual(
+            rej["data"]["raw_output_sha256"],
+            hashlib.sha256(b"unsupported call: web_search").hexdigest(),
+        )
+
+        # 2. PersistentGoals._event() + ContinuityJournal._reduce() + reload round-trip in tempdir only
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            run_copy = tmp / "run"
+            run_copy.mkdir()
+            shutil.copy2(self.S05_TURN1 / "app-server-events.jsonl", run_copy / "app-server-events.jsonl")
+            shutil.copy2(
+                self.S05_TURN1 / "execution-contract.trajectory.jsonl",
+                run_copy / "execution-contract.trajectory.jsonl",
+            )
+            host_state = pickle.loads((self.S05_TURN1 / "host-state.pickle").read_bytes())
+            thread_id = host_state.thread_id
+
+            class _StateSemantic:
+                def _state_for(self, _tid):
+                    return host_state
+
+            prof = tmp / "profile"
+            with ContinuityJournal(prof, create=True) as store:
+                goals = PersistentGoals(_StateSemantic(), run_copy / "goal-events.jsonl", store)
+                goals._event(thread_id, "RESEARCH_GOAL_TURN", {"turn": 1})
+                self.assertEqual(len(store.observations), 7)
+                self.assertEqual(len(store.observation_bindings), 7)
+                self.assertIn(self.ROUTER_OID, store.observations)
+                self.assertEqual(
+                    store.observation_bindings[self.ROUTER_OID]["decision"]["kind"],
+                    "codex_router_rejection",
+                )
+                self.assertFalse(store.observation_bindings[self.ROUTER_OID]["decision"]["allowed"])
+                self.assertEqual(
+                    store.source_status(self.ROUTER_OID),
+                    "original_native_prefix_verified",
+                )
+                # Idempotent second _event must not duplicate observations/bindings
+                goals._event(thread_id, "RESEARCH_GOAL_TURN", {"turn": 2})
+
+            with ContinuityJournal(prof) as reloaded:
+                self.assertTrue(reloaded.valid)
+                self.assertEqual(len(reloaded.observations), 7)
+                self.assertEqual(reloaded.observations[self.ROUTER_OID], rej)
+                self.assertEqual(
+                    reloaded.observation_bindings[self.ROUTER_OID]["decision"]["event_id"],
+                    "fco_01a23a85-6cab-7df1-877f-a4318df1000a",
+                )
+                self.assertEqual(
+                    reloaded.source_status(self.ROUTER_OID),
+                    "original_native_prefix_verified",
+                )
+
+    def test_fail_closed_adversarial_counterexamples(self):
+        from copy import deepcopy
+        from research.goal_continuity import verified_observations
+
+        traj, native, steps = self._load_s05_readonly()
+
+        # Counterexample 1: Fake harness-event ID absent from app-server-events.jsonl
+        steps_fake = deepcopy(steps)
+        steps_fake[3]["execution_observation_id"] = "harness-event:fco_does_not_exist_0000"
+        steps_fake[3]["action"]["outcome"]["observation_id"] = "harness-event:fco_does_not_exist_0000"
+        with self.assertRaisesRegex(ValueError, "Unbound historical Step/Observation"):
+            verified_observations(traj, native, steps_fake)
+
+        # Counterexample 2: Real harness-event ID but status != "failed" ("completed" / "succeeded")
+        for bad_status in ("completed", "succeeded"):
+            steps_status = deepcopy(steps)
+            steps_status[3]["status"] = bad_status
+            with self.subTest(bad_status=bad_status), self.assertRaisesRegex(
+                ValueError, "Unbound historical Step/Observation"
+            ):
+                verified_observations(traj, native, steps_status)
+
+        # Counterexample 3: Real harness-event ID but capability / tool mismatches raw event
+        for field in ("capability", "tool"):
+            steps_cap = deepcopy(steps)
+            steps_cap[3][field] = "read_section"
+            with self.subTest(mismatch_field=field), self.assertRaisesRegex(
+                ValueError, "Unbound historical Step/Observation"
+            ):
+                verified_observations(traj, native, steps_cap)
+
+        # Counterexample 4: Real harness-event ID whose raw app-server-events.jsonl event is NOT a router rejection
+        # 4a: Normal succeeded plain-text call output
+        native_ok = deepcopy(native)
+        mutated = False
+        for row in native_ok:
+            m = row.get("message", {})
+            if m.get("method") == "rawResponseItem/completed":
+                it = (m.get("params") or {}).get("item") or {}
+                if it.get("type") == "function_call_output" and it.get("id") == "fco_01a23a85-6cab-7df1-877f-a4318df1000a":
+                    it["output"] = "search results returned successfully"
+                    mutated = True
+        self.assertTrue(mutated)
+        with self.assertRaisesRegex(ValueError, "Unbound historical Step/Observation"):
+            verified_observations(traj, native_ok, steps)
+
+        # 4b: Pointing harness-event:* at a real dynamic-tool JSON receipt (read_section fco)
+        steps_dyn = deepcopy(steps)
+        steps_dyn[3]["execution_observation_id"] = "harness-event:fco_01a23a84-6abe-7a12-a318-65cd89bdd8ca"
+        steps_dyn[3]["action"]["outcome"]["observation_id"] = "harness-event:fco_01a23a84-6abe-7a12-a318-65cd89bdd8ca"
+        steps_dyn[3]["tool"] = "read_section"
+        steps_dyn[3]["capability"] = "read_section"
+        steps_dyn[3]["action"]["harness"]["call_id"] = "chatcmpl-tool-8b1c7c26854e4903"
+        with self.assertRaisesRegex(ValueError, "Unbound historical Step/Observation"):
+            verified_observations(traj, native, steps_dyn)
+
+        # Counterexample 5: Normal execution:* observation missing from step_runs OR missing from trajectory
+        # 5a: execution:* observation in trajectory missing from step_runs
+        steps_missing = [s for i, s in enumerate(deepcopy(steps)) if i != 0]
+        with self.assertRaisesRegex(ValueError, "Unbound historical Step/Observation"):
+            verified_observations(traj, native, steps_missing)
+
+        # 5b: extra execution:* step in step_runs missing from trajectory
+        first_exec_oid = steps[0]["execution_observation_id"]
+        traj_missing = [
+            r for r in deepcopy(traj)
+            if not (
+                r.get("event_type") == "OBSERVATION"
+                and r["payload"]["execution_observation"]["observation_id"] == first_exec_oid
+            )
+        ]
+        with self.assertRaisesRegex(ValueError, "Unbound historical Step/Observation"):
+            verified_observations(traj_missing, native, steps)
+
+
+    def test_audit_p1_five_counterexamples_fail_closed(self):
+        import pickle, shutil
+        from copy import deepcopy
+        from research.goal_continuity import PersistentGoals, import_bundle, verified_observations
+
+        traj, native, steps = self._load_s05_readonly()
+        host_state_orig = pickle.loads((self.S05_TURN1 / "host-state.pickle").read_bytes())
+        orig_inputs = [
+            obj.to_dict() for obj in host_state_orig.runtime_objects.objects
+            if obj.to_dict().get("object_type") == "workflow_request_input"
+        ]
+        self.assertEqual(len(orig_inputs), 1)
+
+        # Audit P1 #1: Mutated nonexistent input_id AND mismatched workflow/thread/turn
+        # rejected at _event() write, verified_observations(), import_bundle(), and journal reload!
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            run_copy = tmp / "run"
+            run_copy.mkdir()
+            shutil.copy2(self.S05_TURN1 / "app-server-events.jsonl", run_copy / "app-server-events.jsonl")
+            shutil.copy2(
+                self.S05_TURN1 / "execution-contract.trajectory.jsonl",
+                run_copy / "execution-contract.trajectory.jsonl",
+            )
+            (run_copy / "goal-events.jsonl").write_text("", encoding="utf-8")
+
+            # (1a) _event() rejects nonexistent input_id on router-rejected step (0 bytes written)
+            hs_bad_inp = deepcopy(host_state_orig)
+            hs_bad_inp.runtime_objects.step_runs[3].action["harness"]["input_id"] = "input:nonexistent-fake-id"
+            hs_bad_inp.runtime_objects.step_runs[3].action["harness"]["request_context_input_ids"] = [
+                "input:nonexistent-fake-id"
+            ]
+
+            class _Sem:
+                def __init__(self, st):
+                    self._st = st
+                def _state_for(self, _tid):
+                    return self._st
+
+            prof = tmp / "prof_bad_inp"
+            with ContinuityJournal(prof, create=True) as store:
+                bytes_before = store.path.read_bytes()
+                goals = PersistentGoals(_Sem(hs_bad_inp), run_copy / "goal-events.jsonl", store)
+                with self.assertRaises(ValueError):
+                    goals._event(hs_bad_inp.thread_id, "RESEARCH_GOAL_TURN", {"turn": 1})
+                self.assertEqual(store.path.read_bytes(), bytes_before)
+
+            # (1b) _event() rejects workflow_id / thread_id / turn_id ownership mismatch
+            for mismatch in ("workflow_id", "thread_id", "turn_id"):
+                hs_mm = deepcopy(host_state_orig)
+                if mismatch == "workflow_id":
+                    hs_mm.runtime_objects.step_runs[3].workflow_id = "wf-wrong-owner"
+                elif mismatch == "thread_id":
+                    hs_mm.thread_id = "thread-wrong-owner"
+                elif mismatch == "turn_id":
+                    hs_mm.runtime_objects.step_runs[3].action["harness"]["turn_id"] = "turn-wrong-owner"
+                prof_mm = tmp / f"prof_mm_{mismatch}"
+                with ContinuityJournal(prof_mm, create=True) as store_mm:
+                    goals_mm = PersistentGoals(_Sem(hs_mm), run_copy / "goal-events.jsonl", store_mm)
+                    with self.subTest(ownership_mismatch=mismatch), self.assertRaises(ValueError):
+                        goals_mm._event(hs_mm.thread_id, "RESEARCH_GOAL_TURN", {"turn": 1})
+
+            # (1c) Tampered journal reload (_reduce/_sources) rejects nonexistent input_id AND mismatched workflow/thread/turn
+            prof_ok = tmp / "prof_ok"
+            with ContinuityJournal(prof_ok, create=True) as store_ok:
+                goals_ok = PersistentGoals(_Sem(host_state_orig), run_copy / "goal-events.jsonl", store_ok)
+                goals_ok._event(host_state_orig.thread_id, "RESEARCH_GOAL_TURN", {"turn": 1})
+            raw_lines = (prof_ok / "goal-journal.jsonl").read_text(encoding="utf-8").splitlines()
+            for tamper_kind, mutator in (
+                ("missing_input_id", lambda b: b.__setitem__("input_id", "input:nonexistent-fake-id")),
+                ("wrong_workflow", lambda b: b.__setitem__("workflow_id", "wf-tampered")),
+                ("wrong_thread", lambda b: b.__setitem__("thread_id", "thread-tampered")),
+                ("wrong_turn", lambda b: b.__setitem__("turn_id", "turn-tampered")),
+            ):
+                prof_t = tmp / f"prof_tamper_{tamper_kind}"
+                prof_t.mkdir()
+                e0 = json.loads(raw_lines[0])
+                e1 = json.loads(raw_lines[1])
+                mutator(e1["payload"]["observation_bindings"][self.ROUTER_OID])
+                rebuilt = ContinuityJournal._envelope(e1["kind"], e1["payload"], e1["seq"], e0["sha256"])
+                (prof_t / "goal-journal.jsonl").write_bytes((raw_lines[0] + "\n").encode("utf-8") + rebuilt)
+                with self.subTest(reload_tamper=tamper_kind), self.assertRaises(ValueError):
+                    with ContinuityJournal(prof_t):
+                        pass
+
+            # (1d) import_bundle() rejects nonexistent input_id on router-rejected step
+            valid_obs = verified_observations(traj, native, steps, inputs=orig_inputs)
+            bad_steps = deepcopy(steps)
+            bad_steps[3]["action"]["harness"]["input_id"] = "input:nonexistent-fake-id"
+            bad_steps[3]["action"]["harness"]["request_context_input_ids"] = ["input:nonexistent-fake-id"]
+            locks = {
+                str(run_copy / "app-server-events.jsonl"): hashlib.sha256((run_copy / "app-server-events.jsonl").read_bytes()).hexdigest(),
+                str(run_copy / "execution-contract.trajectory.jsonl"): hashlib.sha256((run_copy / "execution-contract.trajectory.jsonl").read_bytes()).hexdigest(),
+                str(run_copy / "goal-events.jsonl"): hashlib.sha256((run_copy / "goal-events.jsonl").read_bytes()).hexdigest(),
+            }
+            bundle = {
+                "source_root": str(run_copy),
+                "history_roots": [str(run_copy)],
+                "source_hashes": {},
+                "all_source_hashes": locks,
+                "inputs": orig_inputs,
+                "observations": valid_obs,
+                "versions": [],
+                "snapshot": {"workflow_continuity": {"attempts": bad_steps}},
+            }
+            bundle_path = tmp / "bad-bundle.json"
+            bundle_path.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
+            with ContinuityJournal(tmp / "prof_bundle", create=True) as store_b:
+                with self.assertRaisesRegex(ValueError, "Router-rejected step input_id missing"):
+                    import_bundle(store_b, bundle_path)
+
+        # Audit P1 #2a: Empty step["sources"] rejected
+        steps_empty_src = deepcopy(steps)
+        steps_empty_src[3]["action"]["harness"]["sources"] = []
+        with self.assertRaisesRegex(ValueError, "Unbound historical Step/Observation"):
+            verified_observations(traj, native, steps_empty_src, inputs=orig_inputs)
+
+        # Audit P1 #2b: step["sources"] swapped to another tool's sources from the same turn rejected
+        steps_swapped_src = deepcopy(steps)
+        steps_swapped_src[3]["action"]["harness"]["sources"] = deepcopy(steps[0]["action"]["harness"]["sources"])
+        with self.assertRaisesRegex(ValueError, "Unbound historical Step/Observation"):
+            verified_observations(traj, native, steps_swapped_src, inputs=orig_inputs)
+
+        # Audit P1 #2c: Raw function_call arguments corrupted to unparseable JSON rejected
+        native_bad_args = deepcopy(native)
+        corrupted = False
+        for row in native_bad_args:
+            m = row.get("message", {})
+            if m.get("method") == "rawResponseItem/completed":
+                it = (m.get("params") or {}).get("item") or {}
+                if it.get("type") == "function_call" and it.get("call_id") == "chatcmpl-tool-8ae219a9934c43df":
+                    it["arguments"] = "{not-valid-json"
+                    corrupted = True
+        self.assertTrue(corrupted)
+        with self.assertRaisesRegex(ValueError, "unparseable raw function_call arguments"):
+            verified_observations(traj, native_bad_args, steps, inputs=orig_inputs)
+
+        # Audit P1 #2d: Two different rejection output IDs (fco_*) claiming the same call_id rejected (never admits 8)
+        native_dup_fco = deepcopy(native)
+        steps_dup_fco = deepcopy(steps)
+        orig_out_row = next(
+            row for row in native
+            if row.get("message", {}).get("method") == "rawResponseItem/completed"
+            and (row.get("message", {}).get("params") or {}).get("item", {}).get("id") == "fco_01a23a85-6cab-7df1-877f-a4318df1000a"
+        )
+        second_out_row = deepcopy(orig_out_row)
+        second_out_row["message"]["params"]["item"]["id"] = "fco_duplicate_same_call_id_9999"
+        native_dup_fco.append(second_out_row)
+        second_step = deepcopy(steps[3])
+        second_step["step_id"] = "step-duplicate-same-call-id"
+        second_step["execution_observation_id"] = "harness-event:fco_duplicate_same_call_id_9999"
+        second_step["action"]["outcome"]["observation_id"] = "harness-event:fco_duplicate_same_call_id_9999"
+        second_step["action"]["harness"]["sources"][1]["item_id"] = "fco_duplicate_same_call_id_9999"
+        second_step["action"]["harness"]["sources"][1]["event_id"] = "fco_duplicate_same_call_id_9999"
+        steps_dup_fco.append(second_step)
+        with self.assertRaisesRegex(ValueError, "Conflicting raw function_call_output for Call ID"):
+            verified_observations(traj, native_dup_fco, steps_dup_fco, inputs=orig_inputs)
+
+    def test_audit_two_final_edge_cases_fail_closed(self):
+        import pickle, shutil
+        from copy import deepcopy
+        from research.goal_continuity import PersistentGoals, import_bundle, verified_observations
+
+        traj, native, steps = self._load_s05_readonly()
+        host_state_orig = pickle.loads((self.S05_TURN1 / "host-state.pickle").read_bytes())
+        orig_inputs = [
+            obj.to_dict() for obj in host_state_orig.runtime_objects.objects
+            if obj.to_dict().get("object_type") == "workflow_request_input"
+        ]
+        self.assertEqual(len(orig_inputs), 1)
+
+        class _Sem:
+            def __init__(self, st):
+                self._st = st
+            def _state_for(self, _tid):
+                return self._st
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+
+            # ------------------------------------------------------------------
+            # Edge Case #1: Remove ONLY item/completed userMessage from app-server-events.jsonl
+            # (keep item/started userMessage + all tool events) -> BOTH _event() AND import_bundle() MUST raise ValueError!
+            # ------------------------------------------------------------------
+            run_no_um = tmp / "run_no_completed_um"
+            run_no_um.mkdir()
+            raw_native_lines = (self.S05_TURN1 / "app-server-events.jsonl").read_text(encoding="utf-8").splitlines()
+            filtered_lines = []
+            removed_completed_um = 0
+            kept_started_um = 0
+            for ln in raw_native_lines:
+                row = json.loads(ln)
+                m = row.get("message", {})
+                it = (m.get("params") or {}).get("item") or {}
+                if m.get("method") == "item/completed" and it.get("type") == "userMessage":
+                    removed_completed_um += 1
+                    continue
+                if m.get("method") == "item/started" and it.get("type") == "userMessage":
+                    kept_started_um += 1
+                filtered_lines.append(ln)
+            self.assertEqual(removed_completed_um, 1)
+            self.assertEqual(kept_started_um, 1)
+            (run_no_um / "app-server-events.jsonl").write_text("\n".join(filtered_lines) + "\n", encoding="utf-8")
+            shutil.copy2(
+                self.S05_TURN1 / "execution-contract.trajectory.jsonl",
+                run_no_um / "execution-contract.trajectory.jsonl",
+            )
+            (run_no_um / "goal-events.jsonl").write_text("", encoding="utf-8")
+
+            # (1a) Direct verified_observations() must NOT skip when user_messages is empty
+            filtered_native = [json.loads(x) for x in filtered_lines]
+            with self.assertRaisesRegex(ValueError, "absent from Native userMessage"):
+                verified_observations(traj, filtered_native, steps, inputs=orig_inputs)
+            with self.assertRaisesRegex(ValueError, "absent from Native userMessage"):
+                verified_observations(traj, filtered_native, steps)
+
+            # (1b) PersistentGoals._event() must reject and write 0 bytes
+            prof_no_um = tmp / "prof_no_um"
+            with ContinuityJournal(prof_no_um, create=True) as store_no_um:
+                before_bytes = store_no_um.path.read_bytes()
+                goals_no_um = PersistentGoals(_Sem(deepcopy(host_state_orig)), run_no_um / "goal-events.jsonl", store_no_um)
+                with self.assertRaises(ValueError):
+                    goals_no_um._event(host_state_orig.thread_id, "RESEARCH_GOAL_TURN", {"turn": 1})
+                self.assertEqual(store_no_um.path.read_bytes(), before_bytes)
+
+            # (1c) import_bundle() must also reject
+            valid_obs = verified_observations(traj, native, steps, inputs=orig_inputs)
+            locks_no_um = {
+                str(run_no_um / "app-server-events.jsonl"): hashlib.sha256((run_no_um / "app-server-events.jsonl").read_bytes()).hexdigest(),
+                str(run_no_um / "execution-contract.trajectory.jsonl"): hashlib.sha256((run_no_um / "execution-contract.trajectory.jsonl").read_bytes()).hexdigest(),
+                str(run_no_um / "goal-events.jsonl"): hashlib.sha256((run_no_um / "goal-events.jsonl").read_bytes()).hexdigest(),
+            }
+            bundle_no_um = {
+                "source_root": str(run_no_um),
+                "history_roots": [str(run_no_um)],
+                "source_hashes": {},
+                "all_source_hashes": locks_no_um,
+                "inputs": orig_inputs,
+                "observations": valid_obs,
+                "versions": [],
+                "snapshot": {"workflow_continuity": {"attempts": steps}},
+            }
+            bpath_no_um = tmp / "bundle-no-um.json"
+            bpath_no_um.write_text(json.dumps(bundle_no_um, ensure_ascii=False), encoding="utf-8")
+            with ContinuityJournal(tmp / "prof_bundle_no_um", create=True) as store_b_no_um:
+                with self.assertRaises(ValueError):
+                    import_bundle(store_b_no_um, bpath_no_um)
+
+            # ------------------------------------------------------------------
+            # Positive baseline: real step1a_s05 copy succeeds via BOTH _event() AND import_bundle() with 7 distinct call_ids
+            # ------------------------------------------------------------------
+            run_ok = tmp / "run_ok"
+            run_ok.mkdir()
+            shutil.copy2(self.S05_TURN1 / "app-server-events.jsonl", run_ok / "app-server-events.jsonl")
+            shutil.copy2(
+                self.S05_TURN1 / "execution-contract.trajectory.jsonl",
+                run_ok / "execution-contract.trajectory.jsonl",
+            )
+            (run_ok / "goal-events.jsonl").write_text("", encoding="utf-8")
+
+            prof_pos = tmp / "prof_pos"
+            with ContinuityJournal(prof_pos, create=True) as store_pos:
+                goals_pos = PersistentGoals(_Sem(deepcopy(host_state_orig)), run_ok / "goal-events.jsonl", store_pos)
+                goals_pos._event(host_state_orig.thread_id, "RESEARCH_GOAL_TURN", {"turn": 1})
+                self.assertEqual(len(store_pos.observations), 7)
+                self.assertEqual(len({b["call_id"] for b in store_pos.observation_bindings.values()}), 7)
+                self.assertEqual(store_pos.source_status(self.ROUTER_OID), "original_native_prefix_verified")
+
+            locks_ok = {
+                str(run_ok / "app-server-events.jsonl"): hashlib.sha256((run_ok / "app-server-events.jsonl").read_bytes()).hexdigest(),
+                str(run_ok / "execution-contract.trajectory.jsonl"): hashlib.sha256((run_ok / "execution-contract.trajectory.jsonl").read_bytes()).hexdigest(),
+                str(run_ok / "goal-events.jsonl"): hashlib.sha256((run_ok / "goal-events.jsonl").read_bytes()).hexdigest(),
+            }
+            bundle_ok = {
+                "source_root": str(run_ok),
+                "history_roots": [str(run_ok)],
+                "source_hashes": {},
+                "all_source_hashes": locks_ok,
+                "inputs": orig_inputs,
+                "observations": valid_obs,
+                "versions": [],
+                "snapshot": {"workflow_continuity": {"attempts": steps}},
+            }
+            bpath_ok = tmp / "bundle-ok.json"
+            bpath_ok.write_text(json.dumps(bundle_ok, ensure_ascii=False), encoding="utf-8")
+            with ContinuityJournal(tmp / "prof_bundle_ok", create=True) as store_b_ok:
+                self.assertTrue(import_bundle(store_b_ok, bpath_ok))
+                self.assertEqual(len(store_b_ok.observations), 7)
+                self.assertEqual(len({b["call_id"] for b in store_b_ok.observation_bindings.values()}), 7)
+                self.assertEqual(store_b_ok.source_status(self.ROUTER_OID), "original_native_prefix_verified")
+
+            # ------------------------------------------------------------------
+            # Edge Case #2: Mutate ONLY pending web_search codex_router_rejection binding's call_id
+            # to a same-turn read_section execution call_id -> BOTH append() AND reload (_reduce()) MUST raise ValueError!
+            # Also check thread_id / turn_id / event_id mismatch vs stored observation.
+            # ------------------------------------------------------------------
+            pos_lines = (prof_pos / "goal-journal.jsonl").read_text(encoding="utf-8").splitlines()
+            e0 = json.loads(pos_lines[0])
+            e1 = json.loads(pos_lines[1])
+            read_section_cid = steps[0]["action"]["harness"]["call_id"]
+            self.assertNotEqual(read_section_cid, "chatcmpl-tool-8ae219a9934c43df")
+
+            # (2a) Formal append() rejects call_id collision with same-turn read_section AND writes 0 bytes
+            bad_payload_cid = deepcopy(e1["payload"])
+            bad_payload_cid["observation_bindings"][self.ROUTER_OID]["call_id"] = read_section_cid
+            prof_app = tmp / "prof_append_dup_cid"
+            with ContinuityJournal(prof_app, create=True) as store_app:
+                before_bytes = store_app.path.read_bytes()
+                with self.assertRaises(ValueError):
+                    store_app.append("EVENT", bad_payload_cid)
+                self.assertEqual(store_app.path.read_bytes(), before_bytes)
+
+            # (2b) Formal append() rejects mismatched call_id / event_id / thread_id / turn_id vs observation
+            for kind_name, mutator in (
+                ("mismatched_call_id", lambda pl: pl["observation_bindings"][self.ROUTER_OID].__setitem__("call_id", "chatcmpl-tool-forged-9999")),
+                ("mismatched_event_id", lambda pl: pl["observation_bindings"][self.ROUTER_OID]["decision"].__setitem__("event_id", "fco_forged_9999")),
+                ("mismatched_thread_id", lambda pl: pl["observation_bindings"][self.ROUTER_OID].__setitem__("thread_id", "thread-forged")),
+                ("mismatched_turn_id", lambda pl: pl["observation_bindings"][self.ROUTER_OID].__setitem__("turn_id", "turn-forged")),
+                ("mismatched_tool", lambda pl: pl["observation_bindings"][self.ROUTER_OID]["decision"].__setitem__("tool", "read_section")),
+            ):
+                bad_pl = deepcopy(e1["payload"])
+                mutator(bad_pl)
+                with ContinuityJournal(tmp / f"prof_app_{kind_name}", create=True) as store_m:
+                    with self.subTest(append_mismatch=kind_name), self.assertRaises(ValueError):
+                        store_m.append("EVENT", bad_pl)
+
+            # (2c) Tampered journal reload (_reduce/_sources) rejects call_id collision & observation mismatches
+            for tamper_name, mutator in (
+                ("reload_dup_call_id", lambda pl: pl["observation_bindings"][self.ROUTER_OID].__setitem__("call_id", read_section_cid)),
+                ("reload_forged_call_id", lambda pl: pl["observation_bindings"][self.ROUTER_OID].__setitem__("call_id", "chatcmpl-tool-forged-9999")),
+                ("reload_forged_event_id", lambda pl: pl["observation_bindings"][self.ROUTER_OID]["decision"].__setitem__("event_id", "fco_forged_9999")),
+                ("reload_both_obs_and_binding_forged_cid", lambda pl: (
+                    pl["observation_bindings"][self.ROUTER_OID].__setitem__("call_id", "chatcmpl-tool-forged-9999"),
+                    pl["observations"][self.ROUTER_OID]["data"].__setitem__("call_id", "chatcmpl-tool-forged-9999"),
+                )),
+            ):
+                prof_rel = tmp / f"prof_rel_{tamper_name}"
+                prof_rel.mkdir()
+                bad_pl = deepcopy(e1["payload"])
+                mutator(bad_pl)
+                rebuilt = ContinuityJournal._envelope(e1["kind"], bad_pl, e1["seq"], e0["sha256"])
+                (prof_rel / "goal-journal.jsonl").write_bytes((pos_lines[0] + "\n").encode("utf-8") + rebuilt)
+                with self.subTest(reload_tamper=tamper_name), self.assertRaises(ValueError):
+                    with ContinuityJournal(prof_rel):
+                        pass
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,10 +23,237 @@ def sha(path):
 def lines(path):
     return [json.loads(x) for x in Path(path).read_text().splitlines() if x.strip()]
 
-def verified_observations(trajectory, native, steps):
+_ROUTER_REJECTION_PREFIXES = (
+    "unsupported call:",
+    "unsupported tool:",
+    "unknown tool:",
+    "rejected call:",
+    "rejected tool:",
+)
+
+def _is_router_rejection_output(output_text, tool_name):
+    if not isinstance(output_text, str) or not isinstance(tool_name, str) or not tool_name:
+        return False
+    text = output_text.strip()
+    if not text or text.startswith("{") or text.startswith("["):
+        return False
+    low = text.lower()
+    for prefix in _ROUTER_REJECTION_PREFIXES:
+        if low.startswith(prefix):
+            rest = text[len(prefix):].strip()
+            return (
+                rest == tool_name
+                or rest.startswith(tool_name + " ")
+                or rest.startswith(tool_name + ":")
+                or rest.startswith(tool_name + " (")
+            )
+    return False
+
+def _native_user_messages(native):
+    msgs = set()
+    for row in native:
+        m = row.get("message", {})
+        if m.get("method") == "item/completed":
+            par = m.get("params") or {}
+            it = par.get("item") or {}
+            if it.get("type") == "userMessage":
+                utext = "".join(c.get("text", "") for c in it.get("content", []) if c.get("type") == "text")
+                msgs.add((par.get("threadId"), par.get("turnId"), utext))
+    return msgs
+
+def _verify_native_router_pair(origin, fallback_root, oid, binding, obs):
+    need(isinstance(origin, dict)
+         and isinstance(origin.get("path"), str) and bool(origin["path"])
+         and type(origin.get("bytes")) is int and origin["bytes"] > 0
+         and isinstance(origin.get("sha256"), str) and len(origin["sha256"]) == 64,
+         "Router-rejected observation origin invalid")
+    fp = Path(origin["path"])
+    if not fp.is_file():
+        fb = Path(fallback_root) / "app-server-events.jsonl"
+        if fb.is_file():
+            fp = fb
+        else:
+            return
+    raw = fp.read_bytes()
+    prefix = raw[:origin["bytes"]]
+    need(len(prefix) == origin["bytes"]
+         and hashlib.sha256(prefix).hexdigest() == origin["sha256"],
+         "Router-rejected observation origin prefix mismatch")
+    try:
+        native_rows = [json.loads(x) for x in prefix.decode("utf-8").splitlines() if x.strip()]
+    except (UnicodeDecodeError, ValueError):
+        raise ValueError("Router-rejected observation native log corrupt")
+    raw_calls = {}
+    raw_outputs = {}
+    raw_outputs_by_call = {}
+    for row in native_rows:
+        m = row.get("message", {})
+        if m.get("method") == "rawResponseItem/completed":
+            par = m.get("params") or {}; it = par.get("item") or {}
+            itype = it.get("type")
+            if itype == "function_call" and it.get("call_id"):
+                rcid = it["call_id"]
+                entry = {"thread_id": par.get("threadId"), "turn_id": par.get("turnId"), "item": it}
+                need(rcid not in raw_calls or raw_calls[rcid] == entry, "Conflicting raw function_call ID")
+                raw_calls[rcid] = entry
+            elif itype == "function_call_output" and it.get("id"):
+                rid = it["id"]
+                entry = {"thread_id": par.get("threadId"), "turn_id": par.get("turnId"), "item": it}
+                need(rid not in raw_outputs or raw_outputs[rid] == entry, "Conflicting raw function_call_output ID")
+                raw_outputs[rid] = entry
+                ocid = it.get("call_id")
+                if ocid:
+                    need(ocid not in raw_outputs_by_call or raw_outputs_by_call[ocid] == entry,
+                         "Conflicting raw function_call_output for Call ID")
+                    raw_outputs_by_call[ocid] = entry
+    dec = binding["decision"]
+    ev_id = dec["event_id"]
+    cid = binding["call_id"]
+    out_entry = raw_outputs.get(ev_id)
+    fc_entry = raw_calls.get(cid)
+    need(out_entry is not None and fc_entry is not None and raw_outputs_by_call.get(cid) == out_entry,
+         "Router-rejected observation absent from Native record")
+    out_item = out_entry["item"]; fc_item = fc_entry["item"]
+    obs_data = obs["data"]
+    output_text = out_item.get("output")
+    need(out_entry["thread_id"] == binding["thread_id"] == fc_entry["thread_id"]
+         and out_entry["turn_id"] == binding["turn_id"] == fc_entry["turn_id"]
+         and out_item.get("call_id") == cid
+         and fc_item.get("name") == dec["tool"] == obs["tool_name"]
+         and _is_router_rejection_output(output_text, dec["tool"])
+         and hashlib.sha256(output_text.encode("utf-8")).hexdigest() == obs_data["raw_output_sha256"]
+         and digest(fc_item) == obs_data["raw_call_sha256"],
+         "Router-rejected observation Native pair mismatch")
+
+def _verify_router_rejected_step(oid, st, raw_calls, raw_outputs, raw_outputs_by_call, calls, decisions, receipts, user_messages, input_map):
+    need(isinstance(oid, str) and oid.startswith("harness-event:") and len(oid) > len("harness-event:"),
+         "Unbound historical Step/Observation")
+    event_id = oid[len("harness-event:"):]
+    need(st.get("status") == "failed", "Unbound historical Step/Observation")
+    action = st.get("action") if isinstance(st.get("action"), dict) else {}
+    need("host_execution_receipt" not in action and "execution_contract" not in action,
+         "Unbound historical Step/Observation")
+    outcome = action.get("outcome") if isinstance(action.get("outcome"), dict) else {}
+    need(outcome.get("execution_succeeded") is not True
+         and outcome.get("execution_status") in (None, "failure"),
+         "Unbound historical Step/Observation")
+    if outcome.get("observation_id") is not None:
+        need(outcome.get("observation_id") == oid, "Unbound historical Step/Observation")
+    out_entry = raw_outputs.get(event_id)
+    need(out_entry is not None, "Unbound historical Step/Observation")
+    out_thread = out_entry["thread_id"]
+    out_turn = out_entry["turn_id"]
+    out_item = out_entry["item"]
+    cid = out_item.get("call_id")
+    need(isinstance(cid, str) and bool(cid), "Unbound historical Step/Observation")
+    need(raw_outputs_by_call.get(cid) == out_entry, "Conflicting raw function_call_output for Call ID")
+    need(cid not in calls and cid not in decisions and (out_thread, out_turn, cid) not in receipts,
+         "Unbound historical Step/Observation")
+    fc_entry = raw_calls.get(cid)
+    need(fc_entry is not None, "Unbound historical Step/Observation")
+    fc_item = fc_entry["item"]
+    fc_id = fc_item.get("id")
+    raw_tool = fc_item.get("name")
+    need(isinstance(fc_id, str) and bool(fc_id), "Unbound historical Step/Observation")
+    need(isinstance(raw_tool, str) and bool(raw_tool), "Unbound historical Step/Observation")
+    need(fc_entry["thread_id"] == out_thread and fc_entry["turn_id"] == out_turn,
+         "Unbound historical Step/Observation")
+    h = action.get("harness") if isinstance(action.get("harness"), dict) else {}
+    need(h.get("call_id") == cid and h.get("turn_id") == out_turn,
+         "Unbound historical Step/Observation")
+    need(st.get("tool") == raw_tool and st.get("capability") == raw_tool,
+         "Unbound historical Step/Observation")
+    raw_args_val = fc_item.get("arguments")
+    if isinstance(raw_args_val, str):
+        try:
+            parsed_args = json.loads(raw_args_val)
+        except ValueError:
+            raise ValueError("Unbound historical Step/Observation: unparseable raw function_call arguments")
+    elif isinstance(raw_args_val, dict):
+        parsed_args = raw_args_val
+    else:
+        raise ValueError("Unbound historical Step/Observation: invalid raw function_call arguments")
+    need(isinstance(parsed_args, dict) and action.get("arguments") == parsed_args,
+         "Unbound historical Step/Observation")
+    sources = h.get("sources")
+    need(isinstance(sources, list) and len(sources) > 0, "Unbound historical Step/Observation")
+    expected_source_pairs = {("TOOL_CALL", fc_id), ("TOOL_RESULT", event_id)}
+    seen_source_pairs = set()
+    for src in sources:
+        need(isinstance(src, dict), "Unbound historical Step/Observation")
+        need(src.get("thread_id") == out_thread and src.get("turn_id") == out_turn,
+             "Unbound historical Step/Observation")
+        raw_ref = src.get("raw_event_reference") if isinstance(src.get("raw_event_reference"), dict) else {}
+        need(raw_ref.get("method") == "rawResponseItem/completed", "Unbound historical Step/Observation")
+        sid = src.get("item_id")
+        need(isinstance(sid, str) and bool(sid) and src.get("event_id") == sid,
+             "Unbound historical Step/Observation")
+        pair = (src.get("event_type"), sid)
+        need(pair in expected_source_pairs, "Unbound historical Step/Observation")
+        seen_source_pairs.add(pair)
+    need(seen_source_pairs == expected_source_pairs, "Unbound historical Step/Observation")
+    input_id = h.get("input_id")
+    need(isinstance(input_id, str) and bool(input_id), "Unbound historical Step/Observation")
+    req_ctx_ids = h.get("request_context_input_ids")
+    if req_ctx_ids is not None:
+        need(isinstance(req_ctx_ids, list) and input_id in req_ctx_ids,
+             "Unbound historical Step/Observation")
+    if input_map is not None:
+        inp = input_map.get(input_id)
+        need(inp is not None, "Router-rejected step input_id missing from verified inputs")
+        meta = inp.get("metadata") if isinstance(inp.get("metadata"), dict) else {}
+        prov = meta.get("provenance") if isinstance(meta.get("provenance"), dict) else {}
+        need(inp.get("object_type") == "workflow_request_input"
+             and meta.get("input_id") == input_id
+             and inp.get("owner") == st.get("workflow_id")
+             and prov.get("thread_id") == out_thread
+             and prov.get("turn_id") == out_turn,
+             "Router-rejected step input ownership mismatch")
+        if h.get("user_request") is not None:
+            need(h.get("user_request") == meta.get("text"),
+                 "Router-rejected step input text mismatch")
+        need((out_thread, out_turn, meta.get("text")) in user_messages,
+             "Router-rejected step input absent from Native userMessage")
+    else:
+        if h.get("user_request") is not None:
+            need((out_thread, out_turn, h.get("user_request")) in user_messages,
+                 "Router-rejected step user_request absent from Native userMessage")
+        else:
+            need(any(t == out_thread and u == out_turn for t, u, _ in user_messages),
+                 "Router-rejected step turn absent from Native userMessage")
+    output_text = out_item.get("output")
+    need(_is_router_rejection_output(output_text, raw_tool), "Unbound historical Step/Observation")
+    return {
+        "observation_id": oid,
+        "capability": raw_tool,
+        "tool_name": raw_tool,
+        "status": "failure",
+        "message": output_text.strip()[:500],
+        "data": {
+            "router_rejected": True,
+            "native_event_id": event_id,
+            "call_id": cid,
+            "thread_id": out_thread,
+            "turn_id": out_turn,
+            "raw_output_sha256": hashlib.sha256(output_text.encode("utf-8")).hexdigest(),
+            "raw_call_sha256": digest(fc_item),
+        },
+    }
+
+def verified_observations(trajectory, native, steps, *, inputs=None):
     """Exact historical Observation/Step/Call/receipt identity, never just self-hashes."""
+    input_map = None
+    if inputs is not None:
+        if isinstance(inputs, dict):
+            input_map = inputs
+        else:
+            input_map = {r["object_id"]: r for r in inputs}
     calls = {}
     receipts = {}
+    raw_calls = {}
+    raw_outputs = {}
+    raw_outputs_by_call = {}
+    user_messages = set()
     for row in native:
         m = row.get("message", {})
         if m.get("method") == "item/tool/call":
@@ -37,6 +264,27 @@ def verified_observations(trajectory, native, steps):
             p = m["params"]; it = p.get("item", {})
             if it.get("type") == "dynamicToolCall":
                 receipts[(p["threadId"], p["turnId"], it["id"])] = it
+            elif it.get("type") == "userMessage":
+                utext = "".join(c.get("text", "") for c in it.get("content", []) if c.get("type") == "text")
+                user_messages.add((p.get("threadId"), p.get("turnId"), utext))
+        if m.get("method") == "rawResponseItem/completed":
+            p = m.get("params") or {}; it = p.get("item") or {}
+            itype = it.get("type")
+            if itype == "function_call" and it.get("call_id"):
+                rcid = it["call_id"]
+                entry = {"thread_id": p.get("threadId"), "turn_id": p.get("turnId"), "item": it}
+                need(rcid not in raw_calls or raw_calls[rcid] == entry, "Conflicting raw function_call ID")
+                raw_calls[rcid] = entry
+            elif itype == "function_call_output" and it.get("id"):
+                rid = it["id"]
+                entry = {"thread_id": p.get("threadId"), "turn_id": p.get("turnId"), "item": it}
+                need(rid not in raw_outputs or raw_outputs[rid] == entry, "Conflicting raw function_call_output ID")
+                raw_outputs[rid] = entry
+                ocid = it.get("call_id")
+                if ocid:
+                    need(ocid not in raw_outputs_by_call or raw_outputs_by_call[ocid] == entry,
+                         "Conflicting raw function_call_output for Call ID")
+                    raw_outputs_by_call[ocid] = entry
     decisions = {}
     observed = {}
     for row in trajectory:
@@ -51,10 +299,24 @@ def verified_observations(trajectory, native, steps):
     step_map = {x["execution_observation_id"]: x for x in steps if x["execution_observation_id"]}
     need(len(step_map) == sum(bool(x["execution_observation_id"]) for x in steps),
          "Duplicate Step/Observation binding")
-    need(set(step_map) == set(observed), "Unbound historical Step/Observation")
+    missing_steps = set(observed) - set(step_map)
+    need(not missing_steps, "Unbound historical Step/Observation")
+    extra_steps = set(step_map) - set(observed)
     result = {}
+    seen_call_ids = set()
+    for oid in sorted(extra_steps):
+        obs = _verify_router_rejected_step(
+            oid, step_map[oid], raw_calls, raw_outputs, raw_outputs_by_call,
+            calls, decisions, receipts, user_messages, input_map,
+        )
+        rcid = obs["data"]["call_id"]
+        need(rcid not in seen_call_ids, "Duplicate observation Call ID")
+        seen_call_ids.add(rcid)
+        result[oid] = obs
     for oid, row in observed.items():
         identity = row["identity"]; cid = identity["item_id"]
+        need(cid not in seen_call_ids, "Duplicate observation Call ID")
+        seen_call_ids.add(cid)
         o = row["payload"]["execution_observation"]; d = row["payload"]["decision"]
         need(cid in decisions and decisions[cid]["payload"] == d and cid in calls,
              "Observation not bound to actual decision/Call")
@@ -331,9 +593,54 @@ class ContinuityJournal:
             need(oid not in self.observations or self.observations[oid] == observation,
                  "Observation identity reused")
             self.observations[oid] = deepcopy(observation)
+        effective_origins = {**self.origins, **(p.get("origins") or {})}
         for oid, binding in p.get("observation_bindings", {}).items():
             need(oid in self.observations and (oid not in self.observation_bindings
                  or self.observation_bindings[oid] == binding), "Observation binding conflict")
+            cid = binding.get("call_id") if isinstance(binding, dict) else None
+            if isinstance(cid, str) and cid:
+                for other_oid, other_b in self.observation_bindings.items():
+                    if other_oid != oid and isinstance(other_b, dict):
+                        need(other_b.get("call_id") != cid, "Duplicate observation binding Call ID")
+                for other_oid, other_obs in self.observations.items():
+                    if other_oid != oid and isinstance(other_obs, dict):
+                        other_data = other_obs.get("data")
+                        if isinstance(other_data, dict):
+                            need(other_data.get("call_id") != cid, "Duplicate observation Call ID")
+            dec = binding.get("decision") if isinstance(binding, dict) else None
+            if isinstance(dec, dict) and dec.get("kind") == "codex_router_rejection":
+                iid = binding.get("input_id")
+                inp = self.inputs.get(iid) if isinstance(iid, str) and iid else None
+                need(inp is not None, "Router-rejected observation input_id missing from journal inputs")
+                prov = (inp.get("metadata") or {}).get("provenance") or {}
+                need(inp.get("owner") == binding.get("workflow_id")
+                     and prov.get("thread_id") == binding.get("thread_id")
+                     and prov.get("turn_id") == binding.get("turn_id"),
+                     "Router-rejected observation input ownership mismatch")
+                obs = self.observations[oid]
+                obs_data = obs.get("data") if isinstance(obs.get("data"), dict) else {}
+                ev_id = dec.get("event_id")
+                need(isinstance(ev_id, str) and bool(ev_id)
+                     and oid == f"harness-event:{ev_id}"
+                     and dec.get("allowed") is False
+                     and obs.get("observation_id") == oid
+                     and obs.get("status") == "failure"
+                     and obs_data.get("router_rejected") is True
+                     and obs_data.get("native_event_id") == ev_id
+                     and isinstance(cid, str) and bool(cid)
+                     and obs_data.get("call_id") == cid
+                     and obs_data.get("thread_id") == binding.get("thread_id")
+                     and obs_data.get("turn_id") == binding.get("turn_id")
+                     and obs.get("tool_name") == dec.get("tool")
+                     and obs.get("capability") == dec.get("capability")
+                     and isinstance(obs_data.get("raw_output_sha256"), str)
+                     and len(obs_data["raw_output_sha256"]) == 64
+                     and isinstance(obs_data.get("raw_call_sha256"), str)
+                     and len(obs_data["raw_call_sha256"]) == 64,
+                     "Router-rejected observation binding mismatch")
+                origin = effective_origins.get(oid)
+                need(origin is not None, "Router-rejected observation origin missing")
+                _verify_native_router_pair(origin, self.root.parent, oid, binding, obs)
             self.observation_bindings[oid] = deepcopy(binding)
         for k, origin in p.get("origins", {}).items():
             if k in self.origins:
@@ -647,27 +954,41 @@ def import_bundle(store, bundle_path, *, global_families=()):
         native += lines(Path(root)/"app-server-events.jsonl")
         journals += lines(Path(root)/"goal-events.jsonl")
     calls = {}
+    raw_call_threads = {}
     for row in native:
         m = row.get("message", {})
         if m.get("method") == "item/tool/call":
             call = m["params"]; key = call["callId"]
             need(key not in calls or calls[key] == call, "Native Call ID conflict")
             calls[key] = call
+        elif m.get("method") == "rawResponseItem/completed":
+            par = m.get("params") or {}; it = par.get("item") or {}
+            if it.get("type") == "function_call" and it.get("call_id"):
+                raw_call_threads[it["call_id"]] = par.get("threadId")
     trajectory = []
     for path in locks:
         if Path(path).name == "execution-contract.trajectory.jsonl":
             trajectory += lines(path)
     observations = verified_observations(trajectory, native,
-        bundle["snapshot"]["workflow_continuity"]["attempts"])
+        bundle["snapshot"]["workflow_continuity"]["attempts"],
+        inputs=bundle["inputs"])
     need(observations == bundle["observations"], "Bundle Observation differs from raw execution history")
     observation_bindings = {}
     for st in bundle["snapshot"]["workflow_continuity"]["attempts"]:
         oid = st["execution_observation_id"]
         if oid:
             h = st["action"]["harness"]
-            observation_bindings[oid] = {"call_id": h["call_id"], "turn_id": h["turn_id"],
-                "thread_id": calls[h["call_id"]]["threadId"], "workflow_id": st["workflow_id"],
-                "input_id": h["input_id"], "decision": st["action"]["execution_contract"]}
+            if oid.startswith("harness-event:") and "execution_contract" not in st["action"]:
+                observation_bindings[oid] = {"call_id": h["call_id"], "turn_id": h["turn_id"],
+                    "thread_id": raw_call_threads[h["call_id"]], "workflow_id": st["workflow_id"],
+                    "input_id": h["input_id"], "decision": {
+                        "kind": "codex_router_rejection", "allowed": False,
+                        "tool": st.get("tool"), "capability": st.get("capability"),
+                        "event_id": oid[len("harness-event:"):]}}
+            else:
+                observation_bindings[oid] = {"call_id": h["call_id"], "turn_id": h["turn_id"],
+                    "thread_id": calls[h["call_id"]]["threadId"], "workflow_id": st["workflow_id"],
+                    "input_id": h["input_id"], "decision": st["action"]["execution_contract"]}
     need(observation_bindings == bundle.get("observation_bindings", observation_bindings), "Bundle Observation provenance differs")
     origins = {}
     for record in bundle["inputs"]:
@@ -688,6 +1009,17 @@ def import_bundle(store, bundle_path, *, global_families=()):
                 if row["event_type"] == "OBSERVATION":
                     oid = row["payload"]["execution_observation"]["observation_id"]
                     origins[oid] = {"path": path, "bytes": Path(path).stat().st_size, "sha256": sha(path)}
+    for oid in observations:
+        if oid not in origins and oid.startswith("harness-event:"):
+            event_id = oid[len("harness-event:"):]
+            for root in roots:
+                p = Path(root)/"app-server-events.jsonl"
+                if any((r.get("message", {}).get("method") == "rawResponseItem/completed"
+                        and (r.get("message", {}).get("params") or {}).get("item", {}).get("type") == "function_call_output"
+                        and (r.get("message", {}).get("params") or {}).get("item", {}).get("id") == event_id)
+                       for r in lines(p)):
+                    origins[oid] = {"path": str(p), "bytes": p.stat().st_size, "sha256": sha(p)}
+                    break
     events = []; seen = {}
     for event in journals:
         if event["event"] not in ("RESEARCH_GOAL_VERSION", "RESEARCH_GOAL_REJECTED"): continue
@@ -778,32 +1110,58 @@ class PersistentGoals(GoalResearch):
         state = self._state(thread_id)
         records = super().original_inputs(state)
         inputs = self._new_inputs(records)
+        native_path = self.path.with_name("app-server-events.jsonl")
+        native_rows = lines(native_path) if native_path.exists() else []
         origins = {}
-        for r in inputs:
-            p = self.path.with_name("app-server-events.jsonl")
-            if p.exists(): origins[r["object_id"]] = {"path": str(p), "bytes": p.stat().st_size, "sha256": sha(p)}
+        if inputs:
+            if native_path.exists():
+                native_user_msgs = _native_user_messages(native_rows)
+                for r in inputs:
+                    m = r.get("metadata") or {}
+                    prov = m.get("provenance") or {}
+                    need((prov.get("thread_id"), prov.get("turn_id"), m.get("text")) in native_user_msgs,
+                         "Original input absent from Native record")
+                    origins[r["object_id"]] = {"path": str(native_path), "bytes": native_path.stat().st_size, "sha256": sha(native_path)}
         all_observations = {}
         p = self.path.with_name("execution-contract.trajectory.jsonl")
-        if p.exists():
-            all_observations = verified_observations(lines(p),
-                lines(self.path.with_name("app-server-events.jsonl")),
-                [x.to_dict() for x in state.runtime_objects.step_runs])
+        step_dicts = [x.to_dict() for x in state.runtime_objects.step_runs]
+        has_step_obs = any(x.get("execution_observation_id") for x in step_dicts)
+        known_inputs = {**self.store.inputs, **{r["object_id"]: r for r in inputs}}
+        if p.exists() or has_step_obs:
+            all_observations = verified_observations(
+                lines(p) if p.exists() else [],
+                native_rows,
+                step_dicts,
+                inputs=known_inputs,
+            )
         observations = {
             oid: obs for oid, obs in all_observations.items()
             if oid not in self.store.observations or self.store.observations[oid] != obs
         }
         bindings = {}
-        for st in state.runtime_objects.step_runs:
+        for st, st_dict in zip(state.runtime_objects.step_runs, step_dicts):
             oid = st.execution_observation_id
             if oid in all_observations:
                 h = st.action["harness"]
-                binding = {"call_id": h["call_id"], "turn_id": h["turn_id"],
-                    "thread_id": thread_id, "workflow_id": st.workflow_id, "input_id": h["input_id"],
-                    "decision": deepcopy(st.action["execution_contract"])}
+                if oid.startswith("harness-event:") and "execution_contract" not in st.action:
+                    obs_thread = (all_observations[oid].get("data") or {}).get("thread_id")
+                    need(obs_thread == thread_id, "Router-rejected observation thread mismatch")
+                    binding = {"call_id": h["call_id"], "turn_id": h["turn_id"],
+                        "thread_id": thread_id, "workflow_id": st.workflow_id, "input_id": h["input_id"],
+                        "decision": {
+                            "kind": "codex_router_rejection", "allowed": False,
+                            "tool": st_dict.get("tool"), "capability": st_dict.get("capability"),
+                            "event_id": oid[len("harness-event:"):]}}
+                    origin_path = native_path
+                else:
+                    binding = {"call_id": h["call_id"], "turn_id": h["turn_id"],
+                        "thread_id": thread_id, "workflow_id": st.workflow_id, "input_id": h["input_id"],
+                        "decision": deepcopy(st.action["execution_contract"])}
+                    origin_path = p
                 if oid not in self.store.observation_bindings or self.store.observation_bindings[oid] != binding:
                     bindings[oid] = binding
                 if oid in observations or oid in bindings or oid not in self.store.origins:
-                    origins[oid] = {"path": str(p), "bytes": p.stat().st_size, "sha256": sha(p)}
+                    origins[oid] = {"path": str(origin_path), "bytes": origin_path.stat().st_size, "sha256": sha(origin_path)}
         self.store.append("EVENT", {"event": row, "call": deepcopy(self.native_call),
                     "inputs": inputs, "observations": observations,
                     "observation_bindings": bindings, "origins": origins})
