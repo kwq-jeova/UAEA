@@ -23,15 +23,18 @@ EXPECTED_FIXED_KV_BYTES = 1073741824
 RECOVERY_T_LIMIT_GT_C = 12.0
 RECOVERY_CORE_LT_C = 80.0
 MAX_THERMAL_AGE_S = 3.0
-# Continuous-window thermal policy (mirrors guard.ps1):
-#   instant hard limits: core >= 88C, T.Limit <= 0C, hw/sw slowdown, Guard stop_reason;
-#   core >= 85C and T.Limit <= 5C are monotonic transient windows that Guard stops when sustained >= 15s.
-HARD_CORE_GE_C = 88.0
-TRANSIENT_CORE_GE_C = 85.0
-SUSTAINED_CORE_GE_85C_WINDOW_S = 15.0
-HARD_T_LIMIT_LE_C = 0.0
-TRANSIENT_T_LIMIT_LE_C = 5.0
-SUSTAINED_T_LIMIT_LE_5C_WINDOW_S = 15.0
+# v4 Warn-First + 60.0s Rolling-Window Accumulation Backstop (mirrors guard.ps1):
+#   Class I instant hard limits: Guard stop_reason, hw/sw thermal slowdown, invalid/stale telemetry, run_id mismatch.
+#   Single-point core >= 88C / T.Limit <= 0C and positive-margin excursions emit warnings only; Guard owns the
+#   exact trailing 60.0s (>= 30.0s) rolling-window stops (GPU_T_LIMIT_LE_0C_ROLLING60_30S / GPU_CORE_TEMP_GE_88C_ROLLING60_30S).
+THERMAL_POLICY_V4 = "warn_first_rolling60s_tl0_30s_core88_30s_v4"
+ROLLING_WINDOW_S = 60.0
+ROLLING_STOP_S = 30.0
+WARN_CORE_GE_88C = 88.0
+WARN_CORE_GE_85C = 85.0
+WARN_T_LIMIT_LE_0C = 0.0
+WARN_T_LIMIT_LE_5C = 5.0
+WARN_T_LIMIT_LE_12C = 12.0
 
 
 def _finite_float(val: Any) -> Optional[float]:
@@ -441,6 +444,245 @@ def verify_ready_and_service_binding(
     }
 
 
+_WATERMARK_INT_FIELDS = (
+    "thermal_warn_seq",
+    "warn_tl12_samples",
+    "warn_tl5_samples",
+    "warn_tl0_samples",
+    "warn_core85_samples",
+    "warn_core88_samples",
+)
+_WATERMARK_FLOAT_FIELDS = (
+    "max_tl0_rolling60_s",
+    "max_core88_rolling60_s",
+)
+
+
+def _validate_watermark_dict(
+    st: Any,
+    *,
+    prefix: str = "",
+    expected_policy: Optional[str] = THERMAL_POLICY_V4,
+) -> tuple[Dict[str, Any], List[str]]:
+    """Strictly validate all required monotonic watermark fields and exact types without silent defaults."""
+    pfx = f"{prefix}:" if prefix else ""
+    errors: List[str] = []
+    if not isinstance(st, dict):
+        return (
+            {
+                "valid": False,
+                "errors": [f"{pfx}watermark_missing_or_not_dict"],
+                "run_id": None,
+                "thermal_policy": None,
+            },
+            [f"{pfx}watermark_missing_or_not_dict"],
+        )
+    if st.get("valid") is False and isinstance(st.get("errors"), list) and st["errors"]:
+        preserved = [f"{pfx}{e}" if (pfx and not str(e).startswith(pfx)) else str(e) for e in st["errors"]]
+        return (dict(st), preserved)
+
+    rid = st.get("run_id")
+    if not isinstance(rid, str) or not rid.strip():
+        errors.append(f"{pfx}invalid_or_missing:run_id")
+
+    pol = st.get("thermal_policy")
+    if not isinstance(pol, str) or not pol.strip():
+        errors.append(f"{pfx}invalid_or_missing:thermal_policy")
+    elif expected_policy is not None and pol != expected_policy:
+        errors.append(f"{pfx}thermal_policy_mismatch:expected={expected_policy}:actual={pol}")
+
+    out: Dict[str, Any] = {
+        "run_id": rid if isinstance(rid, str) else None,
+        "thermal_policy": pol if isinstance(pol, str) else None,
+    }
+    for k in _WATERMARK_INT_FIELDS:
+        if k not in st:
+            errors.append(f"{pfx}missing_field:{k}")
+            out[k] = None
+            continue
+        v = st[k]
+        if isinstance(v, bool) or not isinstance(v, int):
+            errors.append(f"{pfx}invalid_type:{k}:{type(v).__name__}")
+            out[k] = None
+            continue
+        if v < 0:
+            errors.append(f"{pfx}negative_value:{k}:{v}")
+            out[k] = None
+            continue
+        out[k] = v
+
+    for k in _WATERMARK_FLOAT_FIELDS:
+        if k not in st:
+            errors.append(f"{pfx}missing_field:{k}")
+            out[k] = None
+            continue
+        v = st[k]
+        f = _finite_float(v)
+        if f is None:
+            errors.append(f"{pfx}invalid_type:{k}:{type(v).__name__}")
+            out[k] = None
+            continue
+        if f < 0.0:
+            errors.append(f"{pfx}negative_value:{k}:{f}")
+            out[k] = None
+            continue
+        out[k] = round(f, 3)
+
+    out["valid"] = len(errors) == 0
+    out["errors"] = list(errors)
+    return out, errors
+
+
+def extract_thermal_watermark(
+    st: Any,
+    *,
+    expected_policy: Optional[str] = THERMAL_POLICY_V4,
+) -> Dict[str, Any]:
+    """Extract and strictly validate monotonic per-run thermal warning watermarks from thermal-status.json."""
+    wm, _ = _validate_watermark_dict(st, expected_policy=expected_policy)
+    return wm
+
+
+def read_guard_thermal_watermark(
+    guard: Path,
+    *,
+    expected_policy: Optional[str] = THERMAL_POLICY_V4,
+) -> Optional[Dict[str, Any]]:
+    """Read current thermal-status.json watermark snapshot if readable; returns None if unreadable."""
+    th_path = guard / "thermal-status.json"
+    if not th_path.is_file():
+        return None
+    try:
+        st = json.loads(th_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(st, dict):
+        return None
+    return extract_thermal_watermark(st, expected_policy=expected_policy)
+
+
+def diff_thermal_watermarks(
+    pre: Optional[Dict[str, Any]],
+    post: Optional[Dict[str, Any]],
+    *,
+    expected_policy: Optional[str] = THERMAL_POLICY_V4,
+) -> Dict[str, Any]:
+    """Strictly validate and diff post-turn vs pre-turn monotonic watermarks on the same Guard run_id and policy."""
+    errors: List[str] = []
+    if pre is None:
+        errors.append("pre:missing_watermark")
+        pre_v = None
+    else:
+        pre_v, pre_errs = _validate_watermark_dict(pre, prefix="pre", expected_policy=expected_policy)
+        errors.extend(pre_errs)
+
+    if post is None:
+        errors.append("post:missing_watermark")
+        post_v = None
+    else:
+        post_v, post_errs = _validate_watermark_dict(post, prefix="post", expected_policy=expected_policy)
+        errors.extend(post_errs)
+
+    pre_rid = pre_v.get("run_id") if isinstance(pre_v, dict) else None
+    post_rid = post_v.get("run_id") if isinstance(post_v, dict) else None
+    same_run = bool(isinstance(pre_rid, str) and pre_rid and pre_rid == post_rid)
+    if pre_v is not None and post_v is not None and not same_run:
+        errors.append(f"run_id_mismatch:pre={pre_rid}:post={post_rid}")
+
+    if not errors and pre_v is not None and post_v is not None:
+        for k in _WATERMARK_INT_FIELDS:
+            if post_v[k] < pre_v[k]:
+                errors.append(f"watermark_regression:{k}:pre={pre_v[k]}:post={post_v[k]}")
+        for k in _WATERMARK_FLOAT_FIELDS:
+            if post_v[k] + 1e-9 < pre_v[k]:
+                errors.append(f"watermark_regression:{k}:pre={pre_v[k]}:post={post_v[k]}")
+
+    if errors:
+        return {
+            "comparable": False,
+            "evidence_integrity_ok": False,
+            "integrity_errors": errors,
+            "same_run_id": same_run,
+            "has_warnings": False,
+            "reason": errors[0],
+            "run_id": post_rid or pre_rid,
+            "pre_run_id": pre_rid,
+            "post_run_id": post_rid,
+            "thermal_policy": post_v.get("thermal_policy") if isinstance(post_v, dict) else None,
+            "delta_thermal_warn_seq": 0,
+            "delta_warn_tl12_samples": 0,
+            "delta_warn_tl5_samples": 0,
+            "delta_warn_tl0_samples": 0,
+            "delta_warn_core85_samples": 0,
+            "delta_warn_core88_samples": 0,
+            "delta_max_tl0_rolling60_s": 0.0,
+            "delta_max_core88_rolling60_s": 0.0,
+            "max_tl0_rolling60_s": (post_v.get("max_tl0_rolling60_s") if isinstance(post_v, dict) else None),
+            "max_core88_rolling60_s": (post_v.get("max_core88_rolling60_s") if isinstance(post_v, dict) else None),
+            "warning_codes": [],
+            "message": None,
+            "pre": pre_v,
+            "post": post_v,
+        }
+
+    assert pre_v is not None and post_v is not None
+    d_seq = post_v["thermal_warn_seq"] - pre_v["thermal_warn_seq"]
+    d_tl12 = post_v["warn_tl12_samples"] - pre_v["warn_tl12_samples"]
+    d_tl5 = post_v["warn_tl5_samples"] - pre_v["warn_tl5_samples"]
+    d_tl0 = post_v["warn_tl0_samples"] - pre_v["warn_tl0_samples"]
+    d_c85 = post_v["warn_core85_samples"] - pre_v["warn_core85_samples"]
+    d_c88 = post_v["warn_core88_samples"] - pre_v["warn_core88_samples"]
+    post_tl0_max = post_v["max_tl0_rolling60_s"]
+    pre_tl0_max = pre_v["max_tl0_rolling60_s"]
+    post_c88_max = post_v["max_core88_rolling60_s"]
+    pre_c88_max = pre_v["max_core88_rolling60_s"]
+    codes: List[str] = []
+    if d_tl0 > 0:
+        codes.append("GPU_T_LIMIT_LE_0C_WARNING")
+    if d_c88 > 0:
+        codes.append("GPU_CORE_TEMP_GE_88C_WARNING")
+    if d_tl5 > 0:
+        codes.append("GPU_T_LIMIT_LE_5C_WARNING")
+    if d_c85 > 0:
+        codes.append("GPU_CORE_TEMP_GE_85C_TRANSIENT")
+    if d_tl12 > 0:
+        codes.append("GPU_T_LIMIT_LE_12C_WARNING")
+    total_delta = d_tl12 + d_tl5 + d_tl0 + d_c85 + d_c88
+    has_warnings = (d_seq > 0) or (total_delta > 0)
+    message = None
+    if has_warnings:
+        message = (
+            f"[THERMAL-WARN] run_id={post_rid} delta_warn_seq=+{d_seq} "
+            f"tl12=+{d_tl12} tl5=+{d_tl5} tl0=+{d_tl0} core85=+{d_c85} core88=+{d_c88} "
+            f"max_tl0_rolling60_s={post_tl0_max:.3f}s max_core88_rolling60_s={post_c88_max:.3f}s "
+            f"codes={','.join(codes) if codes else 'THERMAL_WARN'}"
+        )
+    return {
+        "comparable": True,
+        "evidence_integrity_ok": True,
+        "integrity_errors": [],
+        "same_run_id": True,
+        "has_warnings": has_warnings,
+        "reason": None,
+        "run_id": post_rid,
+        "thermal_policy": post_v["thermal_policy"],
+        "delta_thermal_warn_seq": d_seq,
+        "delta_warn_tl12_samples": d_tl12,
+        "delta_warn_tl5_samples": d_tl5,
+        "delta_warn_tl0_samples": d_tl0,
+        "delta_warn_core85_samples": d_c85,
+        "delta_warn_core88_samples": d_c88,
+        "delta_max_tl0_rolling60_s": round(max(0.0, post_tl0_max - pre_tl0_max), 3),
+        "delta_max_core88_rolling60_s": round(max(0.0, post_c88_max - pre_c88_max), 3),
+        "max_tl0_rolling60_s": post_tl0_max,
+        "max_core88_rolling60_s": post_c88_max,
+        "warning_codes": codes,
+        "message": message,
+        "pre": pre_v,
+        "post": post_v,
+    }
+
+
 def verify_guard_thermal_ready(
     guard: Path,
     *,
@@ -451,17 +693,21 @@ def verify_guard_thermal_ready(
     clock_fn: Callable[[], float] = time.monotonic,
     now_utc_fn: Callable[[], float] = time.time,
     sleep_fn: Callable[[float], None] = time.sleep,
-    tolerate_transient_tl_le5: bool = False,
+    tolerate_transient_tl_le5: bool = True,
+    expected_policy: Optional[str] = THERMAL_POLICY_V4,
 ) -> Dict[str, Any]:
-    """Verify live Guard thermal-status.json bound to Guard run_id, fresh (<=3.0s), with advancing seq,
-    and optionally recovered (T.Limit > 12C & core < 80C). Never returns thermal_ready=True on stale or static seq.
+    """Verify live Guard thermal-status.json bound to Guard run_id, exact expected thermal_policy, fresh (<=3.0s),
+    with advancing seq, and optionally recovered (T.Limit > 12C & core < 80C).
 
-    tolerate_transient_tl_le5=False (default; strict pre-turn dispatch): any core >= 85C or T.Limit <= 5C
-    fails immediately, and require_recovery=True strictly enforces core < 80C & T.Limit > 12C.
-    tolerate_transient_tl_le5=True (post-turn closeout / in-flight liveness): while Guard has NOT published a
-    stop_reason, transient 0C < T.Limit <= 5C or 85C <= core < 88C (hw/sw == 0) is tolerated in-flight and
-    with require_recovery=True enters the bounded 60s recovery wait (core < 80C & T.Limit > 12C).
-    core >= 88C, T.Limit <= 0C, hw/sw slowdown and any Guard stop_reason always fail immediately."""
+    v4 Warn-First + Rolling-60s alignment:
+    - Records Guard's ACTUAL published thermal_policy (never silently stamping THERMAL_POLICY_V4) and fails
+      closed when expected_policy is set and actual_policy is missing, non-string, or mismatched.
+    - Never independently kills on single-point core >= 88C or T.Limit <= 0C (or core >= 85C / TL <= 5C)
+      while Guard stop_reason is None and hw == sw == 0; Guard owns the 60.0s rolling-window 30.0s stops.
+    - Immediately fails closed on: any non-null Guard stop_reason, hw != 0, sw != 0, thermal_valid != True,
+      stale telemetry (> 3.0s), thermal_policy mismatch, or run_id mismatch.
+    - With require_recovery=True (pre-turn and post-turn cooldown), waits gracefully up to unrounded
+      max_wait_s (60.0s) for core < 80.0C & T.Limit > 12.0C without prematurely aborting on transient samples."""
     manifest = json.loads((guard / "service/manifest.json").read_text(encoding="utf-8"))
     run_id = manifest["run_id"]
     t0 = float(clock_fn())
@@ -471,18 +717,25 @@ def verify_guard_thermal_ready(
     last_age_s: Optional[float] = None
     last_temp_c: Optional[float] = None
     last_tl_c: Optional[float] = None
+    last_policy: Any = None
+    last_watermark: Optional[Dict[str, Any]] = None
     last_reason = "thermal_status_unavailable"
     transient_tl_le5_samples = 0
+    transient_tl_le0_samples = 0
     transient_core_ge85_samples = 0
+    transient_core_ge88_samples = 0
 
     def _policy_fields() -> Dict[str, Any]:
-        if not tolerate_transient_tl_le5:
-            return {}
         return {
+            "thermal_policy": last_policy,
+            "expected_thermal_policy": expected_policy,
             "transient_tl_le5_tolerated": True,
             "transient_tl_le5_samples": transient_tl_le5_samples,
+            "transient_tl_le0_samples": transient_tl_le0_samples,
             "transient_core_ge85_tolerated": True,
             "transient_core_ge85_samples": transient_core_ge85_samples,
+            "transient_core_ge88_samples": transient_core_ge88_samples,
+            "thermal_watermark": last_watermark,
         }
 
     def _fail(reason: str) -> Dict[str, Any]:
@@ -521,8 +774,12 @@ def verify_guard_thermal_ready(
 
         if st.get("run_id") != run_id:
             return _fail("thermal_status_run_id_mismatch")
+        last_policy = st.get("thermal_policy")
+        last_watermark = extract_thermal_watermark(st, expected_policy=expected_policy)
         if st.get("stop_reason"):
             return _fail(f"guard_thermal_redline_active:{st.get('stop_reason')}")
+        if expected_policy is not None and (not isinstance(last_policy, str) or last_policy != expected_policy):
+            return _fail(f"thermal_policy_mismatch:expected={expected_policy}:actual={last_policy!r}")
 
         seq_raw = st.get("seq")
         seq = seq_raw if (isinstance(seq_raw, int) and not isinstance(seq_raw, bool) and seq_raw >= 1) else None
@@ -586,15 +843,15 @@ def verify_guard_thermal_ready(
             return _fail("thermal_status_missing_temp_or_tlimit")
         if hw not in (0, False) or sw not in (0, False):
             return _fail(f"guard_thermal_slowdown_active:hw={hw},sw={sw}")
-        if tolerate_transient_tl_le5:
-            if temp_c >= HARD_CORE_GE_C or tl_c <= HARD_T_LIMIT_LE_C:
-                return _fail(f"guard_thermal_hard_redline:temp={temp_c}C,t_limit={tl_c}C")
-            if tl_c <= TRANSIENT_T_LIMIT_LE_C:
-                transient_tl_le5_samples += 1
-            if temp_c >= TRANSIENT_CORE_GE_C:
-                transient_core_ge85_samples += 1
-        elif temp_c >= TRANSIENT_CORE_GE_C or tl_c <= TRANSIENT_T_LIMIT_LE_C:
-            return _fail(f"guard_thermal_hard_redline:temp={temp_c}C,t_limit={tl_c}C")
+
+        if tl_c <= WARN_T_LIMIT_LE_5C:
+            transient_tl_le5_samples += 1
+        if tl_c <= WARN_T_LIMIT_LE_0C:
+            transient_tl_le0_samples += 1
+        if temp_c >= WARN_CORE_GE_85C:
+            transient_core_ge85_samples += 1
+        if temp_c >= WARN_CORE_GE_88C:
+            transient_core_ge88_samples += 1
 
         if not require_recovery or (tl_c > RECOVERY_T_LIMIT_GT_C and temp_c < RECOVERY_CORE_LT_C):
             # Unrounded monotonic deadline is checked BEFORE declaring success: a recovery first observed
@@ -636,6 +893,8 @@ def closeout_turn_guard_gate(
     url: str,
     *,
     turn_exception: Optional[BaseException] = None,
+    pre_thermal_watermark: Optional[Dict[str, Any]] = None,
+    expected_policy: Optional[str] = THERMAL_POLICY_V4,
     cancel_fn: Optional[Callable[[str, Optional[str]], Dict[str, Any]]] = None,
     queue_verify_fn: Optional[Callable[[], Dict[str, Any]]] = None,
     thermal_verify_fn: Optional[Callable[[], Dict[str, Any]]] = None,
@@ -644,9 +903,9 @@ def closeout_turn_guard_gate(
     1) Runs Tri-ID byte-SHA-256 correlation (host_attempt / http_audit_uuid / server_resp_id).
     2) On abnormal exit or missing server terminal, cancels ONLY captured server_resp_id (resp_*),
        preserving server_terminal_state='UNKNOWN' when absent.
-    3) Independently verifies 2x strict /metrics queue-empty (kv==0.0) and fresh Guard thermal recovery.
-       When Guard has not stopped (stop_reason is None), a transient T.Limit <= 5C enters the bounded 60s
-       recovery wait (core < 80C & T.Limit > 12C) instead of failing immediately (v2.6)."""
+    3) Independently verifies 2x strict /metrics queue-empty (kv==0.0) and fresh Guard thermal recovery
+       (bounded 60.0s cooldown to core < 80C & T.Limit > 12C, deferring rolling-60s 30s stops to Guard).
+    4) Diffs post-turn vs pre-turn monotonic thermal warning watermarks strictly for the same Guard run_id."""
     tri_records = correlate_http_audit_to_host_attempts(turn_dir) if turn_dir.is_dir() else []
     last_rec = tri_records[-1] if tri_records else None
     host_attempt = last_rec["host_attempt"] if last_rec else None
@@ -675,7 +934,8 @@ def closeout_turn_guard_gate(
 
     q_fn = queue_verify_fn or (lambda: verify_vllm_queue_empty_2x(url))
     th_fn = thermal_verify_fn or (lambda: verify_guard_thermal_ready(
-        guard, max_wait_s=60.0, require_recovery=True, tolerate_transient_tl_le5=True))
+        guard, max_wait_s=60.0, require_recovery=True, tolerate_transient_tl_le5=True,
+        expected_policy=expected_policy))
 
     reasons: List[str] = []
     if turn_exception is not None:
@@ -697,6 +957,18 @@ def closeout_turn_guard_gate(
     if not post_th.get("thermal_ready"):
         reasons.append(f"thermal_not_ready:{post_th.get('reason') or 'unknown'}")
 
+    post_wm = (
+        post_th.get("thermal_watermark")
+        if isinstance(post_th.get("thermal_watermark"), dict)
+        else read_guard_thermal_watermark(guard, expected_policy=expected_policy)
+    )
+    thermal_warnings = diff_thermal_watermarks(
+        pre_thermal_watermark, post_wm, expected_policy=expected_policy
+    )
+    if not thermal_warnings.get("evidence_integrity_ok"):
+        err_str = ";".join(thermal_warnings.get("integrity_errors") or [str(thermal_warnings.get("reason") or "unknown")])
+        reasons.append(f"thermal_watermark_integrity_failed:{err_str}")
+
     return {
         "ok": len(reasons) == 0,
         "reasons": reasons,
@@ -712,4 +984,5 @@ def closeout_turn_guard_gate(
         "cancel_receipt": cancel_receipt,
         "queue_empty": post_q,
         "thermal": post_th,
+        "thermal_warnings": thermal_warnings,
     }

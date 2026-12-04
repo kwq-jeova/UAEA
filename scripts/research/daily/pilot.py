@@ -62,7 +62,7 @@ def _verify_owned_guard(guard):
    linux=json.loads((guard/"linux-metrics.json").read_text())
    if host.get("run_id")==manifest["run_id"]==linux.get("guard_run_id") and host.get("valid") is True and linux.get("valid") is True:
     study.daily_host.check_guard(guard)
-    th_check=daily_guard_gate.verify_guard_thermal_ready(guard,require_recovery=False,tolerate_transient_tl_le5=True)
+    th_check=daily_guard_gate.verify_guard_thermal_ready(guard,require_recovery=False,tolerate_transient_tl_le5=True,expected_policy=daily_guard_gate.THERMAL_POLICY_V4)
     if not th_check.get("thermal_ready"):
      raise RuntimeError("guard thermal telemetry not ready: "+str(th_check.get("reason")))
     return def_binding
@@ -125,6 +125,8 @@ def record_outcome(out,blocked,result,resume,problem=None,post_turn_gate=None):
  if problem is not None:
   outcome.update(advance_allowed=False,state_recoverable=False,
                  entry_error=type(problem).__name__,entry_error_detail=str(problem))
+ if isinstance(post_turn_gate,dict) and isinstance(post_turn_gate.get("thermal_warnings"),dict):
+  outcome["thermal_warnings"]=post_turn_gate["thermal_warnings"]
  if isinstance(post_turn_gate,dict) and post_turn_gate.get("ok") is not True:
   outcome["advance_allowed"]=False
   outcome["post_turn_gate_ok"]=False
@@ -393,14 +395,15 @@ def run_profile(a, home):
    post_gate=None
    if not a.cpu_fixture and a.guard is not None:
     try:
-     # Queue first; the strict thermal admission runs strictly AFTER 2x empty /metrics, right before run_from.
+     # Queue first; thermal cooldown admission runs strictly AFTER 2x empty /metrics, right before run_from.
      pre_q=daily_guard_gate.verify_vllm_queue_empty_2x(guarded_url(launch_config()))
      if not pre_q.get("queue_empty_verified"):
       raise RuntimeError("pre-turn vLLM queue not empty (2x /metrics kv==0 failed)")
-     pre_th=daily_guard_gate.verify_guard_thermal_ready(a.guard,max_wait_s=60.0,require_recovery=True,tolerate_transient_tl_le5=False)
+     pre_th=daily_guard_gate.verify_guard_thermal_ready(a.guard,max_wait_s=60.0,require_recovery=True,tolerate_transient_tl_le5=True,expected_policy=daily_guard_gate.THERMAL_POLICY_V4)
      if not pre_th.get("thermal_ready"):
       raise RuntimeError("pre-turn guard thermal not ready: "+str(pre_th.get("reason")))
-     pre_turn_gate={"thermal":pre_th,"queue_empty":pre_q}
+     pre_wm=pre_th.get("thermal_watermark") if isinstance(pre_th.get("thermal_watermark"),dict) else daily_guard_gate.read_guard_thermal_watermark(a.guard,expected_policy=daily_guard_gate.THERMAL_POLICY_V4)
+     pre_turn_gate={"thermal":pre_th,"thermal_watermark":pre_wm,"queue_empty":pre_q}
     except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
      raise study.StopRequested("PRE_TURN_GUARD_GATE: "+str(exc)) from exc
    blocked.write_text(json.dumps({"attempt":str(out),"reason":"turn in progress; cleared only after coherent seal"}))
@@ -416,9 +419,14 @@ def run_profile(a, home):
      study.PENDING_GOAL_CONTROLS=None
      if not a.cpu_fixture and a.guard is not None and out.is_dir():
       post_turn_info=daily_guard_gate.closeout_turn_guard_gate(
-          out,a.guard,guarded_url(launch_config()),turn_exception=turn_exc)
-      post_gate={"pre_turn":pre_turn_gate,"post_turn":post_turn_info}
+          out,a.guard,guarded_url(launch_config()),turn_exception=turn_exc,
+          pre_thermal_watermark=(pre_turn_gate.get("thermal_watermark") if isinstance(pre_turn_gate,dict) else None),
+          expected_policy=daily_guard_gate.THERMAL_POLICY_V4)
+      post_gate={"pre_turn":pre_turn_gate,"post_turn":post_turn_info,"thermal_warnings":post_turn_info.get("thermal_warnings")}
       study.dump(out/"turn-guard-gate.json",post_gate)
+      tw=post_turn_info.get("thermal_warnings")
+      if isinstance(tw,dict) and tw.get("has_warnings") and tw.get("message"):
+       print(tw["message"],flush=True)
     resume=json.loads((out/"resume-manifest.json").read_text()) if (out/"resume-manifest.json").exists() else {}
    except (Exception,KeyboardInterrupt) as problem:
     # A sealed-copy failure can happen after a real final response was printed.

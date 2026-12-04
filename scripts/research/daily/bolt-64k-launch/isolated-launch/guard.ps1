@@ -172,7 +172,17 @@ function Sensor($case){
  $Heart.WriteLine(($d|ConvertTo-Json -Depth 5 -Compress));$Heart.Flush()
  $watch.Stop()
  $x=[pscustomobject]@{case=$case;utc=$d.utc;windows=$d;wsl_gpu=$g;sample_seconds=$watch.Elapsed.TotalSeconds;challenge_seq=$q.request_seq;nonce=$q.nonce;causal_upper_bound_seconds=(Seconds $t0 (Mono))}
- $Log.WriteLine(($x|ConvertTo-Json -Depth 7 -Compress));$Log.Flush();return $x
+ return $x
+}
+function WriteSampleLog($x,[string]$StopReason=''){
+ if($null -ne $script:LastThermalStatus -and $script:LastThermalStatusSeq -eq $x.windows.seq){
+  $x | Add-Member -NotePropertyName 'thermal' -NotePropertyValue $script:LastThermalStatus -Force
+ }else{
+  $x | Add-Member -NotePropertyName 'thermal' -NotePropertyValue $null -Force
+  $omitReason=if($x.case -eq 'postflight'){'postflight_no_thermal_eval'}elseif(-not [string]::IsNullOrEmpty($StopReason)){"preempted_by_hard_stop:$StopReason"}else{'thermal_not_evaluated'}
+  $x | Add-Member -NotePropertyName 'thermal_omitted_reason' -NotePropertyValue $omitReason -Force
+ }
+ $Log.WriteLine(($x|ConvertTo-Json -Depth 8 -Compress));$Log.Flush()
 }
 $script:ThermalStartTicks=$null
 $script:LastValidThermalTicks=$null
@@ -188,6 +198,18 @@ $script:PeakTempC=$null
 $script:MinTLimitC=$null
 $script:ThermalWarnEpisodes=[Collections.Generic.List[object]]::new()
 $script:ActiveThermalWarn=$null
+$script:ThermalWarnSeq=0
+$script:WarnTl12Samples=0
+$script:WarnTl5Samples=0
+$script:WarnTl0Samples=0
+$script:WarnCore85Samples=0
+$script:WarnCore88Samples=0
+$script:Tl0Segs=[Collections.Generic.List[object]]::new()
+$script:Core88Segs=[Collections.Generic.List[object]]::new()
+$script:MaxTl0Rolling60S=0.0
+$script:MaxCore88Rolling60S=0.0
+$script:LastThermalStatus=$null
+$script:LastThermalStatusSeq=-1
 function SaveAtomic($name,$data){
  $p=Join-Path $Out $name;$tmp=$p+'.tmp'
  [IO.File]::WriteAllText($tmp,($data|ConvertTo-Json -Depth 10))
@@ -202,10 +224,13 @@ function ResetThermalWatchdogWindow {
  $script:Tl5SinceTicks=$null
  $script:Core85SinceTicks=$null
  $script:ActiveThermalWarn=$null
+ $script:Tl0Segs=[Collections.Generic.List[object]]::new()
+ $script:Core88Segs=[Collections.Generic.List[object]]::new()
 }
 function EvaluateThermal($x,[bool]$UpdateState=$true){
  $now=Mono
- $ref=if($null -ne $script:LastValidThermalTicks){$script:LastValidThermalTicks}else{$script:ThermalStartTicks}
+ $prevValid=$script:LastValidThermalTicks
+ $ref=if($null -ne $prevValid){$prevValid}elseif($null -eq $script:LastThermalStatus){$script:ThermalStartTicks}else{$null}
  $gap=if($null -ne $ref){Seconds $ref $now}else{0.0}
  $g=$x.wsl_gpu
  $tv=($null -ne $g -and [int]$g.thermal_valid -eq 1)
@@ -213,18 +238,57 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
  $tl=if($tv){[double]$g.gpu_t_limit_c}else{$null}
  $hw=if($tv){[int]$g.hw_thermal_slowdown}else{0}
  $sw=if($tv){[int]$g.sw_thermal_slowdown}else{0}
+ # Class I Instant Hard Stops (0s, 100% unchanged; always take precedence over warnings & rolling backstop).
  $stopReason=$null
  if($gap -gt 3.0){$stopReason='THERMAL_TELEMETRY_STALL_GT_3S'}
  elseif(-not $tv){$stopReason='THERMAL_TELEMETRY_INVALID'}
  elseif($hw -ne 0){$stopReason='HW_THERMAL_SLOWDOWN'}
  elseif($sw -ne 0){$stopReason='SW_THERMAL_SLOWDOWN'}
- elseif($tc -ge 88.0){$stopReason='GPU_CORE_TEMP_GE_88C'}
- elseif($tl -le 0.0){$stopReason='GPU_T_LIMIT_LE_0C'}
+ # On telemetry stall (>3.0s) or invalid frame, immediately clear rolling-60s buffers, active spans, and
+ # previous valid anchor so offline or continued evaluation can NEVER stitch across an invalid/gap frame.
+ if($UpdateState -and ($gap -gt 3.0 -or -not $tv)){
+  $script:Tl0Segs=[Collections.Generic.List[object]]::new()
+  $script:Core88Segs=[Collections.Generic.List[object]]::new()
+  $script:Tl12SinceTicks=$null
+  $script:Tl10SinceTicks=$null
+  $script:Tl5SinceTicks=$null
+  $script:Core85SinceTicks=$null
+  $script:ActiveThermalWarn=$null
+  $script:LastValidThermalTicks=$null
+  $prevValid=$null
+ }
+ $freq=[double][Diagnostics.Stopwatch]::Frequency
+ [long]$win60Ticks=[long]([Math]::Round(60.0*$freq))
+ [long]$stop30Ticks=[long]([Math]::Round(30.0*$freq))
+ $winStart=$now-$win60Ticks
+ $updateRolling={
+  param([Collections.Generic.List[object]]$segs,[bool]$active,[bool]$canAppend)
+  if($active -and $canAppend -and $null -ne $prevValid -and $now -gt $prevValid){
+   $segs.Add([pscustomobject]@{s=[long]$prevValid;e=[long]$now})
+  }
+  [long]$sum=0
+  for($idx=$segs.Count-1; $idx -ge 0; $idx--){
+   $seg=$segs[$idx]
+   if($seg.e -le $winStart){
+    $segs.RemoveAt($idx)
+    continue
+   }
+   $cs=if($seg.s -lt $winStart){$winStart}else{$seg.s}
+   if($seg.e -gt $cs){$sum+=($seg.e-$cs)}
+  }
+  return $sum
+ }
  if($UpdateState -and $tv){
-  $script:LastValidThermalTicks=$now
+  $canStitch=($gap -le 3.0)
+  if($canStitch){$script:LastValidThermalTicks=$now}
   if($null -eq $script:PeakTempC -or $tc -gt $script:PeakTempC){$script:PeakTempC=$tc}
   if($null -eq $script:MinTLimitC -or $tl -lt $script:MinTLimitC){$script:MinTLimitC=$tl}
-  if($tl -le 12.0){
+  $warnCodes=[Collections.Generic.List[string]]::new()
+  # v4 Warn-First: zero positive-margin kill timers; preserve full 1 Hz spans & monotonic warning counters.
+  $wTl12=($tl -le 12.0)
+  if($wTl12){
+   $script:WarnTl12Samples++
+   $warnCodes.Add('GPU_T_LIMIT_LE_12C_WARNING')
    if($null -eq $script:Tl12SinceTicks){
     $script:Tl12SinceTicks=$now
     $script:ActiveThermalWarn=[ordered]@{started_utc=$x.utc;ended_utc=$x.utc;duration_s=0.0;min_t_limit_c=$tl;max_temp_c=$tc;recovered=$false}
@@ -238,7 +302,6 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
     if($tl -lt $script:ActiveThermalWarn.min_t_limit_c){$script:ActiveThermalWarn.min_t_limit_c=$tl}
     if($tc -gt $script:ActiveThermalWarn.max_temp_c){$script:ActiveThermalWarn.max_temp_c=$tc}
    }
-   if($null -eq $stopReason -and $span12 -ge 60.0){$stopReason='GPU_T_LIMIT_LE_12C_60S'}
   }else{
    if($null -ne $script:ActiveThermalWarn){
     $script:ActiveThermalWarn.ended_utc=$x.utc
@@ -252,35 +315,53 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
    if($null -eq $script:Tl10SinceTicks){$script:Tl10SinceTicks=$now}
    $span10=Seconds $script:Tl10SinceTicks $now
    if($span10 -gt $script:MaxTl10SpanS){$script:MaxTl10SpanS=$span10}
-   if($null -eq $stopReason -and $span10 -ge 45.0){$stopReason='GPU_T_LIMIT_LE_10C_45S'}
   }else{
    $script:Tl10SinceTicks=$null
   }
-  # T.Limit <= 5C is a continuous monotonic-clock window (owner-approved v2.6): a single sample only warns;
-  # >= 15.0s contiguous stops; any reading above 5C resets the window. T.Limit <= 0C stays an instant stop.
-  if($tl -le 5.0){
+  $wTl5=($tl -le 5.0)
+  if($wTl5){
+   $script:WarnTl5Samples++
+   $warnCodes.Add('GPU_T_LIMIT_LE_5C_WARNING')
    if($null -eq $script:Tl5SinceTicks){$script:Tl5SinceTicks=$now}
    $span5=Seconds $script:Tl5SinceTicks $now
    if($span5 -gt $script:MaxTl5SpanS){$script:MaxTl5SpanS=$span5}
-   if($null -eq $stopReason -and $span5 -ge 15.0){$stopReason='GPU_T_LIMIT_LE_5C_SUSTAINED_15S'}
   }else{
    $script:Tl5SinceTicks=$null
   }
-  # core >= 85C is a continuous monotonic-clock window (owner-approved Option 2): transient warning below 15.0s
-  # (GPU_CORE_TEMP_GE_85C_TRANSIENT); >= 15.0s contiguous stops (GPU_CORE_TEMP_GE_85C_SUSTAINED_15S);
-  # any reading < 85C resets the timer cleanly to 0.0s. core >= 88C is a single-point instant stop.
+  $wTl0=($tl -le 0.0)
+  if($wTl0){
+   $script:WarnTl0Samples++
+   $warnCodes.Add('GPU_T_LIMIT_LE_0C_WARNING')
+  }
+  $wCore85=($tc -ge 85.0)
   $core85Warn=$null
-  if($tc -ge 85.0){
+  if($wCore85){
+   $script:WarnCore85Samples++
+   $core85Warn='GPU_CORE_TEMP_GE_85C_TRANSIENT'
+   $warnCodes.Add($core85Warn)
    if($null -eq $script:Core85SinceTicks){$script:Core85SinceTicks=$now}
    $spanCore85=Seconds $script:Core85SinceTicks $now
    if($spanCore85 -gt $script:MaxCore85SpanS){$script:MaxCore85SpanS=$spanCore85}
-   if($null -eq $stopReason -and $spanCore85 -ge 15.0){$stopReason='GPU_CORE_TEMP_GE_85C_SUSTAINED_15S'}
-   elseif($null -eq $stopReason){$core85Warn='GPU_CORE_TEMP_GE_85C_TRANSIENT'}
   }else{
    $script:Core85SinceTicks=$null
   }
+  $wCore88=($tc -ge 88.0)
+  if($wCore88){
+   $script:WarnCore88Samples++
+   $warnCodes.Add('GPU_CORE_TEMP_GE_88C_WARNING')
+  }
+  if($warnCodes.Count -gt 0){$script:ThermalWarnSeq++}
+  # Exact trailing 60.0s monotonic rolling-window accumulation backstop (never stitches across gap > 3.0s / invalid).
+  [long]$tl0RollTicks=& $updateRolling $script:Tl0Segs $wTl0 $canStitch
+  [long]$core88RollTicks=& $updateRolling $script:Core88Segs $wCore88 $canStitch
+  $tl0RollS=([double]$tl0RollTicks)/$freq
+  $core88RollS=([double]$core88RollTicks)/$freq
+  if($tl0RollS -gt $script:MaxTl0Rolling60S){$script:MaxTl0Rolling60S=$tl0RollS}
+  if($core88RollS -gt $script:MaxCore88Rolling60S){$script:MaxCore88Rolling60S=$core88RollS}
+  if($null -eq $stopReason -and $tl0RollTicks -ge $stop30Ticks){$stopReason='GPU_T_LIMIT_LE_0C_ROLLING60_30S'}
+  elseif($null -eq $stopReason -and $core88RollTicks -ge $stop30Ticks){$stopReason='GPU_CORE_TEMP_GE_88C_ROLLING60_30S'}
   $recOk=($tl -gt 12.0 -and $tc -lt 80.0 -and $hw -eq 0 -and $sw -eq 0 -and $null -eq $stopReason)
-  SaveAtomic 'thermal-status.json' ([ordered]@{
+  $status=[ordered]@{
    schema='uaea.n1x.guard_thermal_status.v1'
    run_id=$RunId;seq=$x.windows.seq;case=$x.case;valid=$true;utc=$x.utc
    monotonic_seconds=([Math]::Round((Seconds $script:ThermalStartTicks $now),3))
@@ -288,7 +369,9 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
    gpu_temp_c=$tc;gpu_t_limit_c=$tl
    hw_thermal_slowdown=$hw;sw_thermal_slowdown=$sw
    peak_temp_c=$script:PeakTempC;min_t_limit_c=$script:MinTLimitC
+   tl12_span_s=$(if($null -ne $script:Tl12SinceTicks){[Math]::Round((Seconds $script:Tl12SinceTicks $now),3)}else{0.0})
    max_tl12_span_s=[Math]::Round($script:MaxTl12SpanS,3)
+   tl10_span_s=$(if($null -ne $script:Tl10SinceTicks){[Math]::Round((Seconds $script:Tl10SinceTicks $now),3)}else{0.0})
    max_tl10_span_s=[Math]::Round($script:MaxTl10SpanS,3)
    tl5_span_s=$(if($null -ne $script:Tl5SinceTicks){[Math]::Round((Seconds $script:Tl5SinceTicks $now),3)}else{0.0})
    max_tl5_span_s=[Math]::Round($script:MaxTl5SpanS,3)
@@ -297,11 +380,70 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
    max_core85_span_s=[Math]::Round($script:MaxCore85SpanS,3)
    core85_warning_active=($null -ne $script:Core85SinceTicks)
    core85_warning_code=$core85Warn
-   thermal_policy='core_ge85_15s_ge88_tl_le5_15s_tl_le10_45s_v3'
-   warning_active=($null -ne $script:Tl12SinceTicks)
+   tl0_rolling60_s=[Math]::Round($tl0RollS,3)
+   max_tl0_rolling60_s=[Math]::Round($script:MaxTl0Rolling60S,3)
+   tl0_warning_active=$wTl0
+   core88_rolling60_s=[Math]::Round($core88RollS,3)
+   max_core88_rolling60_s=[Math]::Round($script:MaxCore88Rolling60S,3)
+   core88_warning_active=$wCore88
+   thermal_warn_seq=$script:ThermalWarnSeq
+   warn_tl12_samples=$script:WarnTl12Samples
+   warn_tl5_samples=$script:WarnTl5Samples
+   warn_tl0_samples=$script:WarnTl0Samples
+   warn_core85_samples=$script:WarnCore85Samples
+   warn_core88_samples=$script:WarnCore88Samples
+   warning_codes=[string[]]@($warnCodes)
+   thermal_policy='warn_first_rolling60s_tl0_30s_core88_30s_v4'
+   warning_active=($warnCodes.Count -gt 0)
    warning_episodes_count=$script:ThermalWarnEpisodes.Count
    recovery_ok=$recOk;stop_reason=$stopReason
-  })
+  }
+  $script:LastThermalStatus=$status
+  $script:LastThermalStatusSeq=$x.windows.seq
+  SaveAtomic 'thermal-status.json' $status
+ }elseif($UpdateState -and -not $tv){
+  [long]$tl0RollTicks=& $updateRolling $script:Tl0Segs $false $false
+  [long]$core88RollTicks=& $updateRolling $script:Core88Segs $false $false
+  $status=[ordered]@{
+   schema='uaea.n1x.guard_thermal_status.v1'
+   run_id=$RunId;seq=$x.windows.seq;case=$x.case;valid=$false;utc=$x.utc
+   monotonic_seconds=([Math]::Round((Seconds $script:ThermalStartTicks $now),3))
+   sample_gap_s=[Math]::Round($gap,3)
+   gpu_temp_c=$null;gpu_t_limit_c=$null
+   hw_thermal_slowdown=0;sw_thermal_slowdown=0
+   peak_temp_c=$script:PeakTempC;min_t_limit_c=$script:MinTLimitC
+   tl12_span_s=$(if($null -ne $script:Tl12SinceTicks){[Math]::Round((Seconds $script:Tl12SinceTicks $now),3)}else{0.0})
+   max_tl12_span_s=[Math]::Round($script:MaxTl12SpanS,3)
+   tl10_span_s=$(if($null -ne $script:Tl10SinceTicks){[Math]::Round((Seconds $script:Tl10SinceTicks $now),3)}else{0.0})
+   max_tl10_span_s=[Math]::Round($script:MaxTl10SpanS,3)
+   tl5_span_s=$(if($null -ne $script:Tl5SinceTicks){[Math]::Round((Seconds $script:Tl5SinceTicks $now),3)}else{0.0})
+   max_tl5_span_s=[Math]::Round($script:MaxTl5SpanS,3)
+   tl5_warning_active=($null -ne $script:Tl5SinceTicks)
+   core85_span_s=$(if($null -ne $script:Core85SinceTicks){[Math]::Round((Seconds $script:Core85SinceTicks $now),3)}else{0.0})
+   max_core85_span_s=[Math]::Round($script:MaxCore85SpanS,3)
+   core85_warning_active=($null -ne $script:Core85SinceTicks)
+   core85_warning_code=$null
+   tl0_rolling60_s=[Math]::Round(([double]$tl0RollTicks)/$freq,3)
+   max_tl0_rolling60_s=[Math]::Round($script:MaxTl0Rolling60S,3)
+   tl0_warning_active=$false
+   core88_rolling60_s=[Math]::Round(([double]$core88RollTicks)/$freq,3)
+   max_core88_rolling60_s=[Math]::Round($script:MaxCore88Rolling60S,3)
+   core88_warning_active=$false
+   thermal_warn_seq=$script:ThermalWarnSeq
+   warn_tl12_samples=$script:WarnTl12Samples
+   warn_tl5_samples=$script:WarnTl5Samples
+   warn_tl0_samples=$script:WarnTl0Samples
+   warn_core85_samples=$script:WarnCore85Samples
+   warn_core88_samples=$script:WarnCore88Samples
+   warning_codes=[string[]]@()
+   thermal_policy='warn_first_rolling60s_tl0_30s_core88_30s_v4'
+   warning_active=$false
+   warning_episodes_count=$script:ThermalWarnEpisodes.Count
+   recovery_ok=$false;stop_reason=$stopReason
+  }
+  $script:LastThermalStatus=$status
+  $script:LastThermalStatusSeq=$x.windows.seq
+  SaveAtomic 'thermal-status.json' $status
  }
  return $stopReason
 }
@@ -324,7 +466,7 @@ $Active=$null;$MetricsStarted=$false
 try{
  $mm=Linux 'metrics_start';$MetricsStarted=$true;$script:LinuxRunId=$mm.run_id
  $script:ThermalStartTicks=Mono;$script:LastValidThermalTicks=$null
- $initial=Sensor 'initial';$why=Reason $initial $true;if($why){throw "Preflight unsafe: $why"}
+ $initial=Sensor 'initial';$why=Reason $initial $true;WriteSampleLog $initial $why;if($why){throw "Preflight unsafe: $why"}
  if($Check){Save 'check.json' @{PASS=$true;model_started=$false;thresholds_unchanged=$true;thermal_redlines_active=$true};Write-Output 'CHECK PASS; no model started';return}
  $cases=if($Smoke){@('guard_smoke_limit','guard_smoke_stale')}else{@('guard_smoke_limit','guard_smoke_stale','service')}
  foreach($case in $cases){
@@ -338,7 +480,7 @@ try{
   $lastNotice=-300
 
   while($true){
-   $sample=Sensor $case;$reason=Reason $sample ($case -ne 'guard_smoke_stale')
+   $sample=Sensor $case;$reason=Reason $sample ($case -ne 'guard_smoke_stale');WriteSampleLog $sample $reason
    if($case -eq 'service' -and -not $readyShown -and [IO.File]::Exists((Join-Path $Out 'service/ready.json'))){
     Write-Output ("[READY] http://127.0.0.1:$($cfg.port) $($cfg.model); lifecycle="+$Mode+$(if($Experiment){"; finite experiment deadline"}else{"; runs until user stop, failure, or safety guard"}))
     $readyShown=$true
@@ -380,7 +522,7 @@ try{
 }catch{Save 'monitor-exception.json' @{message=$_.Exception.Message;active=$Active;primary_sensor_failure=$script:PrimarySensorFailure};throw}
 finally{
  if($Active){try{Save 'final-cleanup.json' (Linux 'stop' $Active)}catch{Save 'cleanup-error.json' @{message=$_.Exception.Message}}}
- try{[void](Sensor 'postflight')}catch{Save 'postflight-error.json' @{message=$_.Exception.Message}}
+ try{$pf=Sensor 'postflight';WriteSampleLog $pf}catch{Save 'postflight-error.json' @{message=$_.Exception.Message}}
  if($MetricsStarted){try{
   $cleanup=Linux 'metrics_stop';Save 'metrics-cleanup.json' $cleanup
   if($cleanup.remaining.Count -ne 0){Save 'metrics-cleanup-error.json' @{message='Sampler descendants remain'}}

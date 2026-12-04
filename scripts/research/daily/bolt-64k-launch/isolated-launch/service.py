@@ -37,15 +37,15 @@ EXPECTED_WARMUP_PAYLOAD_SHA256 = (
 )
 EXPECTED_WARMUP_PAYLOAD_BYTES = 15919
 EXPECTED_WARMUP_INPUT_TOKENS = 2771
-# Thermal separation of duties. Startup warmup intentionally keeps the STRICTER gate: pre-/post-warmup
-# admission requires a fresh (<=3.0s), advancing, same-run_id sample with core < 80C & T.Limit > 12C, and any
-# single-sample T.Limit <= 5C / core >= 85C / hw-sw slowdown / Guard stop aborts warmup fail-closed.
-# In-flight Guard (guard.ps1) stops instantly on T.Limit <= 0C, core >= 88C, hw/sw slowdown, >3s telemetry stall
-# and memory redlines, and stops on core >= 85C or T.Limit <= 5C when sustained >= 15s.
+# Thermal separation of duties. Startup warmup intentionally keeps its own STRICTER single-sample gate:
+# pre-/post-warmup admission requires a fresh (<=3.0s), advancing, same-run_id sample with core < 80C & T.Limit > 12C,
+# and any single-sample T.Limit <= 5C / core >= 85C / hw-sw slowdown / Guard stop aborts warmup fail-closed.
+# Normal runtime Guard (guard.ps1) uses owner-registered warn_first_rolling60s_tl0_30s_core88_30s_v4.
 STARTUP_WARMUP_THERMAL_POLICY_NOTE = (
-    "startup warmup enforces the stricter admission gate (core < 80C & T.Limit > 12C, fresh advancing same-run_id "
-    "sample; single-sample core >= 85C or T.Limit <= 5C aborts warmup); in-flight Guard stops on core >= 85C or "
-    "T.Limit <= 5C when sustained >= 15s, with instant stops on core >= 88C, T.Limit <= 0C, hw/sw slowdown, >3s stall and memory"
+    "startup warmup enforces its own stricter single-sample warmup gate (pre/post core < 80C & T.Limit > 12C, "
+    "fresh advancing same-run_id sample; single-sample core >= 85C or T.Limit <= 5C aborts warmup); normal runtime "
+    "uses owner-registered warn_first_rolling60s_tl0_30s_core88_30s_v4 (zero single-point temp/T.Limit stops; "
+    "exact 60.0s rolling-window >= 30.0s backstop on T.Limit <= 0C or core >= 88C plus instant Class I hw/sw/stall/memory stops)"
 )
 
 

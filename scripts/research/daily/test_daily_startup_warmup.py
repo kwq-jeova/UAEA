@@ -113,6 +113,15 @@ class _ThermalTicker:
                     and self.stop_reason is None
                 ),
                 "stop_reason": self.stop_reason,
+                "thermal_policy": "warn_first_rolling60s_tl0_30s_core88_30s_v4",
+                "thermal_warn_seq": 0,
+                "warn_tl12_samples": 0,
+                "warn_tl5_samples": 0,
+                "warn_tl0_samples": 0,
+                "warn_core85_samples": 0,
+                "warn_core88_samples": 0,
+                "max_tl0_rolling60_s": 0.0,
+                "max_core88_rolling60_s": 0.0,
             }
         _atomic_write_json(self.guard_dir / "thermal-status.json", payload)
 
@@ -1282,6 +1291,7 @@ class StartupWarmupIsolationAndCompatibilityTests(unittest.TestCase):
                     turn_dir,
                     fix.guard_dir,
                     srv.url,
+                    pre_thermal_watermark=pre_th["thermal_watermark"],
                     queue_verify_fn=lambda: dgg.verify_vllm_queue_empty_2x(srv.url, max_wait_s=0.5, poll_interval_s=0.05),
                     thermal_verify_fn=lambda: dgg.verify_guard_thermal_ready(fix.guard_dir, max_wait_s=1.0, require_recovery=True),
                 )

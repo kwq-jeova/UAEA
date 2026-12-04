@@ -2058,6 +2058,7 @@ class RouteB462DenominatorAndBoltCoTMediumTests(unittest.TestCase):
                     "run_id": run_id, "seq": seq_val, "utc": now_u[0] - 0.2,
                     "valid": True, "gpu_temp_c": temp, "gpu_t_limit_c": tl,
                     "hw_thermal_slowdown": 0, "sw_thermal_slowdown": 0, "stop_reason": stop,
+                    "thermal_policy": "warn_first_rolling60s_tl0_30s_core88_30s_v4", "thermal_warn_seq": 0, "warn_tl12_samples": 0, "warn_tl5_samples": 0, "warn_tl0_samples": 0, "warn_core85_samples": 0, "warn_core88_samples": 0, "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0,
                 }), encoding="utf-8")
             _write_th(10)
             def _tick_advance(dt: float):
@@ -2277,6 +2278,7 @@ class RouteB462DenominatorAndBoltCoTMediumTests(unittest.TestCase):
                 "run_id": run_id, "seq": 50, "utc": base_utc - 60.0,
                 "valid": True, "gpu_temp_c": 58.0, "gpu_t_limit_c": 36.0,
                 "hw_thermal_slowdown": 0, "sw_thermal_slowdown": 0, "stop_reason": None,
+                "thermal_policy": "warn_first_rolling60s_tl0_30s_core88_30s_v4", "thermal_warn_seq": 0, "warn_tl12_samples": 0, "warn_tl5_samples": 0, "warn_tl0_samples": 0, "warn_core85_samples": 0, "warn_core88_samples": 0, "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0,
             }), encoding="utf-8")
             clk_a = [0.0]
             res_stale = dgg.verify_guard_thermal_ready(
@@ -2294,6 +2296,7 @@ class RouteB462DenominatorAndBoltCoTMediumTests(unittest.TestCase):
                 "run_id": run_id, "seq": 50, "utc": base_utc - 0.1,
                 "valid": True, "gpu_temp_c": 58.0, "gpu_t_limit_c": 36.0,
                 "hw_thermal_slowdown": 0, "sw_thermal_slowdown": 0, "stop_reason": None,
+                "thermal_policy": "warn_first_rolling60s_tl0_30s_core88_30s_v4", "thermal_warn_seq": 0, "warn_tl12_samples": 0, "warn_tl5_samples": 0, "warn_tl0_samples": 0, "warn_core85_samples": 0, "warn_core88_samples": 0, "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0,
             }), encoding="utf-8")
             res_static = dgg.verify_guard_thermal_ready(
                 g, max_wait_s=10.0, require_recovery=True,
@@ -2313,6 +2316,7 @@ class RouteB462DenominatorAndBoltCoTMediumTests(unittest.TestCase):
                     "run_id": run_id, "seq": 51, "utc": now_c[0] - 0.1,
                     "valid": True, "gpu_temp_c": 58.0, "gpu_t_limit_c": 36.0,
                     "hw_thermal_slowdown": 0, "sw_thermal_slowdown": 0, "stop_reason": None,
+                    "thermal_policy": "warn_first_rolling60s_tl0_30s_core88_30s_v4", "thermal_warn_seq": 0, "warn_tl12_samples": 0, "warn_tl5_samples": 0, "warn_tl0_samples": 0, "warn_core85_samples": 0, "warn_core88_samples": 0, "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0,
                 }), encoding="utf-8")
             res_ok = dgg.verify_guard_thermal_ready(
                 g, max_wait_s=10.0, require_recovery=True,
