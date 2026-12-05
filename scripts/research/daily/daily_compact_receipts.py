@@ -308,10 +308,163 @@ def project(request, thread, records, remaining_bytes, *, insert_at):
 # _bounded_blocks(). Keep source, clock, authority, privacy and web limitations.
 OPTIONAL = ('uaea.runtime_facts.model', 'uaea.runtime_facts.interaction',
             'uaea.runtime_facts.capabilities', 'uaea.runtime_facts.execution')
+VOLATILE_TAIL_KEYS = (
+    'uaea.semantic_interpretations',
+    'uaea.retained_user_requests',
+    'uaea.recovery_sources',
+)
 
 
-def project_with_priority(request, thread, records, *, host_limit, host_bytes, current_index, optional_slots):
-    """Within the same Host cap, replace optional copies only for a full receipt."""
+def _extract_ext_body(item, tag):
+    parts = item.get('content') or []
+    if len(parts) != 1 or not isinstance(parts[0], dict):
+        return None
+    text = parts[0].get('text')
+    if not isinstance(text, str):
+        return None
+    s = text.strip()
+    open_t, close_t = f'<{tag}>', f'</{tag}>'
+    if not (s.startswith(open_t) and s.endswith(close_t)):
+        return None
+    return s[len(open_t):-len(close_t)].strip()
+
+
+def _reclaim_volatile_tail(full_input, current_index, original, tail_slots, required):
+    """Reclaim bytes from Host-injected volatile tail blocks BEFORE trimming static head blocks."""
+    reclaimed = 0
+    trims = []
+    removed_positions = []
+    if not tail_slots or required <= 0:
+        return reclaimed, trims, removed_positions
+
+    def _slot_idx(orig_pos):
+        return orig_pos + (1 if orig_pos >= current_index else 0)
+
+    def _validated(key):
+        if key not in tail_slots:
+            return None
+        pos, rendered = tail_slots[key]
+        if (not 0 <= pos < len(original) or rendered.get('role') != 'user'
+                or original[pos] != rendered):
+            raise ValueError('COMPACT_RECOVERY_TAIL_SLOT_CONFLICT')
+        return pos, rendered
+
+    def _replace_item(orig_pos, tag, payload):
+        idx = _slot_idx(orig_pos)
+        old_item = full_input[idx]
+        old_sz = _wire_size(old_item)
+        new_item = deepcopy(old_item)
+        new_item['content'] = [{'type': 'input_text', 'text': f'<{tag}>\n' + json.dumps(payload, ensure_ascii=False) + f'\n</{tag}>'}]
+        new_sz = _wire_size(new_item)
+        delta = old_sz - new_sz
+        if delta > 0:
+            full_input[idx] = new_item
+            return delta
+        return 0
+
+    # 1. semantic_interpretations.background
+    slot = _validated('uaea.semantic_interpretations')
+    if slot is not None and reclaimed < required:
+        pos, rendered = slot
+        tag = 'external_uaea.semantic_interpretations'
+        payload = _loads(_extract_ext_body(rendered, tag) or '')
+        if isinstance(payload, dict) and 'background' in payload:
+            payload = deepcopy(payload)
+            payload.pop('background')
+            payload['background_omitted_for_budget'] = True
+            freed = _replace_item(pos, tag, payload)
+            if freed > 0:
+                reclaimed += freed
+                trims.append('uaea.semantic_interpretations.background')
+
+    # 2. retained_user_requests older entries (keep latest)
+    slot = _validated('uaea.retained_user_requests')
+    if slot is not None and reclaimed < required:
+        pos, rendered = slot
+        tag = 'external_uaea.retained_user_requests'
+        payload = _loads(_extract_ext_body(rendered, tag) or '')
+        if isinstance(payload, dict) and isinstance(payload.get('requests'), list):
+            payload = deepcopy(payload)
+            reqs = payload['requests']
+            dropped = 0
+            while len(reqs) > 2 and reclaimed < required:
+                reqs.pop(2)
+                dropped += 1
+                payload['omitted_count'] = int(payload.get('omitted_count', 0)) + 1
+                payload['trimmed_for_budget'] = True
+                freed = _replace_item(pos, tag, payload)
+                reclaimed += freed
+            if len(reqs) == 2 and reclaimed < required:
+                reqs.pop(-1)
+                dropped += 1
+                payload['omitted_count'] = int(payload.get('omitted_count', 0)) + 1
+                payload['trimmed_for_budget'] = True
+                freed = _replace_item(pos, tag, payload)
+                reclaimed += freed
+            if dropped:
+                trims.append(f'uaea.retained_user_requests.requests:{dropped}')
+
+    # 3. recovery_sources excerpt shortening (1200->600->300->120->0), then older entries (keep newest 1)
+    slot = _validated('uaea.recovery_sources')
+    if slot is not None and reclaimed < required:
+        pos, rendered = slot
+        tag = 'external_uaea.recovery_sources'
+        payload = _loads(_extract_ext_body(rendered, tag) or '')
+        src_list = (
+            payload if isinstance(payload, list)
+            else (payload.get('sources') if isinstance(payload, dict) and isinstance(payload.get('sources'), list) else None)
+        )
+        if isinstance(src_list, list):
+            payload = deepcopy(payload)
+            src_list = payload if isinstance(payload, list) else payload['sources']
+            for lim in (1200, 600, 300, 120, 0):
+                if reclaimed >= required:
+                    break
+                changed = False
+                for src in src_list:
+                    if isinstance(src, dict) and isinstance(src.get('text'), str) and len(src['text']) > lim:
+                        src['text'] = src['text'][:lim]
+                        if 'text_sha256' in src:
+                            src['text_sha256'] = hashlib.sha256(src['text'].encode()).hexdigest()
+                        if 'supplied_chars' in src:
+                            src['supplied_chars'] = len(src['text'])
+                        if 'start_char' in src and 'extracted_text_chars' in src:
+                            end = src['start_char'] + len(src['text'])
+                            total = src['extracted_text_chars']
+                            src.update(end_char=end, has_more=end < total,
+                                       next_start_char=end if end < total else None)
+                        src['truncated_for_budget'] = True
+                        src['excerpt_omitted_for_budget'] = not bool(src['text'])
+                        changed = True
+                if changed:
+                    freed = _replace_item(pos, tag, payload)
+                    if freed > 0:
+                        reclaimed += freed
+                        trims.append(f'uaea.recovery_sources.text:{lim}')
+            if reclaimed < required and len(src_list) > 1:
+                dropped_src = 0
+                while len(src_list) > 1 and reclaimed < required:
+                    src_list.pop()
+                    dropped_src += 1
+                    freed = _replace_item(pos, tag, payload)
+                    reclaimed += freed
+                if dropped_src:
+                    trims.append(f'uaea.recovery_sources.entries:{dropped_src}')
+
+    # 4. Drop non-authoritative semantic_interpretations whole block before touching static head
+    slot = _validated('uaea.semantic_interpretations')
+    if slot is not None and reclaimed < required:
+        pos, _ = slot
+        idx = _slot_idx(pos)
+        reclaimed += _wire_size(full_input[idx])
+        removed_positions.append(pos)
+        trims.append('uaea.semantic_interpretations')
+
+    return reclaimed, trims, removed_positions
+
+
+def project_with_priority(request, thread, records, *, host_limit, host_bytes, current_index, optional_slots, tail_slots=None):
+    """Within the same Host cap, trim volatile tail blocks FIRST and optional static head copies ONLY as last resort."""
     available = host_limit - host_bytes
     if available < 0:
         raise ValueError('COMPACT_HOST_BUDGET_INVALID')
@@ -324,27 +477,38 @@ def project_with_priority(request, thread, records, *, host_limit, host_bytes, c
         full_report = project(full, thread, records, MAX_BYTES, insert_at=current_index)
         if not full_report['omitted'] and not full_report['shortened']:
             required = full_report['added_bytes'] - available
-            options = []
-            for key in OPTIONAL:
-                if key not in optional_slots:
-                    continue
-                pos, rendered = optional_slots[key]
-                if (not 0 <= pos < len(original) or rendered.get('role') != 'developer'
-                        or original[pos] != rendered):
-                    raise ValueError('COMPACT_RECOVERY_OPTIONAL_SLOT_CONFLICT')
-                options.append((pos, key, len(json.dumps(rendered, ensure_ascii=False).encode()) + 2))
-            # Minimize removed messages. For ties keep the Host bridge's omission order.
-            selection = next((group for size in range(1, len(options)+1)
-                              for group in combinations(options, size)
-                              if sum(entry[2] for entry in group) >= required), ())
-            if selection:
+            tail_freed, tail_trims, tail_removed_pos = _reclaim_volatile_tail(
+                full['input'], current_index, original, tail_slots, required
+            )
+            remaining_required = max(0, required - tail_freed)
+            selection = ()
+            if remaining_required > 0:
+                options = []
+                for key in OPTIONAL:
+                    if key not in optional_slots:
+                        continue
+                    pos, rendered = optional_slots[key]
+                    if (not 0 <= pos < len(original) or rendered.get('role') != 'developer'
+                            or original[pos] != rendered):
+                        raise ValueError('COMPACT_RECOVERY_OPTIONAL_SLOT_CONFLICT')
+                    options.append((pos, key, len(json.dumps(rendered, ensure_ascii=False).encode()) + 2))
+                # Minimize removed messages. For ties keep the Host bridge's omission order.
+                selection = next((group for size in range(1, len(options)+1)
+                                  for group in combinations(options, size)
+                                  if sum(entry[2] for entry in group) >= remaining_required), ())
+            total_freed = tail_freed + sum(entry[2] for entry in selection)
+            if total_freed >= required and (tail_trims or selection):
                 # 'full' already contains the added item at current_index.
-                for pos, _, _ in sorted(selection, reverse=True):
+                del_positions = sorted(list(tail_removed_pos) + [pos for pos, _, _ in selection], reverse=True)
+                for pos in del_positions:
                     del full['input'][pos + (pos >= current_index)]
-                freed = sum(entry[2] for entry in selection)
                 report = full_report
-                report.update(omitted_explanations=[entry[1] for entry in selection], reclaimed_bytes=freed,
-                              prior_host_bytes=host_bytes, byte_limit=min(MAX_BYTES, available+freed))
+                report.update(
+                    omitted_explanations=list(tail_trims) + [entry[1] for entry in selection],
+                    reclaimed_bytes=total_freed,
+                    prior_host_bytes=host_bytes,
+                    byte_limit=min(MAX_BYTES, available + total_freed),
+                )
                 initial = full
     report['final_recovery_bytes'] = host_bytes - report['reclaimed_bytes'] + report['added_bytes']
     if report['final_recovery_bytes'] > host_limit:

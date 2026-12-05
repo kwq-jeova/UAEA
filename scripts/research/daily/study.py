@@ -290,10 +290,16 @@ class Capture(daily_host.Original):
       index=source["current_goal_index"]-labels.index("uaea.goal_hypotheses")+labels.index(key)
       if proof["current_renderer_item_removed"] and source["current_goal_index"]<index:index-=1
       slots[key]=(index,self._render_blocks({key:host[key]})[0])
+    tail_slots={}
+    for key in daily_compact_receipts.VOLATILE_TAIL_KEYS:
+     if key in host:
+      index=source["current_goal_index"]-labels.index("uaea.goal_hypotheses")+labels.index(key)
+      if proof["current_renderer_item_removed"] and source["current_goal_index"]<index:index-=1
+      tail_slots[key]=(index,self._render_blocks({key:host[key]})[0])
     _pre_compact_ids={id(_it) for _it in q.get("input",[])}
     compact_recovery_report=daily_compact_receipts.project_with_priority(
        q,runtime_ctx["thread_id"],self.compacted_receipts,host_limit=self.max_recovery_bytes,
-       host_bytes=_size,current_index=pos,optional_slots=slots)
+       host_bytes=_size,current_index=pos,optional_slots=slots,tail_slots=tail_slots)
     for _it in q.get("input",[]):
      if id(_it) not in _pre_compact_ids:
       host_injected_external_obj_ids.add(id(_it))

@@ -1547,7 +1547,7 @@ class RouteB462DenominatorAndBoltCoTMediumTests(unittest.TestCase):
                     }
                     out_normal, _ = cap._restore(req_normal, compact=False)
                     self.assertEqual(out_normal["chat_template_kwargs"], {"enable_thinking": True, "medium_effort": True})
-                    self.assertEqual(out_normal["max_output_tokens"], 6144)
+                    self.assertEqual(out_normal["max_output_tokens"], 12288)
                     self.assertEqual(out_normal["temperature"], 0.6)
                     self.assertEqual(cap.last_goal_telemetry["effective_wire_arm"], "off")
 
@@ -1564,7 +1564,7 @@ class RouteB462DenominatorAndBoltCoTMediumTests(unittest.TestCase):
                     }
                     out_tool, _ = cap._restore(req_tool, compact=False)
                     self.assertEqual(out_tool["chat_template_kwargs"], {"enable_thinking": True, "medium_effort": True})
-                    self.assertEqual(out_tool["max_output_tokens"], 6144)
+                    self.assertEqual(out_tool["max_output_tokens"], 12288)
                     self.assertEqual(cap.last_goal_telemetry["effective_wire_arm"], "off")
 
                     # Path 3: Native compaction request (compact=True)

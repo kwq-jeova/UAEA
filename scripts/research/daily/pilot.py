@@ -251,6 +251,15 @@ def run_profile(a, home):
    explanation="上一轮输出出现重复空洞片段或未执行的工具空白间隙，未证实实质性交付。"
   elif previous_class=="external_interrupt":
    explanation="上一轮由操作员手动中断，未交付最终答复；已完成压缩与工具回执已封存保留。"
+  elif previous_class=="task_incomplete" and (
+      previous_reason in ("task_incomplete","upstream_incomplete")
+      or (attempt_result.get("delivery_validation") or {}).get("reason")=="upstream_incomplete"):
+   inc_reason=(attempt_result.get("delivery_validation") or {}).get("upstream_incomplete_reason") or "incomplete"
+   partials=(attempt_result.get("delivery_validation") or {}).get("partial_answers") or []
+   partial_note=(f"（已截断保留 {len(partials[0])} 字局部草稿，未交付且未推进 latest）"
+                 if partials and isinstance(partials[0],str) else "（未交付且未推进 latest）")
+   explanation=(f"上一轮（{attempt_dir.name}）因上游输出达到上限/未完成（{inc_reason}）而截断{partial_note}；"
+                f"证据已保留于 {attempt_dir}。")
   elif previous_reason=="hard_time_limit":
    explanation="上一轮达到单轮总时长上限，未交付最终答复。"
   else:
@@ -454,7 +463,14 @@ def run_profile(a, home):
     if interrupt.exit_requested:return
     if post_turn_res is not None and post_turn_res.get("ok") is not True:
      raise RuntimeError("Post-turn guard gate failed; evidence retained at "+str(out))
-    if (result.get("reason") in ("REQUEST_BUDGET_NO_RETRY","hard_time_limit",TEXT_ONLY,STAGE,DEGENERATE,PREAMBLE,OUTAGE) or result.get("classification") in ("external_interrupt",OUTAGE_CLASS)) and resume.get("resume_eligible") is True:
+    _is_task_incomplete_review=(
+        result.get("classification")=="task_incomplete"
+        and (
+            result.get("reason") in ("task_incomplete","upstream_incomplete")
+            or (result.get("delivery_validation") or {}).get("reason")=="upstream_incomplete"
+        )
+    )
+    if (result.get("reason") in ("REQUEST_BUDGET_NO_RETRY","hard_time_limit",TEXT_ONLY,STAGE,DEGENERATE,PREAMBLE,OUTAGE) or result.get("classification") in ("external_interrupt",OUTAGE_CLASS) or _is_task_incomplete_review) and resume.get("resume_eligible") is True:
      stopped_source=review_stopped_turn()
      return
     raise RuntimeError("Turn requires review; evidence retained at "+str(out))

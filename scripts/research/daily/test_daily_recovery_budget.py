@@ -399,5 +399,90 @@ class RecoveryBudgetTests(unittest.TestCase):
         self.assertLessEqual(limits["soft_seconds"], limits["hard_seconds"])
 
 
+    def test_pilot_handles_sealed_task_incomplete_max_output_tokens_without_crash(self):
+        import io
+        import sys
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import pilot
+        import study
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "cpu-profiles" / "inc_max_out"
+            runs = home / "runs"
+            prior_dir = runs / "turn-prior-complete"
+            prior_dir.mkdir(parents=True, exist_ok=True)
+            old_latest = {
+                "checkpoint": str(prior_dir),
+                "thread": "t-inc",
+                "state_recoverable": True,
+                "delivery_complete": True,
+            }
+            (home / "latest.json").write_text(json.dumps(old_latest, ensure_ascii=False), encoding="utf-8")
+            calls = []
+
+            def fake_run_from(source, out, text, guard, mode=None, *, terminal_web=False, session_web=None, on_finalizing=None):
+                calls.append((source, text))
+                out.mkdir(parents=True, exist_ok=True)
+                study.dump(out / "web-access-policy.json", {"enabled": False, "basis": "offline", "session_web_grant": None, "tool_names": ["read_section"]})
+                result = {
+                    "thread": "t-inc",
+                    "turn": "u-inc-1",
+                    "terminal": "completed",
+                    "classification": "task_incomplete",
+                    "answers": [],
+                    "new_calls": [],
+                    "delivery_validation": {
+                        "terminal_confirmed": True,
+                        "native_status": "completed",
+                        "delivery_complete": False,
+                        "answers": [],
+                        "reason": "upstream_incomplete",
+                        "upstream_request_id": "req-inc-1",
+                        "upstream_status": "incomplete",
+                        "upstream_incomplete_reason": "max_output_tokens",
+                        "partial_answers": ["截断前的部分金融数学推导草稿"],
+                    },
+                }
+                study.dump(out / "result.json", result)
+                study.dump(out / "resume-manifest.json", {"terminal_confirmed": True, "resume_eligible": True, "stop_reason": "task_incomplete", "historical_call_cache_complete": True})
+                return result
+
+            stdout = io.StringIO()
+            with (patch.object(pilot, "B", root),
+                  patch.object(pilot, "owned_guard", lambda g: None),
+                  patch.object(pilot, "auto_guard", lambda: root / "guard"),
+                  patch.object(pilot, "inspect_checkpoint", lambda p: {}),
+                  patch.object(pilot, "verify_native_origin", lambda p: None),
+                  patch.object(pilot, "previous", lambda h, i: prior_dir),
+                  patch.object(pilot, "calendar_notice", lambda o, r: None),
+                  patch.object(pilot, "reviewed_budget_source", side_effect=lambda h, i: Path(json.loads((h / "needs-review.json").read_text())["attempt"])),
+                  patch.object(pilot.study, "run_from", side_effect=fake_run_from),
+                  patch.object(sys, "argv", ["pilot.py", "--profile", "inc_max_out", "--cpu-fixture"]),
+                  patch.object(sys, "stdin", io.StringIO("请输出超长金融数学推导\n/quit\n")),
+                  patch.object(sys, "stdout", stdout)):
+                pilot.main()
+
+            self.assertEqual(len(calls), 1)
+            out_text = stdout.getvalue()
+            self.assertIn("max_output_tokens", out_text)
+            self.assertIn("未交付且未推进 latest", out_text)
+            # Fail-closed artifacts preserved: needs-review.json written, delivery_complete=False, advance_allowed=False, old latest.json untouched!
+            self.assertTrue((home / "needs-review.json").is_file())
+            nr = json.loads((home / "needs-review.json").read_text(encoding="utf-8"))
+            self.assertFalse(nr["delivery_complete"])
+            self.assertFalse(nr["advance_allowed"])
+            self.assertEqual(nr["classification"], "task_incomplete")
+            self.assertEqual(nr["stop_reason"], "task_incomplete")
+            attempt_dir = Path(nr["attempt"])
+            eo = json.loads((attempt_dir / "entry-outcome.json").read_text(encoding="utf-8"))
+            self.assertFalse(eo["delivery_complete"])
+            self.assertFalse(eo["advance_allowed"])
+            self.assertEqual(eo["classification"], "task_incomplete")
+            # Old latest.json MUST remain untouched (never advanced on truncated output)!
+            self.assertEqual(json.loads((home / "latest.json").read_text(encoding="utf-8")), old_latest)
+
 if __name__ == "__main__":
     unittest.main()

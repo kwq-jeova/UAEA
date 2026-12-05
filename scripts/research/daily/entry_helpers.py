@@ -484,7 +484,15 @@ def reviewed_budget_source(home, inspect):
                 raise ValueError("Invalid completed parent of budget stop")
             break
         node_res = read(node / "result.json")
-        if node_res.get("reason") in (REASON, STAGE, DEGENERATE, PREAMBLE) or (node_res.get("reason") == OUTAGE and node_res.get("terminal") == "completed"):
+        is_upstream_incomplete = (
+            node_res.get("classification") == "task_incomplete"
+            and node_res.get("terminal") == "completed"
+            and (
+                node_res.get("reason") in ("task_incomplete", "upstream_incomplete")
+                or (node_res.get("delivery_validation") or {}).get("reason") == "upstream_incomplete"
+            )
+        )
+        if node_res.get("reason") in (REASON, STAGE, DEGENERATE, PREAMBLE) or (node_res.get("reason") == OUTAGE and node_res.get("terminal") == "completed") or is_upstream_incomplete:
             verify_text_only_source(node, thread)
         else:
             _verify_request_stop(node, thread)

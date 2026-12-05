@@ -328,11 +328,20 @@ def verify_text_only_source(node,thread):
     def read(name):return json.loads((node/name).read_text())
     result=read("result.json");outcome=read("entry-outcome.json")
     reason=result.get("reason")
+    recorded_dv=result.get("delivery_validation") or {}
+    is_upstream_incomplete=(
+        result.get("classification")=="task_incomplete"
+        and recorded_dv.get("reason")=="upstream_incomplete"
+        and recorded_dv.get("upstream_status")=="incomplete"
+        and reason in (None,"task_incomplete","upstream_incomplete")
+    )
     classification="stage_answer" if reason==STAGE else (OUTAGE_CLASS if reason==OUTAGE else "task_incomplete")
-    if (reason not in (STAGE,REASON,DEGENERATE,PREAMBLE,OUTAGE) or result["classification"]!=classification or result.get("terminal")!="completed"
+    expected_stop_reasons=("task_incomplete","upstream_incomplete") if is_upstream_incomplete else (reason,)
+    if ((not is_upstream_incomplete and reason not in (STAGE,REASON,DEGENERATE,PREAMBLE,OUTAGE))
+            or result["classification"]!=classification or result.get("terminal")!="completed"
             or result.get("answers")!=[] or outcome.get("entry_error")
             or outcome.get("advance_allowed") is not False or outcome.get("delivery_complete") is not False
-            or outcome.get("state_recoverable") is not True or outcome.get("stop_reason")!=reason
+            or outcome.get("state_recoverable") is not True or outcome.get("stop_reason") not in expected_stop_reasons
             or read("resume-manifest.json").get("stop_reason")!=classification):
         raise ValueError("Unexpected text-only delivery status")
     events=rows(node/"app-server-events.jsonl")
@@ -350,8 +359,9 @@ def verify_text_only_source(node,thread):
     upstream=UpstreamDelivery()
     for line in (node/"streams"/rid/"upstream.sse").read_bytes().splitlines():
         if line.startswith(b"data: {"):upstream.observe(rid,json.loads(line[6:]))
-    joined=classified_delivery(node,upstream.classify(native,rid),recorded["final_only_attempt"])
-    if joined!=recorded or joined.get("reason")!=reason:
+    joined=classified_delivery(node,upstream.classify(native,rid),recorded.get("final_only_attempt"))
+    expected_dv_reason="upstream_incomplete" if is_upstream_incomplete else reason
+    if joined!=recorded or joined.get("reason")!=expected_dv_reason:
         raise ValueError("Unverified text-only final/turn identity")
     receipts=node/"host-rpc-results.jsonl"
     if any("result" not in c for c in build_call_cache(events,rows(receipts) if receipts.exists() else []).values()):

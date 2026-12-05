@@ -1083,7 +1083,7 @@ def project_request_cf3(
                 break
         if final_host_bytes <= host_byte_limit:
             return
-        # Tier 4: Host-injected external_uaea.recovery_sources excerpt cap ONLY
+        # Tier 4a: Host-injected external_uaea.recovery_sources excerpt cap ONLY (supports both real list and dict forms)
         for it in host_external_items:
             if _item_tag(it) == "external_uaea.recovery_sources":
                 body = _extract_envelope_body(_item_text(it), "external_uaea.recovery_sources")
@@ -1091,12 +1091,24 @@ def project_request_cf3(
                     sources = json.loads(body)
                 except Exception:
                     sources = None
-                if isinstance(sources, dict) and isinstance(sources.get("sources"), list):
+                src_list = (
+                    sources if isinstance(sources, list)
+                    else (sources.get("sources") if isinstance(sources, dict) and isinstance(sources.get("sources"), list) else None)
+                )
+                if isinstance(src_list, list):
                     for lim in (1200, 600, 300, 120, 0):
                         changed = False
-                        for src in sources["sources"]:
+                        for src in src_list:
                             if isinstance(src, dict) and isinstance(src.get("text"), str) and len(src["text"]) > lim:
                                 src["text"] = src["text"][:lim]
+                                if "text_sha256" in src:
+                                    src["text_sha256"] = hashlib.sha256(src["text"].encode("utf-8")).hexdigest()
+                                if "supplied_chars" in src:
+                                    src["supplied_chars"] = len(src["text"])
+                                if "start_char" in src and "extracted_text_chars" in src:
+                                    end = src["start_char"] + len(src["text"])
+                                    total = src["extracted_text_chars"]
+                                    src.update(end_char=end, has_more=end < total, next_start_char=end if end < total else None)
                                 src["truncated_for_budget"] = True
                                 src["excerpt_omitted_for_budget"] = not bool(src["text"])
                                 changed = True
@@ -1107,6 +1119,30 @@ def project_request_cf3(
                             final_host_bytes = measure_host_recovery_wire_bytes(items, host_item_obj_ids=host_obj_ids)
                             if final_host_bytes <= host_byte_limit:
                                 break
+                    # Tier 4b-1: drop older Host-injected recovery_sources entries (keeping newest 1) BEFORE static head
+                    if final_host_bytes > host_byte_limit and len(src_list) > 1:
+                        dropped_src = 0
+                        while len(src_list) > 1 and final_host_bytes > host_byte_limit:
+                            src_list.pop()
+                            dropped_src += 1
+                            it["content"] = [{"type": "input_text", "text": "<external_uaea.recovery_sources>\n" + json.dumps(sources, ensure_ascii=False) + "\n</external_uaea.recovery_sources>"}]
+                            items, mutable_keys_emitted, placement, host_obj_ids = _assemble(ordered_static)
+                            final_host_bytes = measure_host_recovery_wire_bytes(items, host_item_obj_ids=host_obj_ids)
+                        if dropped_src:
+                            budget_trimmed_keys.append(f"uaea.recovery_sources.entries:{dropped_src}")
+                break
+        if final_host_bytes <= host_byte_limit:
+            return
+        # Tier 4b-2: drop Host-injected external_uaea.semantic_interpretations whole block ONLY (never user quotes)
+        # BEFORE touching any Token-0 static head <uaea.*> block.
+        for it in list(host_external_items):
+            if _item_tag(it) == "external_uaea.semantic_interpretations":
+                host_external_items.remove(it)
+                host_external_obj_ids.discard(id(it))
+                base_items[:] = [b for b in base_items if id(b) != id(it)]
+                budget_trimmed_keys.append("uaea.semantic_interpretations")
+                items, mutable_keys_emitted, placement, host_obj_ids = _assemble(ordered_static)
+                final_host_bytes = measure_host_recovery_wire_bytes(items, host_item_obj_ids=host_obj_ids)
                 break
 
     if host_byte_limit is not None and final_host_bytes > host_byte_limit:

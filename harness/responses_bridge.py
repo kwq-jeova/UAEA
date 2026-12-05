@@ -429,7 +429,15 @@ class ProviderHistoryBridge:
         if size() > self.max_recovery_bytes and "uaea.recovery_sources" in blocks:
             for limit in (160, 0):
                 sources = json.loads(blocks["uaea.recovery_sources"]["value"])
-                for source in sources:
+                src_list = (
+                    sources if isinstance(sources, list)
+                    else (sources.get("sources") if isinstance(sources, dict) and isinstance(sources.get("sources"), list) else None)
+                )
+                if not isinstance(src_list, list):
+                    break
+                for source in src_list:
+                    if not isinstance(source, dict):
+                        continue
                     text = source.get("text", "")
                     source["text"] = text[:limit]
                     source["text_sha256"] = hashlib.sha256(source["text"].encode()).hexdigest()
@@ -446,6 +454,25 @@ class ProviderHistoryBridge:
                 omitted.append("uaea.recovery_sources.text:"+str(limit))
                 if size() <= self.max_recovery_bytes:
                     break
+        # Tier 4b: trim remaining volatile tail blocks BEFORE touching Token-0 static head runtime_facts
+        # so prefix-cache stability is preserved under high web-tool recovery load.
+        if size() > self.max_recovery_bytes and "uaea.recovery_sources" in blocks:
+            sources = json.loads(blocks["uaea.recovery_sources"]["value"])
+            src_list = (
+                sources if isinstance(sources, list)
+                else (sources.get("sources") if isinstance(sources, dict) and isinstance(sources.get("sources"), list) else None)
+            )
+            if isinstance(src_list, list) and len(src_list) > 1:
+                dropped_entries = 0
+                while len(src_list) > 1 and size() > self.max_recovery_bytes:
+                    src_list.pop()
+                    dropped_entries += 1
+                    blocks["uaea.recovery_sources"]["value"] = json.dumps(sources, ensure_ascii=False)
+                if dropped_entries:
+                    omitted.append("uaea.recovery_sources.entries:" + str(dropped_entries))
+        if size() > self.max_recovery_bytes and "uaea.semantic_interpretations" in blocks:
+            blocks.pop("uaea.semantic_interpretations")
+            omitted.append("uaea.semantic_interpretations")
         # Tier 5: explanatory runtime_facts blocks are last-resort fallback only,
         # so historical accumulators never crowd out execution contracts under 24 KB.
         if size() > self.max_recovery_bytes:

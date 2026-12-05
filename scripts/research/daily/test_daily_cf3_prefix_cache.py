@@ -64,6 +64,9 @@ from research.goal_view_condition import _wire_digest, verify_captured_turn  # n
 S09_RUNS = Path(
     "/home/wqkan_wsl/uaea-n1x/research-records/m4-human-ready-20261119-v1/real-user/step1a_s09/runs"
 )
+S10_TURN1 = Path(
+    "/home/wqkan_wsl/uaea-n1x/research-records/m4-human-ready-20261119-v1/real-user/step1a_s10/runs/turn-20261205T162234-0f81f314"
+)
 STAGE_D_TURN3 = Path(
     "/home/wqkan_wsl/uaea-n1x/research-records/prefix-cache-align-trial-20261204/"
     "test_d_compaction/session_20261204T075940Z/runs/turn-03-D3_continue_or_compact"
@@ -954,50 +957,13 @@ class TestCF3ProductionWiring(unittest.TestCase):
             upstream.server_close()
 
     def test_blocker_2_near_24kb_recovery_budget_trim_inherited_and_enforced_via_http(self) -> None:
-        """Audit Blocker #2 repro via formal HTTP entry:
-        Construct a near-24,000 B Host recovery snapshot where `daily_compact_receipts` trims
-        `uaea.runtime_facts.model` to stay <= 24,000 B -> assert:
-          1. `compact-receipt-audit.jsonl` records `uaea.runtime_facts.model` trimmed;
-          2. `uaea.runtime_facts.model` is ABSENT from the FINAL sent HTTP request;
-          3. Final outbound Host/recovery JSON wire bytes <= 24,000 B."""
-        blocks = _make_runtime_blocks(user_text="Analyze compact recovery evidence.")
-        # Add realistic optional Tier-5 explanatory blocks + large retained recovery sources near 24,000 B
-        blocks["uaea.runtime_facts.model"] = {
-            "kind": "application",
-            "value": json.dumps({"model": "nemotron-bolt-n1x", "notes": "M" * 650}, ensure_ascii=False),
-        }
-        blocks["uaea.runtime_facts.web_limits"] = {
-            "kind": "application",
-            "value": json.dumps({"limit": 10, "notes": "W" * 900}, ensure_ascii=False),
-        }
-        blocks["uaea.runtime_facts.capabilities"] = {
-            "kind": "application",
-            "value": json.dumps({"caps": ["read_section"], "notes": "C" * 900}, ensure_ascii=False),
-        }
-        blocks["uaea.runtime_facts.interaction"] = {
-            "kind": "application",
-            "value": json.dumps({"mode": "cli", "notes": "I" * 900}, ensure_ascii=False),
-        }
-        blocks["uaea.runtime_facts.execution"] = {
-            "kind": "application",
-            "value": json.dumps({"contract": "shared", "notes": "E" * 900}, ensure_ascii=False),
-        }
-        # Fill recovery_sources so base Host blocks sit right around ~23,600 B (leaving <400 B headroom)
-        # so adding a ~750 B compacted tool receipt forces daily_compact_receipts to trim uaea.runtime_facts.model!
-        blocks["uaea.recovery_sources"] = {
-            "kind": "untrusted",
-            "value": json.dumps({"sources": [{"id": "src-1", "text": "X" * 16200}]}, ensure_ascii=False),
-        }
-        # Tune exact size so _render_blocks(blocks) sits in [23500, 23800] B
-        base_size = len(json.dumps(ProviderHistoryBridge._render_blocks(blocks), ensure_ascii=False).encode("utf-8"))
-        delta = 23650 - base_size
-        blocks["uaea.recovery_sources"]["value"] = json.dumps(
-            {"sources": [{"id": "src-1", "text": "X" * (16200 + delta)}]}, ensure_ascii=False
-        )
-        tuned_size = len(json.dumps(ProviderHistoryBridge._render_blocks(blocks), ensure_ascii=False).encode("utf-8"))
-        self.assertGreaterEqual(tuned_size, 23500)
-        self.assertLessEqual(tuned_size, 23850)
-
+        """Audit Blocker #2 + Issue A tail-first priority repro via formal HTTP entry:
+        (a) When volatile tail (`uaea.recovery_sources` excerpt) is trimmable near 24,000 B,
+            volatile tail trims FIRST while Token-0 static head `uaea.runtime_facts.model` SURVIVES,
+            `compact-receipt-audit.jsonl` records the tail trim transparently, and final bytes <= 24,000 B;
+        (b) When volatile tail is already exhausted (no trimmable tail bytes left), `daily_compact_receipts`
+            trims `uaea.runtime_facts.model` cleanly as last resort, CF3 inherits it (never re-injects it),
+            and final outbound Host/recovery JSON wire bytes <= 24,000 B."""
         fact = {
             "thread_id": "thr-cf3-test",
             "call_id": "call_compact_web_1",
@@ -1019,9 +985,30 @@ class TestCF3ProductionWiring(unittest.TestCase):
         upstream, received_bodies = _start_recording_upstream()
         try:
             upstream_url = f"http://127.0.0.1:{upstream.server_address[1]}"
+
+            # --- Subtest (a): volatile tail trims FIRST; static head uaea.runtime_facts.model SURVIVES! ---
+            blocks_tail = _make_runtime_blocks(user_text="Analyze compact recovery evidence.")
+            blocks_tail["uaea.runtime_facts.model"] = {
+                "kind": "application",
+                "value": json.dumps({"model": "nemotron-bolt-n1x", "notes": "M" * 650}, ensure_ascii=False),
+            }
+            blocks_tail["uaea.runtime_facts.web_limits"] = {
+                "kind": "application",
+                "value": json.dumps({"limit": 10, "notes": "W" * 900}, ensure_ascii=False),
+            }
+            blocks_tail["uaea.recovery_sources"] = {
+                "kind": "untrusted",
+                "value": json.dumps([{"id": "src-1", "text": "X" * 16200}], ensure_ascii=False),
+            }
+            base_sz_a = len(json.dumps(ProviderHistoryBridge._render_blocks(blocks_tail), ensure_ascii=False).encode("utf-8"))
+            delta_a = 23650 - base_sz_a
+            blocks_tail["uaea.recovery_sources"]["value"] = json.dumps(
+                [{"id": "src-1", "text": "X" * (16200 + delta_a)}], ensure_ascii=False
+            )
+
             with tempfile.TemporaryDirectory() as td:
-                out = Path(td) / "runs" / "turn-budget"
-                cap = _make_capture(out, upstream_url=upstream_url, arm="off", blocks=blocks)
+                out = Path(td) / "runs" / "turn-budget-tail-first"
+                cap = _make_capture(out, upstream_url=upstream_url, arm="off", blocks=blocks_tail)
                 cap.compacted_receipts = compacted_receipts
                 cap.start()
                 try:
@@ -1041,16 +1028,91 @@ class TestCF3ProductionWiring(unittest.TestCase):
                 finally:
                     cap.close()
 
-                # 1. Verify compact-receipt-audit.jsonl recorded uaea.runtime_facts.model trimmed and final bytes <= 24000
+                cra_a = json.loads((out / "compact-receipt-audit.jsonl").read_text(encoding="utf-8").splitlines()[0])
+                self.assertTrue(
+                    any(k.startswith("uaea.recovery_sources.text:") for k in cra_a["omitted_explanations"]),
+                    f"Expected volatile recovery_sources trim first, got {cra_a['omitted_explanations']}",
+                )
+                self.assertNotIn("uaea.runtime_facts.model", cra_a["omitted_explanations"])
+                self.assertLessEqual(cra_a["final_recovery_bytes"], 24000)
+
+                sent_a = json.loads(received_bodies[-1].decode("utf-8"))
+                sent_text_a = "\n".join(cf3._item_text(it) for it in sent_a["input"] if it.get("type", "message") == "message")
+                self.assertIn("<uaea.runtime_facts.model>", sent_text_a, "Static head uaea.runtime_facts.model MUST survive when volatile tail covers budget!")
+                self.assertIn("<uaea.runtime_facts.web_limits>", sent_text_a)
+                self.assertIn("uaea.compacted_receipts.v1", sent_text_a)
+                actual_host_a = cf3.measure_host_recovery_wire_bytes(sent_a["input"])
+                self.assertLessEqual(actual_host_a, 24000)
+                proof_a = json.loads((out / "projection-proof-1.json").read_text(encoding="utf-8"))
+                self.assertIn("uaea.runtime_facts.model", proof_a["cf3_projection"]["static_head_keys"])
+                self.assertIn("uaea.runtime_facts.web_limits", proof_a["cf3_projection"]["static_head_keys"])
+
+            # --- Subtest (b): volatile tail EXHAUSTED -> uaea.runtime_facts.model trims cleanly as LAST RESORT & CF3 inherits it! ---
+            blocks_last = _make_runtime_blocks(user_text="Analyze compact recovery evidence.")
+            blocks_last["uaea.runtime_facts.model"] = {
+                "kind": "application",
+                "value": json.dumps({"model": "nemotron-bolt-n1x", "notes": "M" * 650}, ensure_ascii=False),
+            }
+            blocks_last["uaea.runtime_facts.web_limits"] = {
+                "kind": "application",
+                "value": json.dumps({"limit": 10, "notes": "W" * 900}, ensure_ascii=False),
+            }
+            blocks_last["uaea.runtime_facts.capabilities"] = {
+                "kind": "application",
+                "value": json.dumps({"caps": ["read_section"], "notes": "C" * 900}, ensure_ascii=False),
+            }
+            blocks_last["uaea.runtime_facts.interaction"] = {
+                "kind": "application",
+                "value": json.dumps({"mode": "cli", "notes": "I" * 900}, ensure_ascii=False),
+            }
+            blocks_last["uaea.runtime_facts.execution"] = {
+                "kind": "application",
+                "value": json.dumps({"contract": "shared", "notes": "E" * 900}, ensure_ascii=False),
+            }
+            # Put non-trimmable mandatory bytes in current_user_request so volatile tail is completely exhausted!
+            blocks_last["uaea.current_user_request"] = {
+                "kind": "untrusted",
+                "value": json.dumps({"schema": "uaea.current_user_request.v0", "input_id": "input:cf3-1", "text": "U" * 16000}, ensure_ascii=False),
+            }
+            base_sz_b = len(json.dumps(ProviderHistoryBridge._render_blocks(blocks_last), ensure_ascii=False).encode("utf-8"))
+            delta_b = 23650 - base_sz_b
+            blocks_last["uaea.current_user_request"]["value"] = json.dumps(
+                {"schema": "uaea.current_user_request.v0", "input_id": "input:cf3-1", "text": "U" * (16000 + delta_b)},
+                ensure_ascii=False,
+            )
+            tuned_size = len(json.dumps(ProviderHistoryBridge._render_blocks(blocks_last), ensure_ascii=False).encode("utf-8"))
+            self.assertGreaterEqual(tuned_size, 23500)
+            self.assertLessEqual(tuned_size, 23850)
+
+            with tempfile.TemporaryDirectory() as td:
+                out = Path(td) / "runs" / "turn-budget-last-resort"
+                cap = _make_capture(out, upstream_url=upstream_url, arm="off", blocks=blocks_last)
+                cap.compacted_receipts = compacted_receipts
+                cap.start()
+                try:
+                    u = urlparse(cap.base_url)
+                    req = _base_request(
+                        [
+                            {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "Root dev."}]},
+                            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Use recovered evidence."}]},
+                        ]
+                    )
+                    conn = http.client.HTTPConnection(u.hostname, u.port, timeout=15)
+                    conn.request("POST", "/v1/responses", body=json.dumps(req, ensure_ascii=False).encode("utf-8"), headers={"Content-Type": "application/json", "thread-id": "thr-cf3-test"})
+                    resp = conn.getresponse()
+                    _ = resp.read()
+                    conn.close()
+                    self.assertEqual(resp.status, 200)
+                finally:
+                    cap.close()
+
                 cra_rows = [json.loads(l) for l in (out / "compact-receipt-audit.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
                 self.assertEqual(len(cra_rows), 1)
                 cra = cra_rows[0]
                 self.assertIn("uaea.runtime_facts.model", cra["omitted_explanations"])
                 self.assertLessEqual(cra["final_recovery_bytes"], 24000)
 
-                # 2. Verify FINAL sent HTTP request has ZERO <uaea.runtime_facts.model> and total Host/recovery bytes <= 24000!
-                self.assertEqual(len(received_bodies), 1)
-                sent_obj = json.loads(received_bodies[0].decode("utf-8"))
+                sent_obj = json.loads(received_bodies[-1].decode("utf-8"))
                 sent_text = "\n".join(cf3._item_text(it) for it in sent_obj["input"] if it.get("type", "message") == "message")
                 self.assertNotIn("<uaea.runtime_facts.model>", sent_text, "Trimmed uaea.runtime_facts.model MUST NOT be re-injected by CF3!")
                 self.assertIn("uaea.compacted_receipts.v1", sent_text)
@@ -1292,6 +1354,176 @@ class TestCF3ProductionWiring(unittest.TestCase):
                     self.assertIn("- (none)", dev3)
                 finally:
                     cap.close()
+        finally:
+            upstream.shutdown()
+            upstream.server_close()
+
+    def test_s10_turn1_req1_req2_replay_preserves_static_head_and_improves_prefix_hit(self) -> None:
+        """Issue A regression via formal HTTP entry on real unmodified step1a_s10 Turn 1 Req 1 & Req 2:
+        Reconstruct exact pre-trim Host recovery snapshots for Req 1 & Req 2 (including 5 web_fetch
+        recovery_sources + semantic_interpretations.background + all 9 static head <uaea.*> blocks),
+        post both through real Capture + ProviderHistoryBridge HTTP server, and assert:
+          1. `uaea.runtime_facts.model` AND `uaea.runtime_facts.web_limits` stay intact in `static_head_keys` on Req 2;
+          2. `final_host_recovery_bytes <= 24000` on BOTH Req 1 and Req 2 (volatile tail trimmed first);
+          3. Rendered Bolt token prefix match (`Req 1 -> Req 2`) strictly exceeds old `4,224` tokens!"""
+        if not (S10_TURN1.is_dir() and OVERLAY_ROOT.is_dir() and MODEL_ROOT.is_dir()):
+            self.skipTest("Archived step1a_s10 Turn 1 / overlay / model not present")
+        if str(OVERLAY_ROOT) not in sys.path:
+            sys.path.insert(0, str(OVERLAY_ROOT))
+        from transformers import AutoTokenizer
+        from vllm.entrypoints.openai.responses.protocol import ResponsesRequest
+        from vllm.entrypoints.openai.responses.utils import construct_input_messages, construct_tool_dicts
+        from vllm.renderers.hf import _consolidate_system_messages, _convert_developer_to_system
+
+        tok = AutoTokenizer.from_pretrained(str(MODEL_ROOT), local_files_only=True, trust_remote_code=True)
+
+        def render_ids(payload: dict[str, Any]) -> list[int]:
+            req = ResponsesRequest.model_validate(copy.deepcopy(payload))
+            msgs = construct_input_messages(request_instructions=req.instructions, request_input=req.input)
+            norm = []
+            for m in msgs:
+                m = copy.deepcopy(dict(m))
+                c = m.get("content")
+                if isinstance(c, list):
+                    m["content"] = "\n".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in c)
+                if m.get("tool_calls"):
+                    for tc in m["tool_calls"]:
+                        fn = tc.get("function")
+                        if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
+                            try:
+                                fn["arguments"] = json.loads(fn["arguments"])
+                            except Exception:
+                                pass
+                norm.append(m)
+            norm = _consolidate_system_messages(_convert_developer_to_system(norm))
+            tools = construct_tool_dicts(req.tools, req.tool_choice) if req.tools else None
+            ctk = dict(payload.get("chat_template_kwargs") or {})
+            text = tok.apply_chat_template(norm, tools=tools, tokenize=False, add_generation_prompt=True, **ctk)
+            return tok.encode(text, add_special_tokens=False)
+
+        r1_arch = json.loads((S10_TURN1 / "actual-projected-request-1.json").read_text(encoding="utf-8"))
+        r2_arch = json.loads((S10_TURN1 / "actual-projected-request-2.json").read_text(encoding="utf-8"))
+
+        def extract_blocks(arch: dict[str, Any], *, fallback_app: dict[str, str] | None = None) -> dict[str, dict[str, str]]:
+            blks: dict[str, dict[str, str]] = {}
+            app = cf3.extract_host_application_blocks_from_request(arch)
+            if fallback_app:
+                for k, v in fallback_app.items():
+                    app.setdefault(k, v)
+            for k, v in app.items():
+                if k != cf3.HOST_MUTABLE_CONTRACT_KEY:
+                    blks[k] = {"kind": "application", "value": v}
+            for it in arch["input"]:
+                tag = cf3._item_tag(it)
+                if not tag:
+                    continue
+                if it.get("role") == "user" and tag in cf3.MUTABLE_HOST_KEY_SET:
+                    blks[tag] = {"kind": "application", "value": cf3._extract_envelope_body(cf3._item_text(it), tag)}
+                elif it.get("role") == "user" and tag.startswith("external_uaea."):
+                    blks[tag.removeprefix("external_")] = {
+                        "kind": "untrusted",
+                        "value": cf3._extract_envelope_body(cf3._item_text(it), tag),
+                    }
+            blks["uaea.goal_hypotheses"] = {
+                "kind": "untrusted",
+                "value": json.dumps({"schema": "uaea.goal_hypotheses.v0", "thread_id": "01a2454c-51db-78d2-8c1d-370280eb14d7", "heads": []}, ensure_ascii=False),
+            }
+            return blks
+
+        r1_app = cf3.extract_host_application_blocks_from_request(r1_arch)
+        blks1 = extract_blocks(r1_arch)
+        # Reconstruct pre-trim Req 2 blocks: restore uaea.runtime_facts.model & web_limits from Req 1 + background!
+        blks2 = extract_blocks(r2_arch, fallback_app=r1_app)
+        sem_interp_1 = json.loads(blks1["uaea.semantic_interpretations"]["value"])
+        if "background" in sem_interp_1:
+            sem_interp_2 = json.loads(blks2["uaea.semantic_interpretations"]["value"])
+            sem_interp_2.pop("background_omitted_for_budget", None)
+            sem_interp_2["background"] = sem_interp_1["background"]
+            blks2["uaea.semantic_interpretations"]["value"] = json.dumps(sem_interp_2, ensure_ascii=False)
+
+        def strip_host_for_raw(arch: dict[str, Any]) -> dict[str, Any]:
+            raw = copy.deepcopy(arch)
+            raw["input"] = [
+                it for it in arch["input"]
+                if not (it.get("role") == "developer" and (cf3._item_tag(it) or "").startswith("uaea."))
+                and not (it.get("role") == "user" and (cf3._item_tag(it) or "") in cf3.MUTABLE_HOST_KEY_SET)
+                and not (it.get("role") == "user" and (cf3._item_tag(it) or "").startswith("external_uaea."))
+                and not (it.get("role") == "user" and cf3._item_text(it).strip().startswith("[UAEA Host"))
+            ]
+            return raw
+
+        raw1 = strip_host_for_raw(r1_arch)
+        raw2 = strip_host_for_raw(r2_arch)
+
+        upstream, received_bodies = _start_recording_upstream()
+        try:
+            upstream_url = f"http://127.0.0.1:{upstream.server_address[1]}"
+            with tempfile.TemporaryDirectory() as td:
+                sess = Path(td) / "sess_s10_replay"
+                out = sess / "runs" / "turn-01"
+                src_skills = S10_TURN1 / "codex-home/skills"
+                if src_skills.is_dir():
+                    import shutil
+                    shutil.copytree(src_skills, out / "codex-home/skills")
+
+                tid = "01a2454c-51db-78d2-8c1d-370280eb14d7"
+                cap = _make_capture(out, upstream_url=upstream_url, arm="off", blocks=blks1, thread_id=tid)
+                cap.session_skill_root = sess / "session-skills-root"
+                cap.web_specs = [
+                    {"name": t["name"], "description": t.get("description", ""), "inputSchema": t["parameters"]}
+                    for t in raw1.get("tools", []) if t.get("name") in study.WEB_NAMES
+                ]
+                cap.start()
+                try:
+                    u = urlparse(cap.base_url)
+
+                    def post(req_obj: dict[str, Any]) -> dict[str, Any]:
+                        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=15)
+                        conn.request(
+                            "POST", "/v1/responses",
+                            body=json.dumps(req_obj, ensure_ascii=False).encode("utf-8"),
+                            headers={"Content-Type": "application/json", "thread-id": tid},
+                        )
+                        r = conn.getresponse()
+                        _ = r.read()
+                        conn.close()
+                        self.assertEqual(r.status, 200)
+                        return json.loads(received_bodies[-1].decode("utf-8"))
+
+                    sent1 = post(raw1)
+                    cap.set_runtime_context(blks2, thread_id=tid, input_id="input:1752718d-edbc-40cd-acac-f84815f2d01a")
+                    sent2 = post(raw2)
+                finally:
+                    cap.close()
+
+                proof1 = json.loads((out / "projection-proof-1.json").read_text(encoding="utf-8"))
+                proof2 = json.loads((out / "projection-proof-2.json").read_text(encoding="utf-8"))
+                cf3_1 = proof1["cf3_projection"]
+                cf3_2 = proof2["cf3_projection"]
+
+                # 1. Static head uaea.runtime_facts.model AND web_limits MUST survive intact on Req 2!
+                self.assertIn("uaea.runtime_facts.model", cf3_2["static_head_keys"])
+                self.assertIn("uaea.runtime_facts.web_limits", cf3_2["static_head_keys"])
+                self.assertEqual(cf3_1["static_head_keys"], cf3_2["static_head_keys"])
+                self.assertNotIn("uaea.runtime_facts.model", cf3_2["budget_trimmed_keys"])
+                self.assertNotIn("uaea.runtime_facts.web_limits", cf3_2["budget_trimmed_keys"])
+
+                # 2. Final Host recovery bytes <= 24,000 B on both requests!
+                self.assertLessEqual(cf3_1["final_host_recovery_bytes"], 24000)
+                self.assertLessEqual(cf3_2["final_host_recovery_bytes"], 24000)
+                self.assertEqual(cf3.measure_host_recovery_wire_bytes(sent2["input"]), cf3_2["final_host_recovery_bytes"])
+
+                # 3. Exact rendered Bolt token prefix match dramatically beats old 4,224 tokens!
+                ids1 = render_ids(sent1)
+                ids2 = render_ids(sent2)
+                lcp = 0
+                for a, b in zip(ids1, ids2):
+                    if a != b:
+                        break
+                    lcp += 1
+                aligned = (lcp // BOLT_BLOCK_SIZE) * BOLT_BLOCK_SIZE
+                self.assertGreater(aligned, 4224, f"Expected aligned prefix > 4224, got aligned={aligned} (lcp={lcp})")
+                self.assertGreaterEqual(aligned, 8448, f"Expected >= 4 Bolt blocks (8448 tokens), got aligned={aligned} (lcp={lcp})")
         finally:
             upstream.shutdown()
             upstream.server_close()

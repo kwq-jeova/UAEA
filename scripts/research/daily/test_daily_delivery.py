@@ -75,7 +75,7 @@ class ReasoningEffortDeliveryTests(unittest.TestCase):
         plan = _json.loads((Path(__file__).resolve().parent / "plan.json").read_text(encoding="utf-8"))
         self.assertEqual(plan["limits"]["reasoning_effort"], "low")
         self.assertIn(plan["limits"]["reasoning_effort"], ("none", "low", "medium", "high"))
-        self.assertEqual(plan["limits"]["output_tokens"], 6144)
+        self.assertEqual(plan["limits"]["output_tokens"], 12288)
 
         policy = BudgetPolicy(BudgetConfig(60, 600, 300, 6))
         policy.begin_request("provider-1")
@@ -139,7 +139,7 @@ class ReasoningEffortDeliveryTests(unittest.TestCase):
 
         plan = _json.loads((Path(__file__).resolve().parent / "plan.json").read_text(encoding="utf-8"))
         self.assertEqual(plan["limits"]["reasoning_effort"], "low")
-        self.assertEqual(plan["limits"]["output_tokens"], 6144)
+        self.assertEqual(plan["limits"]["output_tokens"], 12288)
         self.assertEqual(plan["limits"]["temperature"], 0.6)
 
         self.assertIsNone(study.validated_temperature(None))
@@ -154,7 +154,7 @@ class ReasoningEffortDeliveryTests(unittest.TestCase):
 
         q_normal = {}
         study.apply_sampling_limits(q_normal, compact=False)
-        self.assertEqual(q_normal["max_output_tokens"], 6144)
+        self.assertEqual(q_normal["max_output_tokens"], 12288)
         self.assertEqual(q_normal["temperature"], 0.6)
         if study.ADAPTER == "bolt-74b":
             self.assertEqual(q_normal["chat_template_kwargs"], {"enable_thinking": True, "medium_effort": True})
