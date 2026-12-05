@@ -304,6 +304,12 @@ class ProviderHistoryBridge:
             elif self._compaction_turn_id == turn_id:
                 self._compaction_turn_id = None
 
+    _PROVENANCE_ONLY_USER_HOST_KEYS = (
+        "uaea.runtime_facts.time",
+        "uaea.evidence_provenance",
+        "uaea.semantic_state_projection",
+    )
+
     @staticmethod
     def _without_host_blocks(request, blocks, native_index=None):
         labels = {key if value["kind"] == "application" else "external_"+key:
@@ -316,6 +322,10 @@ class ProviderHistoryBridge:
             # Even after Goal has been disabled, an older Host view may be present.
             for key in ("uaea.goal_hypotheses", "uaea.retained_user_requests", "uaea.semantic_interpretations"):
                 labels.setdefault("external_" + key, "user")
+        # CF3 mutable Host blocks emitted as role="user" MUST ONLY be stripped when
+        # authoritative Host provenance is proven via native_index. Never strip an
+        # unknown-provenance role="user" message merely by XML/JSON shape.
+        provenance_only_user_keys = set(ProviderHistoryBridge._PROVENANCE_ONLY_USER_HOST_KEYS)
         result = deepcopy(request)
         removed = 0
         for field in ("input", "previous_input_messages"):
@@ -339,6 +349,13 @@ class ProviderHistoryBridge:
                         and (native_index is None or
                              native_index.xml_source(item, label.removeprefix("external_")) == "host")
                         for label, role in labels.items())
+                    if not owned and item.get("role") == "user" and native_index is not None:
+                        owned = any(
+                            text.startswith("<"+key+">") and text.endswith("</"+key+">")
+                            and text.count("<"+key+">") == 1
+                            and native_index.xml_source(item, key) == "host"
+                            for key in provenance_only_user_keys
+                        )
                     if owned:
                         removed += 1
                     else:

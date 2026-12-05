@@ -44,6 +44,9 @@ assert "--exclude-tools-when-tool-choice-none" in args, "Missing --exclude-tools
 assert "--enforce-eager" not in args, "Official 64K CG launch must not pass --enforce-eager"
 assert "--compilation-config" in args, "Missing --compilation-config for 64K CG launch"
 assert json.loads(args[args.index("--compilation-config") + 1]) == {"mode": 0, "cudagraph_mode": "FULL_DECODE_ONLY", "cudagraph_capture_sizes": [1]}, "Unexpected --compilation-config"
+assert "--enable-prefix-caching" in args and "--no-enable-prefix-caching" not in args, "Expected --enable-prefix-caching"
+assert "--mamba-cache-mode" in args and args[args.index("--mamba-cache-mode") + 1] == "align", "Expected --mamba-cache-mode align"
+assert "--prefix-cache-retention-interval" in args and args[args.index("--prefix-cache-retention-interval") + 1] == "2112", "Expected --prefix-cache-retention-interval 2112"
 model = Path(args[0])
 index = json.loads((model / "model.safetensors.index.json").read_text(encoding="utf-8"))
 shards = set(index["weight_map"].values())

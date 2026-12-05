@@ -683,6 +683,9 @@ def run_service(
         assert json.loads(args[args.index("--compilation-config") + 1]) == EXPECTED_CG_CC
         assert args[args.index("--kv-cache-memory-bytes") + 1] == str(config["fixed_kv_bytes"])
         assert args[args.index("--max-model-len") + 1] == str(config["context"])
+        assert "--enable-prefix-caching" in args and "--no-enable-prefix-caching" not in args, "Expected --enable-prefix-caching"
+        assert "--mamba-cache-mode" in args and args[args.index("--mamba-cache-mode") + 1] == "align", "Expected --mamba-cache-mode align"
+        assert "--prefix-cache-retention-interval" in args and args[args.index("--prefix-cache-retention-interval") + 1] == "2112", "Expected --prefix-cache-retention-interval 2112"
         if validate_model_shards:
             model_dir = Path(args[0])
             index = json.loads((model_dir / "model.safetensors.index.json").read_text(encoding="utf-8"))
@@ -736,6 +739,9 @@ def run_service(
             assert live_cc == EXPECTED_CG_CC
             assert live_cmd[live_cmd.index("--max-model-len") + 1] == str(config["context"])
             assert live_cmd[live_cmd.index("--kv-cache-memory-bytes") + 1] == str(config["fixed_kv_bytes"])
+            assert "--enable-prefix-caching" in live_cmd and "--no-enable-prefix-caching" not in live_cmd
+            assert "--mamba-cache-mode" in live_cmd and live_cmd[live_cmd.index("--mamba-cache-mode") + 1] == "align"
+            assert "--prefix-cache-retention-interval" in live_cmd and live_cmd[live_cmd.index("--prefix-cache-retention-interval") + 1] == "2112"
 
             if is_main_thread:
                 prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)

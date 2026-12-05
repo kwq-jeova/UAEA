@@ -86,7 +86,8 @@ def guard_check(guard):
 from upstream_delivery import UpstreamDelivery
 import daily_delivery_check
 import daily_compact_receipts
-from research.goal_view_condition import prepare_goal_view
+from research.goal_view_condition import prepare_goal_view, _score as score_goal_view
+import daily_cf3_projection
 def should_restrict_repeated_unavailable_web(q, emitted):
  if not emitted or any(t.get("name") in WEB_NAMES for t in q["tools"]):
   return False
@@ -138,6 +139,10 @@ class Capture(daily_host.Original):
   self.repeated_web_failure=RepeatedWebFailure()
   self.web_basis=WebEvidenceBasis()
   self.compacted_receipts=[]
+  self.cf3_enabled=True
+  _sess_root=self.out.parent.parent if self.out.parent.name=="runs" else self.out.parent
+  self.session_skill_root=_sess_root/"session-skills-root"
+  self.active_codex_home=self.out/"codex-home"
   self.goal_store=None;self.goal_policy=None;self.prior_entry_outcome=None;self.goal_lock_mode=None
   self._pending_compaction_pair=None;self._pending_compaction_pairs=[];self.last_goal_telemetry=None;self.unapplied_goal_controls=[]
   self.progress_parser=SSEProgress(self.policy,self.observe_current_event)
@@ -251,13 +256,25 @@ class Capture(daily_host.Original):
   dump(self.out/f"projection-proof-{self.count}.json",proof)
   if not proof["valid"]:
    raise StopRequested("WIRE_CONDITION_INVALID:"+repr(proof["reasons"]))
+  host_injected_external_obj_ids=set()
   if not compact:
+   _labels=source.get("block_keys")
+   _gidx=source.get("current_goal_index")
+   if isinstance(_labels,list) and isinstance(_gidx,int) and "uaea.goal_hypotheses" in _labels:
+    _hstart=_gidx-_labels.index("uaea.goal_hypotheses")
+    _hlen=len(_labels)-(1 if proof.get("current_renderer_item_removed") else 0)
+    if 0<=_hstart and _hstart+_hlen<=len(q.get("input",[])):
+     for _hit in q["input"][_hstart:_hstart+_hlen]:
+      if isinstance(_hit,dict) and _hit.get("role")=="user":
+       host_injected_external_obj_ids.add(id(_hit))
    last_request=decision.request_count==self.policy.config.max_requests
    closing=(last_request or self.repeated_web_failure.will_force_final(q,last_request=last_request)
             or should_restrict_repeated_unavailable_web(q,self.emitted_web_calls))
    current_web_notice(q,self.web_specs, resumed=bool(self.web_previous_text), provider=self.web_provider,
                       authority_block=host.get("uaea.semantic_state_projection"),received_at=self.received_at,
                       excluded_providers=self.web_excluded_providers,closing=closing)
+   compact_recovery_report=None
+   recovery_omitted_keys=set()
    if self.compacted_receipts:
     # Bind placement to the normalizer's published slot, never to a tag in user text.
     labels=source["block_keys"]
@@ -273,10 +290,14 @@ class Capture(daily_host.Original):
       index=source["current_goal_index"]-labels.index("uaea.goal_hypotheses")+labels.index(key)
       if proof["current_renderer_item_removed"] and source["current_goal_index"]<index:index-=1
       slots[key]=(index,self._render_blocks({key:host[key]})[0])
-    recovery=daily_compact_receipts.project_with_priority(
+    _pre_compact_ids={id(_it) for _it in q.get("input",[])}
+    compact_recovery_report=daily_compact_receipts.project_with_priority(
        q,runtime_ctx["thread_id"],self.compacted_receipts,host_limit=self.max_recovery_bytes,
        host_bytes=_size,current_index=pos,optional_slots=slots)
-    append(self.out/"compact-receipt-audit.jsonl",{"attempt":self.count,**recovery})
+    for _it in q.get("input",[]):
+     if id(_it) not in _pre_compact_ids:
+      host_injected_external_obj_ids.add(id(_it))
+    recovery_omitted_keys.update(compact_recovery_report.get("omitted_explanations") or ())
    verified_web=self.web_basis.project(q,self.emitted_web_calls,last_request=last_request,closing=closing)
    project_calendar_literals(q,verified_web)
    if self.first_web_tool:
@@ -351,8 +372,44 @@ class Capture(daily_host.Original):
    txt="\n".join(c.get("text","")for i in q.get("input",[])for c in i.get("content",[])if isinstance(c,dict))
    cur=json.loads(re.findall(r"<external_uaea.current_user_request>(.*?)</external_uaea.current_user_request>",txt,re.S)[-1])
    q["metadata"]={"cpu_input":cur["input_id"],"cpu_text":cur["text"],"phase":self.phase,"attempt":self.count,"mode":CPU_MODE}
+  cf3_meta={"schema":"uaea.cf3_projection.v1","applied":False,"reason":"compact_request" if compact else "disabled"}
   if not compact:
    compact_wire_tool_receipts(q)
+   if getattr(self,"cf3_enabled",True):
+    _active_skills=getattr(self,"active_codex_home",self.out/"codex-home")/"skills"
+    _sess_skills=getattr(self,"session_skill_root",None)
+    _surviving_host={k:v for k,v in host.items() if k not in recovery_omitted_keys}
+    _host_ext_indices={_i for _i,_it in enumerate(q.get("input",[])) if id(_it) in host_injected_external_obj_ids}
+    q,cf3_meta=daily_cf3_projection.project_request_cf3(
+        q,host_blocks=_surviving_host,session_skill_root=_sess_skills,active_skills_sources=_active_skills,
+        native_index=getattr(self,"_native_context",None),
+        already_omitted_keys=recovery_omitted_keys,host_byte_limit=getattr(self,"max_recovery_bytes",24000),
+        host_injected_external_indices=_host_ext_indices)
+   if compact_recovery_report is not None:
+    _extra_trims=list(cf3_meta.get("budget_trimmed_keys") or [])
+    _all_omitted=list(dict.fromkeys(list(compact_recovery_report.get("omitted_explanations") or [])+_extra_trims))
+    compact_recovery_report["omitted_explanations"]=_all_omitted
+    compact_recovery_report["cf3_budget_trimmed_explanations"]=_extra_trims
+    if cf3_meta.get("applied"):
+     compact_recovery_report["pre_cf3_recovery_bytes"]=compact_recovery_report.get("final_recovery_bytes")
+     compact_recovery_report["final_recovery_bytes"]=cf3_meta["final_host_recovery_bytes"]
+     if compact_recovery_report["final_recovery_bytes"]>getattr(self,"max_recovery_bytes",24000):
+      raise ValueError("COMPACT_RECOVERY_BYTE_LIMIT_EXCEEDED")
+    append(self.out/"compact-receipt-audit.jsonl",{"attempt":self.count,**compact_recovery_report})
+  # Final outbound Goal-view & arm="off" verification bound to the exact sent request (Audit Fix #3).
+  final_goal_check=score_goal_view(q,effective_arm,expected,compact)
+  if not final_goal_check["valid"]:
+   raise StopRequested("WIRE_CONDITION_INVALID_FINAL:"+repr(final_goal_check["reasons"]))
+  proof["pre_final_body_sha256"]=proof.get("body_sha256")
+  proof["body_sha256"]=final_goal_check["body_sha256"]
+  proof["final_outbound_sha256"]=final_goal_check["body_sha256"]
+  proof["final_arm_off_verified"]=bool(effective_arm=="off" and not compact and final_goal_check["valid"])
+  proof["final_current_xml_indices"]=final_goal_check["current_xml_indices"]
+  proof["final_unbound_xml"]=final_goal_check["unbound_xml"]
+  proof["final_unbound_native"]=final_goal_check["unbound_native"]
+  proof["cf3_projection"]=cf3_meta
+  proof["stage"]="final_outbound"
+  dump(self.out/f"projection-proof-{self.count}.json",proof)
   dump(self.out/f"actual-projected-request-{self.count}.json",q)
   if not compact and (getattr(self,"_pending_compaction_pairs",None) or self._pending_compaction_pair is not None):
    self._flush_compaction_pair(q,effective_arm,goal_telemetry)

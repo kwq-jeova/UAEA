@@ -2014,6 +2014,10 @@ class RouteB462DenominatorAndBoltCoTMediumTests(unittest.TestCase):
         self.assertEqual(args[args.index("--max-model-len") + 1], "65536")
         self.assertEqual(args[args.index("--kv-cache-memory-bytes") + 1], "1073741824")
         self.assertEqual(json.loads(args[args.index("--compilation-config") + 1]), dgg.EXPECTED_CG_COMPILATION_CONFIG)
+        self.assertIn("--enable-prefix-caching", args)
+        self.assertNotIn("--no-enable-prefix-caching", args)
+        self.assertEqual(args[args.index("--mamba-cache-mode") + 1], "align")
+        self.assertEqual(args[args.index("--prefix-cache-retention-interval") + 1], "2112")
 
         # 2) verify_ready_and_service_binding + verify_guard_thermal_ready + verify_vllm_queue_empty_2x
         with tempfile.TemporaryDirectory() as td:
@@ -2031,6 +2035,9 @@ class RouteB462DenominatorAndBoltCoTMediumTests(unittest.TestCase):
                 "vllm", "serve", "model", "--max-model-len", "65536",
                 "--kv-cache-memory-bytes", "1073741824",
                 "--compilation-config", json.dumps(dgg.EXPECTED_CG_COMPILATION_CONFIG),
+                "--enable-prefix-caching",
+                "--mamba-cache-mode", "align",
+                "--prefix-cache-retention-interval", "2112",
             ]
             cfg = {"port": 8003, "model": "nemotron-bolt-n1x", "context": 65536, "fixed_kv_bytes": 1073741824}
             bound = dgg.verify_ready_and_service_binding(g, cfg, cmdline_fn=lambda pid: fake_cmd if pid == 4242 else None)

@@ -432,6 +432,12 @@ def verify_ready_and_service_binding(
     live_cc = json.loads(cmdline[cmdline.index("--compilation-config") + 1])
     if live_cc != EXPECTED_CG_COMPILATION_CONFIG:
         raise RuntimeError(f"live service --compilation-config mismatch: {live_cc}")
+    if "--no-enable-prefix-caching" in cmdline or "--enable-prefix-caching" not in cmdline:
+        raise RuntimeError("live service missing --enable-prefix-caching (or passed --no-enable-prefix-caching)")
+    if "--mamba-cache-mode" not in cmdline or cmdline[cmdline.index("--mamba-cache-mode") + 1] != "align":
+        raise RuntimeError("live service --mamba-cache-mode must be align")
+    if "--prefix-cache-retention-interval" not in cmdline or cmdline[cmdline.index("--prefix-cache-retention-interval") + 1] != "2112":
+        raise RuntimeError("live service --prefix-cache-retention-interval must be 2112")
 
     return {
         "verified": True,
@@ -441,6 +447,9 @@ def verify_ready_and_service_binding(
         "fixed_kv_bytes": cfg.get("fixed_kv_bytes", EXPECTED_FIXED_KV_BYTES),
         "compilation_config": live_cc,
         "enforce_eager": False,
+        "enable_prefix_caching": True,
+        "mamba_cache_mode": "align",
+        "prefix_cache_retention_interval": 2112,
     }
 
 

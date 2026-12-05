@@ -1142,7 +1142,10 @@ class Step1aSummaryThreeColumnBaselineTests(unittest.TestCase):
                                        classification="completed", advance_allowed=True)
             s = p1._run_summary_cli(real_user)
             self.assertEqual(s["schema"], "uaea.step1a_progress_summary.v2.4")
-            self.assertEqual(s["schema_revision"], "v2.6")
+            self.assertEqual(s["schema_revision"], "v2.7")
+            self.assertIn("s09_da049bc", s)
+            self.assertIn("new_baseline_s10_plus", s)
+            self.assertIn("sub_pools", s["protocol_invariant_behavioral_pool"])
             old, new, cum = s["old_baseline_s04"], s["new_baseline_s05_plus"], s["cumulative_formal_batch"]
             self.assertEqual(old["profiles"], ["step1a_s04"])
             self.assertEqual((old["total_turns"], old["completed_turns"], old["censored_turns"]), (2, 1, 1))

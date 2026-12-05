@@ -269,7 +269,7 @@ def run_profile(a, home):
   binding=owned_guard(a.guard)
   svc_ref={"guard":str(a.guard),"run_id":json.loads((a.guard/"service/manifest.json").read_text())["run_id"],"scope":"references existing protected service; does not launch or reconfigure it"}
   if isinstance(binding,dict):
-   svc_ref.update({k:binding[k] for k in ("service_pid","context","fixed_kv_bytes","compilation_config","enforce_eager") if k in binding})
+   svc_ref.update({k:binding[k] for k in ("service_pid","context","fixed_kv_bytes","compilation_config","enforce_eager","enable_prefix_caching","mamba_cache_mode","prefix_cache_retention_interval") if k in binding})
   (home/"service-reference.json").write_text(json.dumps(svc_ref,ensure_ascii=False,indent=2))
  study.INPUT_ORIGIN = "cpu_fixture" if a.cpu_fixture else "controlled_rehearsal" if a.rehearsal else "operator_supplied"
  study.P["source_root"]=str(workspace)
@@ -403,7 +403,7 @@ def run_profile(a, home):
      if not pre_th.get("thermal_ready"):
       raise RuntimeError("pre-turn guard thermal not ready: "+str(pre_th.get("reason")))
      pre_wm=pre_th.get("thermal_watermark") if isinstance(pre_th.get("thermal_watermark"),dict) else daily_guard_gate.read_guard_thermal_watermark(a.guard,expected_policy=daily_guard_gate.THERMAL_POLICY_V4)
-     pre_turn_gate={"thermal":pre_th,"thermal_watermark":pre_wm,"queue_empty":pre_q}
+     pre_turn_gate={"thermal":pre_th,"thermal_watermark":pre_wm,"queue_empty":pre_q,"service_binding":binding if isinstance(binding,dict) else None}
     except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
      raise study.StopRequested("PRE_TURN_GUARD_GATE: "+str(exc)) from exc
    blocked.write_text(json.dumps({"attempt":str(out),"reason":"turn in progress; cleared only after coherent seal"}))
