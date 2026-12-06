@@ -30,6 +30,71 @@ EXPECTED_CG_CC: Dict[str, Any] = {
     "cudagraph_mode": "FULL_DECODE_ONLY",
     "cudagraph_capture_sizes": [1],
 }
+MAMBA_SSM_BLOCK_SIZES: Dict[str, int] = {
+    "bfloat16": 2112,
+    "float32": 4160,
+}
+MAX_SUPPORTED_FIXED_KV_BYTES = 8 * (1 << 30)
+MIN_FP32_SSM_FIXED_KV_BYTES = 2 * (1 << 30)
+
+
+def resolve_service_cache_expectations(
+    config: Dict[str, Any],
+    *,
+    env: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Resolve & strictly validate fixed KV, Mamba SSM dtype, and retention alignment."""
+    fixed_kv = config.get("fixed_kv_bytes")
+    if isinstance(fixed_kv, bool) or not isinstance(fixed_kv, int) or fixed_kv <= 0 or fixed_kv > MAX_SUPPORTED_FIXED_KV_BYTES:
+        raise ValueError(f"Invalid fixed_kv_bytes in launch config: {fixed_kv!r}")
+
+    env_map = os.environ if env is None else env
+    allow_override = bool(config.get("allow_b1_dtype_env_override", False))
+
+    dtype_raw = config.get("mamba_ssm_cache_dtype", "bfloat16")
+    dtype_explicit = "mamba_ssm_cache_dtype" in config and config["mamba_ssm_cache_dtype"] is not None
+    if allow_override and env_map.get("UAEA_B1_MAMBA_SSM_DTYPE"):
+        dtype_raw = env_map["UAEA_B1_MAMBA_SSM_DTYPE"].strip()
+        dtype_explicit = True
+    if not isinstance(dtype_raw, str) or dtype_raw not in MAMBA_SSM_BLOCK_SIZES:
+        raise ValueError(
+            f"Unsupported mamba_ssm_cache_dtype {dtype_raw!r}; expected one of {sorted(MAMBA_SSM_BLOCK_SIZES)}"
+        )
+    block_size = MAMBA_SSM_BLOCK_SIZES[dtype_raw]
+
+    if dtype_raw == "float32" and fixed_kv < MIN_FP32_SSM_FIXED_KV_BYTES:
+        raise ValueError(
+            f"mamba_ssm_cache_dtype='float32' requires fixed_kv_bytes >= {MIN_FP32_SSM_FIXED_KV_BYTES} for 64K context; got {fixed_kv}"
+        )
+
+    retention_raw: Any
+    if allow_override and env_map.get("UAEA_B1_RETENTION_INTERVAL", "") != "":
+        raw_str = env_map["UAEA_B1_RETENTION_INTERVAL"].strip()
+        if not raw_str.isascii() or not raw_str.isdecimal():
+            raise ValueError(f"Invalid UAEA_B1_RETENTION_INTERVAL: {raw_str!r}")
+        retention_raw = int(raw_str)
+    elif allow_override and env_map.get("UAEA_B1_MAMBA_SSM_DTYPE"):
+        retention_raw = block_size
+    elif "prefix_cache_retention_interval" in config and config["prefix_cache_retention_interval"] is not None:
+        retention_raw = config["prefix_cache_retention_interval"]
+    else:
+        retention_raw = block_size
+
+    if isinstance(retention_raw, bool) or not isinstance(retention_raw, int) or retention_raw < 0:
+        raise ValueError(f"Invalid prefix_cache_retention_interval: {retention_raw!r}")
+    if retention_raw != 0 and retention_raw % block_size != 0:
+        raise ValueError(
+            f"prefix_cache_retention_interval ({retention_raw}) is incompatible with "
+            f"mamba_ssm_cache_dtype={dtype_raw!r} (must be 0 or divisible by {block_size})"
+        )
+
+    return {
+        "fixed_kv_bytes": fixed_kv,
+        "mamba_ssm_cache_dtype": dtype_raw,
+        "mamba_ssm_cache_dtype_explicit": dtype_explicit,
+        "prefix_cache_retention_interval": retention_raw,
+        "scheduler_block_size": block_size,
+    }
 WARMUP_PAYLOAD_FILENAME = "startup-warmup-payload.json"
 WARMUP_RECEIPT_FILENAME = "warmup-receipt.json"
 EXPECTED_WARMUP_PAYLOAD_SHA256 = (
@@ -675,17 +740,34 @@ def run_service(
                     raise RuntimeError(f"Port {port} occupied; refusing simultaneous service")
         gpu_check_fn()
 
-        args_file = serve_args_path or (launch_dir / "bolt-serve-args.json")
-        args = json.loads(args_file.read_text(encoding="utf-8"))
+        cache_exp = resolve_service_cache_expectations(config)
+        exp_dtype = cache_exp["mamba_ssm_cache_dtype"]
+        exp_retention = cache_exp["prefix_cache_retention_interval"]
+        if serve_args_path is not None:
+            args_file = serve_args_path
+        elif config.get("allow_b1_dtype_env_override") and exp_dtype == "float32":
+            args_file = launch_dir / "bolt-serve-args.fp32.json"
+        else:
+            args_file = launch_dir / "bolt-serve-args.json"
+        args = list(json.loads(args_file.read_text(encoding="utf-8")))
+        if config.get("allow_b1_dtype_env_override") and os.environ.get("UAEA_B1_RETENTION_INTERVAL", "") != "":
+            idx_ret = args.index("--prefix-cache-retention-interval")
+            args[idx_ret + 1] = str(exp_retention)
         assert "--exclude-tools-when-tool-choice-none" in args
         assert "--enforce-eager" not in args, "Official 64K CG launch must not pass --enforce-eager"
         assert "--compilation-config" in args, "Missing --compilation-config"
         assert json.loads(args[args.index("--compilation-config") + 1]) == EXPECTED_CG_CC
-        assert args[args.index("--kv-cache-memory-bytes") + 1] == str(config["fixed_kv_bytes"])
+        assert args[args.index("--kv-cache-memory-bytes") + 1] == str(cache_exp["fixed_kv_bytes"])
         assert args[args.index("--max-model-len") + 1] == str(config["context"])
         assert "--enable-prefix-caching" in args and "--no-enable-prefix-caching" not in args, "Expected --enable-prefix-caching"
         assert "--mamba-cache-mode" in args and args[args.index("--mamba-cache-mode") + 1] == "align", "Expected --mamba-cache-mode align"
-        assert "--prefix-cache-retention-interval" in args and args[args.index("--prefix-cache-retention-interval") + 1] == "2112", "Expected --prefix-cache-retention-interval 2112"
+        if "--mamba-ssm-cache-dtype" in args or cache_exp["mamba_ssm_cache_dtype_explicit"]:
+            assert "--mamba-ssm-cache-dtype" in args and args[args.index("--mamba-ssm-cache-dtype") + 1] == exp_dtype, (
+                f"Expected --mamba-ssm-cache-dtype {exp_dtype}"
+            )
+        assert "--prefix-cache-retention-interval" in args and args[args.index("--prefix-cache-retention-interval") + 1] == str(exp_retention), (
+            f"Expected --prefix-cache-retention-interval {exp_retention}"
+        )
         if validate_model_shards:
             model_dir = Path(args[0])
             index = json.loads((model_dir / "model.safetensors.index.json").read_text(encoding="utf-8"))
@@ -738,10 +820,12 @@ def run_service(
             live_cc = json.loads(live_cmd[live_cmd.index("--compilation-config") + 1])
             assert live_cc == EXPECTED_CG_CC
             assert live_cmd[live_cmd.index("--max-model-len") + 1] == str(config["context"])
-            assert live_cmd[live_cmd.index("--kv-cache-memory-bytes") + 1] == str(config["fixed_kv_bytes"])
+            assert live_cmd[live_cmd.index("--kv-cache-memory-bytes") + 1] == str(cache_exp["fixed_kv_bytes"])
             assert "--enable-prefix-caching" in live_cmd and "--no-enable-prefix-caching" not in live_cmd
             assert "--mamba-cache-mode" in live_cmd and live_cmd[live_cmd.index("--mamba-cache-mode") + 1] == "align"
-            assert "--prefix-cache-retention-interval" in live_cmd and live_cmd[live_cmd.index("--prefix-cache-retention-interval") + 1] == "2112"
+            if "--mamba-ssm-cache-dtype" in live_cmd or cache_exp["mamba_ssm_cache_dtype_explicit"]:
+                assert "--mamba-ssm-cache-dtype" in live_cmd and live_cmd[live_cmd.index("--mamba-ssm-cache-dtype") + 1] == exp_dtype
+            assert "--prefix-cache-retention-interval" in live_cmd and live_cmd[live_cmd.index("--prefix-cache-retention-interval") + 1] == str(exp_retention)
 
             if is_main_thread:
                 prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
@@ -780,14 +864,18 @@ def run_service(
                 "model": config["model"],
                 "url": url,
                 "context": config["context"],
-                "fixed_kv_bytes": config["fixed_kv_bytes"],
+                "fixed_kv_bytes": cache_exp["fixed_kv_bytes"],
+                "mamba_ssm_cache_dtype": exp_dtype,
+                "prefix_cache_retention_interval": exp_retention,
                 "compilation_config": live_cc,
                 "enforce_eager": False,
                 "run_id": manifest_run_id,
                 "service_pid": p.pid,
                 "verified_cmdline_args": {
                     "max_model_len": config["context"],
-                    "kv_cache_memory_bytes": config["fixed_kv_bytes"],
+                    "kv_cache_memory_bytes": cache_exp["fixed_kv_bytes"],
+                    "mamba_ssm_cache_dtype": exp_dtype,
+                    "prefix_cache_retention_interval": exp_retention,
                     "compilation_config": live_cc,
                     "enforce_eager": False,
                 },

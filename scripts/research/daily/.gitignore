@@ -1,3 +1,7 @@
 /daily.local.json
 /bolt-64k-launch/isolated-launch/config.json
 /bolt-64k-launch/isolated-launch/bolt-serve-args.json
+/bolt-64k-b1-launch/isolated-launch/config.json
+/bolt-64k-b1-launch/isolated-launch/bolt-serve-args.json
+/bolt-64k-b1-launch/isolated-launch/bolt-serve-args.fp32.json
+/bolt-64k-b1-launch/isolated-launch/SHA256.json

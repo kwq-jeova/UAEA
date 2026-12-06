@@ -20,8 +20,28 @@ ADAPTER = os.environ.get("UAEA_DAILY_ADAPTER", LOCAL.get("adapter", "generic"))
 if ADAPTER not in ("generic", "bolt-74b"):
     raise ValueError("Unknown Daily adapter: " + str(ADAPTER))
 
+KNOWN_LAUNCH_BUNDLES = ("bolt-64k-launch", "bolt-64k-b1-launch")
+
+def launch_bundle_dir():
+    selected = os.environ.get("UAEA_LAUNCH_BUNDLE", LOCAL.get("launch_bundle", "bolt-64k-launch"))
+    if not isinstance(selected, str) or not selected.strip():
+        raise ValueError("Invalid launch bundle selector: " + repr(selected))
+    selected = selected.strip()
+    if selected in KNOWN_LAUNCH_BUNDLES:
+        bundle = CODE / selected
+    else:
+        bundle = Path(selected).expanduser()
+        if not bundle.is_absolute():
+            raise ValueError(
+                f"Unknown launch bundle {selected!r}; expected one of {KNOWN_LAUNCH_BUNDLES} or an absolute path"
+            )
+    cfg_path = bundle / "isolated-launch/config.json"
+    if not cfg_path.is_file():
+        raise ValueError(f"Launch bundle missing isolated-launch/config.json: {cfg_path}")
+    return bundle
+
 def launch_config():
-    return json.loads((CODE/"bolt-64k-launch/isolated-launch/config.json").read_text(encoding="utf-8"))
+    return json.loads((launch_bundle_dir() / "isolated-launch/config.json").read_text(encoding="utf-8"))
 
 def guarded_url(config):
     port = config["port"]

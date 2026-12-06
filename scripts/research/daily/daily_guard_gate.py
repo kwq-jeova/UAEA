@@ -8,10 +8,11 @@ import hashlib
 import http.client
 import json
 import math
+import os
 import time
 import urllib.parse
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 EXPECTED_CG_COMPILATION_CONFIG: Dict[str, Any] = {
     "mode": 0,
@@ -20,6 +21,13 @@ EXPECTED_CG_COMPILATION_CONFIG: Dict[str, Any] = {
 }
 EXPECTED_CONTEXT_LEN = 65536
 EXPECTED_FIXED_KV_BYTES = 1073741824
+MAX_SUPPORTED_FIXED_KV_BYTES = 8 * (1 << 30)
+MIN_FP32_SSM_FIXED_KV_BYTES = 2 * (1 << 30)
+DEFAULT_MAMBA_SSM_CACHE_DTYPE = "bfloat16"
+MAMBA_SSM_BLOCK_SIZES: Dict[str, int] = {
+    "bfloat16": 2112,
+    "float32": 4160,
+}
 RECOVERY_T_LIMIT_GT_C = 12.0
 RECOVERY_CORE_LT_C = 80.0
 MAX_THERMAL_AGE_S = 3.0
@@ -392,13 +400,197 @@ def _read_proc_cmdline(pid: int) -> Optional[List[str]]:
         return None
 
 
+def _single_flag_value(argv: List[str], flag: str) -> Optional[str]:
+    if flag not in argv:
+        return None
+    if argv.count(flag) != 1:
+        raise RuntimeError(f"live service passed duplicate {flag} flags")
+    idx = argv.index(flag)
+    if idx + 1 >= len(argv):
+        raise RuntimeError(f"live service {flag} missing value")
+    return argv[idx + 1]
+
+
+def resolve_expected_cache_binding(
+    cfg: Dict[str, Any],
+    *,
+    env: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Validate and resolve configured KV/Mamba cache binding expectations (fail-closed, zero silent fallback).
+
+    Mirrors service.py/start.sh selection when cfg['allow_b1_dtype_env_override'] is True
+    (Path B1 bundle), while strictly ignoring B1 env overrides for the legacy 1 GiB bundle.
+    """
+    raw_kv = cfg.get("fixed_kv_bytes", EXPECTED_FIXED_KV_BYTES)
+    if isinstance(raw_kv, bool) or not isinstance(raw_kv, int) or raw_kv <= 0 or raw_kv > MAX_SUPPORTED_FIXED_KV_BYTES:
+        raise ValueError(
+            f"Invalid configured fixed_kv_bytes: {raw_kv!r} (must be integer in 1..{MAX_SUPPORTED_FIXED_KV_BYTES})"
+        )
+
+    env_map = os.environ if env is None else env
+    allow_override = bool(cfg.get("allow_b1_dtype_env_override", False))
+    env_dtype = env_map.get("UAEA_B1_MAMBA_SSM_DTYPE", "").strip() if allow_override else ""
+    env_retention = env_map.get("UAEA_B1_RETENTION_INTERVAL", "").strip() if allow_override else ""
+
+    dtype_explicit = "mamba_ssm_cache_dtype" in cfg and cfg["mamba_ssm_cache_dtype"] is not None
+    raw_dtype = cfg["mamba_ssm_cache_dtype"] if dtype_explicit else DEFAULT_MAMBA_SSM_CACHE_DTYPE
+    if env_dtype:
+        raw_dtype = env_dtype
+        dtype_explicit = True
+    if not isinstance(raw_dtype, str) or raw_dtype not in MAMBA_SSM_BLOCK_SIZES:
+        raise ValueError(
+            f"Unsupported configured mamba_ssm_cache_dtype: {raw_dtype!r} (expected one of {sorted(MAMBA_SSM_BLOCK_SIZES)})"
+        )
+    block_size = MAMBA_SSM_BLOCK_SIZES[raw_dtype]
+
+    if raw_dtype == "float32" and raw_kv < MIN_FP32_SSM_FIXED_KV_BYTES:
+        raise ValueError(
+            f"float32 mamba_ssm_cache_dtype requires fixed_kv_bytes >= {MIN_FP32_SSM_FIXED_KV_BYTES} for 64K context; got {raw_kv}"
+        )
+
+    raw_retention: Any
+    if env_retention != "":
+        if not env_retention.isascii() or not env_retention.isdecimal():
+            raise ValueError(f"Invalid UAEA_B1_RETENTION_INTERVAL: {env_retention!r}")
+        raw_retention = int(env_retention)
+    elif env_dtype != "":
+        raw_retention = block_size
+    elif "prefix_cache_retention_interval" in cfg and cfg["prefix_cache_retention_interval"] is not None:
+        raw_retention = cfg["prefix_cache_retention_interval"]
+    else:
+        raw_retention = block_size
+
+    if isinstance(raw_retention, bool) or not isinstance(raw_retention, int) or raw_retention < 0:
+        raise ValueError(f"Invalid configured prefix_cache_retention_interval: {raw_retention!r}")
+    if raw_retention != 0 and raw_retention % block_size != 0:
+        raise ValueError(
+            f"Configured prefix_cache_retention_interval ({raw_retention}) is incompatible with "
+            f"mamba_ssm_cache_dtype={raw_dtype!r} (must be 0 or divisible by {block_size})"
+        )
+
+    return {
+        "fixed_kv_bytes": raw_kv,
+        "mamba_ssm_cache_dtype": raw_dtype,
+        "mamba_ssm_cache_dtype_explicit": dtype_explicit,
+        "prefix_cache_retention_interval": raw_retention,
+        "scheduler_block_size": block_size,
+    }
+
+
+def resolve_persisted_service_reference_cache_regime(ref: Dict[str, Any]) -> Tuple[int, str, int]:
+    """Deterministically resolve (fixed_kv_bytes, mamba_ssm_cache_dtype, prefix_cache_retention_interval)
+    from an existing persisted service-reference.json, failing loudly on corrupt or ambiguous records.
+    """
+    if not isinstance(ref, dict):
+        raise RuntimeError("Existing service-reference.json must be a JSON object")
+    kv = ref.get("fixed_kv_bytes")
+    if isinstance(kv, bool) or not isinstance(kv, int) or kv <= 0 or kv > MAX_SUPPORTED_FIXED_KV_BYTES:
+        raise RuntimeError(f"Existing service-reference.json has invalid or missing fixed_kv_bytes: {kv!r}")
+    retention = ref.get("prefix_cache_retention_interval")
+    if isinstance(retention, bool) or not isinstance(retention, int) or retention < 0:
+        raise RuntimeError(
+            f"Existing service-reference.json has invalid or missing prefix_cache_retention_interval: {retention!r}"
+        )
+    if "mamba_ssm_cache_dtype" in ref and ref["mamba_ssm_cache_dtype"] is not None:
+        dtype = ref["mamba_ssm_cache_dtype"]
+        if not isinstance(dtype, str) or dtype not in MAMBA_SSM_BLOCK_SIZES:
+            raise RuntimeError(
+                f"Existing service-reference.json has unsupported mamba_ssm_cache_dtype: {dtype!r}"
+            )
+    else:
+        # Legacy pre-B1 service-reference.json (e.g. e2b52a2 step1a_s11) omitted mamba_ssm_cache_dtype.
+        # Only the exact frozen 1 GiB / align / 2112 regime resolves deterministically to bfloat16.
+        mode = ref.get("mamba_cache_mode")
+        if kv == EXPECTED_FIXED_KV_BYTES and retention == 2112 and mode in (None, "align"):
+            dtype = "bfloat16"
+        else:
+            raise RuntimeError(
+                "Existing service-reference.json lacks mamba_ssm_cache_dtype and does not match the "
+                f"deterministic legacy 1 GiB/2112 regime (kv={kv!r}, retention={retention!r}, mode={mode!r})"
+            )
+    block_size = MAMBA_SSM_BLOCK_SIZES[dtype]
+    if retention != 0 and retention % block_size != 0:
+        raise RuntimeError(
+            f"Existing service-reference.json has misaligned cache regime (dtype={dtype!r}, retention={retention})"
+        )
+    return (kv, dtype, retention)
+
+
+def verify_session_service_reference_compatibility(home: Path, binding: Any) -> None:
+    """Guard existing session resume against silently switching KV/Mamba cache regime BEFORE writing service-reference.json.
+
+    - Brand-new profiles (no service-reference.json, no latest.json, no runs/turn-*) are allowed freely.
+    - Existing sessions must match persisted (fixed_kv_bytes, mamba_ssm_cache_dtype, prefix_cache_retention_interval).
+    - Same-regime restarts (new guard/run_id/service_pid) are allowed to refresh service-reference.json.
+    """
+    svc_ref_path = home / "service-reference.json"
+    latest_path = home / "latest.json"
+    runs_dir = home / "runs"
+    has_runs = runs_dir.is_dir() and any(p.is_dir() and p.name.startswith("turn-") for p in runs_dir.iterdir())
+    is_existing_session = svc_ref_path.exists() or latest_path.exists() or has_runs
+    if not is_existing_session:
+        return
+
+    _cache_keys = ("fixed_kv_bytes", "mamba_ssm_cache_dtype", "prefix_cache_retention_interval")
+    binding_has_cache = isinstance(binding, dict) and any(k in binding for k in _cache_keys)
+    is_real_user = home.parent.name == "real-user"
+
+    if not svc_ref_path.is_file():
+        if is_real_user or binding_has_cache:
+            raise RuntimeError(
+                f"Existing session at {home} has persisted turns/latest.json but lacks service-reference.json; "
+                "refusing unverified service regime bind"
+            )
+        return
+    try:
+        prev_ref = json.loads(svc_ref_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise RuntimeError(f"Existing service-reference.json at {svc_ref_path} is unreadable/corrupt: {exc}") from exc
+
+    prev_has_cache = isinstance(prev_ref, dict) and any(k in prev_ref for k in _cache_keys)
+    if not is_real_user and not prev_has_cache and not binding_has_cache:
+        return
+
+    prev_regime = resolve_persisted_service_reference_cache_regime(prev_ref)
+
+    if not isinstance(binding, dict):
+        raise RuntimeError("Live service binding metadata missing while resuming existing session")
+    cur_kv = binding.get("fixed_kv_bytes")
+    cur_dtype = binding.get("mamba_ssm_cache_dtype")
+    cur_retention = binding.get("prefix_cache_retention_interval")
+    if (
+        isinstance(cur_kv, bool) or not isinstance(cur_kv, int)
+        or not isinstance(cur_dtype, str) or cur_dtype not in MAMBA_SSM_BLOCK_SIZES
+        or isinstance(cur_retention, bool) or not isinstance(cur_retention, int)
+    ):
+        raise RuntimeError(
+            "Live service binding lacks verified cache regime fields while resuming existing session: "
+            f"(kv={cur_kv!r}, dtype={cur_dtype!r}, retention={cur_retention!r})"
+        )
+    cur_regime = (cur_kv, cur_dtype, cur_retention)
+    if prev_regime != cur_regime:
+        raise RuntimeError(
+            f"Refusing to resume existing session {home.name!r} under incompatible service cache regime: "
+            f"session requires (fixed_kv_bytes={prev_regime[0]}, mamba_ssm_cache_dtype={prev_regime[1]!r}, "
+            f"prefix_cache_retention_interval={prev_regime[2]}), "
+            f"but live service provides (fixed_kv_bytes={cur_regime[0]}, mamba_ssm_cache_dtype={cur_regime[1]!r}, "
+            f"prefix_cache_retention_interval={cur_regime[2]})"
+        )
+
+
 def verify_ready_and_service_binding(
     guard: Path,
     cfg: Dict[str, Any],
     *,
     cmdline_fn: Callable[[int], Optional[List[str]]] = _read_proc_cmdline,
+    env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Verify official Guard ready.json & live service process bind run_id, PID, 65536, FULL_DECODE_ONLY/[1], 1 GiB KV."""
+    """Verify official Guard ready.json & live service process bind run_id, PID, 65536, FULL_DECODE_ONLY/[1], and configured KV/Mamba cache args."""
+    expected_cache = resolve_expected_cache_binding(cfg, env=env)
+    exp_kv = expected_cache["fixed_kv_bytes"]
+    exp_dtype = expected_cache["mamba_ssm_cache_dtype"]
+    exp_retention = expected_cache["prefix_cache_retention_interval"]
+
     manifest = json.loads((guard / "service/manifest.json").read_text(encoding="utf-8"))
     ready = json.loads((guard / "service/ready.json").read_text(encoding="utf-8"))
     exp_url = f"http://127.0.0.1:{cfg['port']}"
@@ -408,8 +600,21 @@ def verify_ready_and_service_binding(
         raise RuntimeError("wrong guarded service")
     if ready.get("run_id") != manifest.get("run_id"):
         raise RuntimeError("ready.json run_id disagrees with Guard manifest run_id")
-    if ready.get("fixed_kv_bytes") != cfg.get("fixed_kv_bytes", EXPECTED_FIXED_KV_BYTES):
-        raise RuntimeError("ready.json fixed_kv_bytes mismatch")
+    if ready.get("fixed_kv_bytes") != exp_kv:
+        raise RuntimeError(
+            f"ready.json fixed_kv_bytes mismatch: got {ready.get('fixed_kv_bytes')!r}, expected {exp_kv}"
+        )
+    if "mamba_ssm_cache_dtype" in ready and ready.get("mamba_ssm_cache_dtype") != exp_dtype:
+        raise RuntimeError(
+            f"ready.json mamba_ssm_cache_dtype mismatch: got {ready.get('mamba_ssm_cache_dtype')!r}, expected {exp_dtype!r}"
+        )
+    if (
+        "prefix_cache_retention_interval" in ready
+        and ready.get("prefix_cache_retention_interval") != exp_retention
+    ):
+        raise RuntimeError(
+            f"ready.json prefix_cache_retention_interval mismatch: got {ready.get('prefix_cache_retention_interval')!r}, expected {exp_retention}"
+        )
     if ready.get("enforce_eager") is not False:
         raise RuntimeError("guarded service must not run --enforce-eager")
     if ready.get("compilation_config") != EXPECTED_CG_COMPILATION_CONFIG:
@@ -423,33 +628,48 @@ def verify_ready_and_service_binding(
         raise RuntimeError(f"live guarded service PID {spid} not found in /proc")
     if "--enforce-eager" in cmdline:
         raise RuntimeError("live service process unexpectedly running --enforce-eager")
-    if "--max-model-len" not in cmdline or cmdline[cmdline.index("--max-model-len") + 1] != str(cfg["context"]):
+    if _single_flag_value(cmdline, "--max-model-len") != str(cfg["context"]):
         raise RuntimeError("live service --max-model-len mismatch")
-    if "--kv-cache-memory-bytes" not in cmdline or cmdline[cmdline.index("--kv-cache-memory-bytes") + 1] != str(cfg.get("fixed_kv_bytes", EXPECTED_FIXED_KV_BYTES)):
-        raise RuntimeError("live service --kv-cache-memory-bytes mismatch")
-    if "--compilation-config" not in cmdline:
+    if _single_flag_value(cmdline, "--kv-cache-memory-bytes") != str(exp_kv):
+        raise RuntimeError(
+            f"live service --kv-cache-memory-bytes mismatch: got {_single_flag_value(cmdline, '--kv-cache-memory-bytes')!r}, expected {exp_kv}"
+        )
+    live_cc_raw = _single_flag_value(cmdline, "--compilation-config")
+    if live_cc_raw is None:
         raise RuntimeError("live service missing --compilation-config")
-    live_cc = json.loads(cmdline[cmdline.index("--compilation-config") + 1])
+    live_cc = json.loads(live_cc_raw)
     if live_cc != EXPECTED_CG_COMPILATION_CONFIG:
         raise RuntimeError(f"live service --compilation-config mismatch: {live_cc}")
     if "--no-enable-prefix-caching" in cmdline or "--enable-prefix-caching" not in cmdline:
         raise RuntimeError("live service missing --enable-prefix-caching (or passed --no-enable-prefix-caching)")
-    if "--mamba-cache-mode" not in cmdline or cmdline[cmdline.index("--mamba-cache-mode") + 1] != "align":
+    if _single_flag_value(cmdline, "--mamba-cache-mode") != "align":
         raise RuntimeError("live service --mamba-cache-mode must be align")
-    if "--prefix-cache-retention-interval" not in cmdline or cmdline[cmdline.index("--prefix-cache-retention-interval") + 1] != "2112":
-        raise RuntimeError("live service --prefix-cache-retention-interval must be 2112")
+    live_dtype = _single_flag_value(cmdline, "--mamba-ssm-cache-dtype")
+    if live_dtype is None:
+        if expected_cache["mamba_ssm_cache_dtype_explicit"] or exp_dtype != DEFAULT_MAMBA_SSM_CACHE_DTYPE:
+            raise RuntimeError(f"live service missing --mamba-ssm-cache-dtype (expected {exp_dtype!r})")
+    elif live_dtype != exp_dtype:
+        raise RuntimeError(
+            f"live service --mamba-ssm-cache-dtype mismatch: got {live_dtype!r}, expected {exp_dtype!r}"
+        )
+    live_retention = _single_flag_value(cmdline, "--prefix-cache-retention-interval")
+    if live_retention != str(exp_retention):
+        raise RuntimeError(
+            f"live service --prefix-cache-retention-interval mismatch: got {live_retention!r}, expected {exp_retention}"
+        )
 
     return {
         "verified": True,
         "run_id": manifest["run_id"],
         "service_pid": spid,
         "context": cfg["context"],
-        "fixed_kv_bytes": cfg.get("fixed_kv_bytes", EXPECTED_FIXED_KV_BYTES),
+        "fixed_kv_bytes": exp_kv,
         "compilation_config": live_cc,
         "enforce_eager": False,
         "enable_prefix_caching": True,
         "mamba_cache_mode": "align",
-        "prefix_cache_retention_interval": 2112,
+        "mamba_ssm_cache_dtype": exp_dtype,
+        "prefix_cache_retention_interval": exp_retention,
     }
 
 

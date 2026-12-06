@@ -1,0 +1,27 @@
+{
+  "schema": "uaea.n1x.bolt_manual_launch.b1_8gib.v1",
+  "linux_root": "/path/to/bolt-installation",
+  "distro": "Your-WSL-distribution",
+  "powershell_windows": "C:\\path\\to\\pwsh.exe",
+  "model": "local-model",
+  "port": 8080,
+  "context": 65536,
+  "engine_budget_bytes": 42949672960,
+  "non_kv_reserve_bytes": 34359738368,
+  "fixed_kv_bytes": 8589934592,
+  "monitor_status": "Fail closed on missing or stale telemetry",
+  "experiment_timeout_seconds": 1800,
+  "default_service_lifecycle": "manual",
+  "controller_linux": "guard_ctl.py",
+  "gpu_adapter": "EXACT-ADAPTER-NAME",
+  "dedicated_bytes": "SET_VERIFIED_CAPACITY_BYTES",
+  "gpu_stop_bytes": "SET_APPROVED_STOP_BYTES",
+  "overlay": "/path/to/path-b1-8gib-kv-overlay/overlay",
+  "conflicting_ports": [
+    8000
+  ],
+  "gpu_memory_utilization": 0.75,
+  "mamba_ssm_cache_dtype": "bfloat16",
+  "prefix_cache_retention_interval": 2112,
+  "allow_b1_dtype_env_override": true
+}

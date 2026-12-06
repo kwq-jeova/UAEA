@@ -237,8 +237,8 @@ def main():
     parser.add_argument("--run-id", help="run_id from the user's confirmed status")
     args = parser.parse_args()
     try:
-        from daily_paths import CODE, launch_config
-        service = Service(launch_config(), CODE / "bolt-64k-launch")
+        from daily_paths import launch_bundle_dir, launch_config
+        service = Service(launch_config(), launch_bundle_dir())
         value = service.stop(args.run_id) if args.action == "stop" else getattr(service, args.action)()
     except Exception as exc:
         value = result("blocked", f"Guard 无法核实：{type(exc).__name__}: {exc}")

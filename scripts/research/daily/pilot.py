@@ -276,9 +276,10 @@ def run_profile(a, home):
  else:
   if a.guard is None:a.guard=auto_guard()
   binding=owned_guard(a.guard)
+  daily_guard_gate.verify_session_service_reference_compatibility(home,binding)
   svc_ref={"guard":str(a.guard),"run_id":json.loads((a.guard/"service/manifest.json").read_text())["run_id"],"scope":"references existing protected service; does not launch or reconfigure it"}
   if isinstance(binding,dict):
-   svc_ref.update({k:binding[k] for k in ("service_pid","context","fixed_kv_bytes","compilation_config","enforce_eager","enable_prefix_caching","mamba_cache_mode","prefix_cache_retention_interval") if k in binding})
+   svc_ref.update({k:binding[k] for k in ("service_pid","context","fixed_kv_bytes","compilation_config","enforce_eager","enable_prefix_caching","mamba_cache_mode","mamba_ssm_cache_dtype","prefix_cache_retention_interval") if k in binding})
   (home/"service-reference.json").write_text(json.dumps(svc_ref,ensure_ascii=False,indent=2))
  study.INPUT_ORIGIN = "cpu_fixture" if a.cpu_fixture else "controlled_rehearsal" if a.rehearsal else "operator_supplied"
  study.P["source_root"]=str(workspace)
