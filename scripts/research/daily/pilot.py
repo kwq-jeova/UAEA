@@ -189,6 +189,8 @@ def main():
                 help="Explicit Goal projection gate: off | shadow_capture (default) | guarded_projection")
  p.add_argument("--goal-max-age-turns",type=int,default=4,help="Max unconfirmed open head age in turns")
  p.add_argument("--goal-max-compactions",type=int,default=1,help="Max unconfirmed compactions before unconfirmed_aged")
+ p.add_argument("--goal-sidecar",action="store_true",default=False,help="Opt-in Route B post-turn Goal sidecar (symmetric in shadow_capture and guarded_projection)")
+ p.add_argument("--goal-sidecar-thinking",action="store_true",default=False,help="Enable thinking on Route B Goal sidecar calls (default False)")
  a=p.parse_args()
  if a.cpu_form_fixture and not a.cpu_fixture:p.error("form fixture is CPU-only")
  if not a.profile.replace("-","").replace("_","").isalnum():p.error("simple profile name required")
@@ -302,6 +304,8 @@ def run_profile(a, home):
   study.GOAL_PROJECTION_POLICY=GuardedProjectionPolicy(
       mode=goal_mode,max_unconfirmed_age_turns=goal_max_age,
       max_unconfirmed_compactions=goal_max_comp)
+  study.GOAL_SIDECAR_ENABLED=bool(getattr(a,"goal_sidecar",False))
+  study.GOAL_SIDECAR_ENABLE_THINKING=bool(getattr(a,"goal_sidecar_thinking",False))
  _sync_goal_policy()
  def _load_goal_controls():
   ctrl_path=home/"goal-operator-controls.jsonl"

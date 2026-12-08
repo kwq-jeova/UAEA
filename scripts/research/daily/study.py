@@ -28,6 +28,7 @@ from research.goal_lifecycle import (
 )
 ACTIVE=None;ARM=None;PHASE=None;POLICY=None;CPU=False;CPU_MODE=None;CPU_RUN_NAME="cpu"
 GOAL_PROJECTION_MODE=None;GOAL_PROJECTION_POLICY=None;PENDING_GOAL_CONTROLS=None;GOAL_PROJECTION_LOCK_MODE=None
+GOAL_SIDECAR_ENABLED=False;GOAL_SIDECAR_ENABLE_THINKING=False;GOAL_SIDECAR_CLIENT=None
 def append(p,v):
  with p.open("a",encoding="utf-8")as f:f.write(json.dumps(v,ensure_ascii=False)+"\n");f.flush()
 def digest(data):return hashlib.sha256(data).hexdigest()
@@ -88,6 +89,7 @@ import daily_delivery_check
 import daily_compact_receipts
 from research.goal_view_condition import prepare_goal_view, _score as score_goal_view
 import daily_cf3_projection
+import daily_goal_sidecar
 def should_restrict_repeated_unavailable_web(q, emitted):
  if not emitted or any(t.get("name") in WEB_NAMES for t in q["tools"]):
   return False
@@ -143,7 +145,7 @@ class Capture(daily_host.Original):
   _sess_root=self.out.parent.parent if self.out.parent.name=="runs" else self.out.parent
   self.session_skill_root=_sess_root/"session-skills-root"
   self.active_codex_home=self.out/"codex-home"
-  self.goal_store=None;self.goal_policy=None;self.prior_entry_outcome=None;self.goal_lock_mode=None
+  self.goal_store=None;self.goal_policy=None;self.prior_entry_outcome=None;self.goal_lock_mode=None;self.goal_sidecar_enabled=bool(GOAL_SIDECAR_ENABLED)
   self._pending_compaction_pair=None;self._pending_compaction_pairs=[];self.last_goal_telemetry=None;self.unapplied_goal_controls=[]
   self.progress_parser=SSEProgress(self.policy,self.observe_current_event)
   kw["stream_observer"]=self.observe;super().__init__(*a,**kw)
@@ -239,8 +241,10 @@ class Capture(daily_host.Original):
     if goal_telemetry.get("projection_mode")!="shadow_capture" or goal_telemetry.get("effective_wire_arm")!="off":
      raise StopRequested("STEP1A_SHADOW_LOCK_VIOLATION")
     goal_telemetry["step1a_shadow_locked"]=True
-   effective_arm=goal_telemetry["effective_wire_arm"]
+   _sc_on=bool(getattr(self,"goal_sidecar_enabled",False))
+   effective_arm="off" if _sc_on else goal_telemetry["effective_wire_arm"]
    goal_telemetry["attempt"]=self.count
+   goal_telemetry["goal_sidecar_enabled"]=_sc_on
    self.last_goal_telemetry=goal_telemetry
    append(self.out/"goal-projection-telemetry.jsonl",goal_telemetry)
   q,proof=prepare_goal_view(q,effective_arm,expected_view=expected,compact=compact,current_index=source.get("current_goal_index"))
@@ -386,11 +390,35 @@ class Capture(daily_host.Original):
     _sess_skills=getattr(self,"session_skill_root",None)
     _surviving_host={k:v for k,v in host.items() if k not in recovery_omitted_keys}
     _host_ext_indices={_i for _i,_it in enumerate(q.get("input",[])) if id(_it) in host_injected_external_obj_ids}
+    _goal_proj_payload=None
+    _lifecycle_wire_arm=(goal_telemetry or {}).get("effective_wire_arm","off")
+    _approved_active_ids={
+        h["candidate_id"] for h in ((goal_telemetry or {}).get("projected_heads") or [])
+        if isinstance(h,dict) and isinstance(h.get("candidate_id"),str)
+    }
+    if (getattr(self,"goal_sidecar_enabled",False)
+        and self.goal_policy is not None
+        and self.goal_store is not None
+        and self.goal_policy.mode=="guarded_projection"
+        and self.goal_lock_mode!="shadow_capture"
+        and _lifecycle_wire_arm=="on"
+        and bool(_approved_active_ids)):
+     _goal_proj_payload=daily_goal_sidecar.build_goal_projection_from_journal(
+         self.goal_store,runtime_ctx["thread_id"],
+         max_bytes=daily_goal_sidecar.GOAL_PROJECTION_MAX_BYTES,
+         current_turn=(goal_telemetry or {}).get("turn_index"),
+         current_compactions=(goal_telemetry or {}).get("compactions_total"),
+         for_next_turn=False,
+         allowed_active_candidate_ids=_approved_active_ids,
+         native_fallback=self.out/"app-server-events.jsonl",
+         verify_sources=True,
+         require_active=True)
     q,cf3_meta=daily_cf3_projection.project_request_cf3(
         q,host_blocks=_surviving_host,session_skill_root=_sess_skills,active_skills_sources=_active_skills,
         native_index=getattr(self,"_native_context",None),
         already_omitted_keys=recovery_omitted_keys,host_byte_limit=getattr(self,"max_recovery_bytes",24000),
-        host_injected_external_indices=_host_ext_indices)
+        host_injected_external_indices=_host_ext_indices,
+        goal_projection_payload=_goal_proj_payload)
    if compact_recovery_report is not None:
     _extra_trims=list(cf3_meta.get("budget_trimmed_keys") or [])
     _all_omitted=list(dict.fromkeys(list(compact_recovery_report.get("omitted_explanations") or [])+_extra_trims))
@@ -406,10 +434,32 @@ class Capture(daily_host.Original):
   final_goal_check=score_goal_view(q,effective_arm,expected,compact)
   if not final_goal_check["valid"]:
    raise StopRequested("WIRE_CONDITION_INVALID_FINAL:"+repr(final_goal_check["reasons"]))
+  if cf3_meta.get("applied"):
+   _host_goal_audit_indices=set(cf3_meta.get("host_owned_item_indices") or [])|set(cf3_meta.get("goal_projection_item_indices") or [])
+  else:
+   _host_goal_audit_indices={_i for _i,_it in enumerate(q.get("input",[])) if id(_it) in host_injected_external_obj_ids or (isinstance(_it,dict) and _it.get("role")=="developer")}
+  outbound_goal_audit=daily_goal_sidecar.inspect_outbound_goal_projection(
+      q,host_owned_indices=_host_goal_audit_indices,native_index=getattr(self,"_native_context",None))
+  _wire_goal_blocks=int(outbound_goal_audit["goal_projection_block_count"])
+  _wire_goal_bytes=int(outbound_goal_audit["projected_goal_bytes"])
+  if int(outbound_goal_audit["developer_goal_projection_bytes"])>0:
+   raise StopRequested("WIRE_CONDITION_INVALID_FINAL:DEVELOPER_GOAL_PROJECTION_FORBIDDEN")
+  if goal_telemetry is not None and goal_telemetry.get("effective_wire_arm")!="on" and _wire_goal_blocks>0:
+   raise StopRequested("WIRE_CONDITION_INVALID_FINAL:GOAL_PROJECTION_LEAK_ON_OFF_ARM")
+  if goal_telemetry is not None and getattr(self,"goal_sidecar_enabled",False):
+   _approved_check={h["candidate_id"] for h in (goal_telemetry.get("projected_heads") or []) if isinstance(h,dict) and isinstance(h.get("candidate_id"),str)}
+   if not set(outbound_goal_audit["projected_active_candidate_ids"]).issubset(_approved_check):
+    raise StopRequested("WIRE_CONDITION_INVALID_FINAL:UNAPPROVED_GOAL_CANDIDATE_ON_WIRE")
   proof["pre_final_body_sha256"]=proof.get("body_sha256")
   proof["body_sha256"]=final_goal_check["body_sha256"]
   proof["final_outbound_sha256"]=final_goal_check["body_sha256"]
-  proof["final_arm_off_verified"]=bool(effective_arm=="off" and not compact and final_goal_check["valid"])
+  proof["goal_projection_block_count"]=_wire_goal_blocks
+  proof["projected_goal_candidate_ids"]=list(outbound_goal_audit["projected_goal_candidate_ids"])
+  proof["projected_active_goal_candidate_ids"]=list(outbound_goal_audit["projected_active_candidate_ids"])
+  proof["projected_shelved_goal_candidate_ids"]=list(outbound_goal_audit["projected_shelved_candidate_ids"])
+  proof["projected_goal_bytes"]=_wire_goal_bytes
+  proof["final_outbound_goal_audit"]=outbound_goal_audit
+  proof["final_arm_off_verified"]=bool(effective_arm=="off" and not compact and final_goal_check["valid"] and _wire_goal_blocks==0 and _wire_goal_bytes==0)
   proof["final_current_xml_indices"]=final_goal_check["current_xml_indices"]
   proof["final_unbound_xml"]=final_goal_check["unbound_xml"]
   proof["final_unbound_native"]=final_goal_check["unbound_native"]
@@ -417,8 +467,9 @@ class Capture(daily_host.Original):
   proof["stage"]="final_outbound"
   dump(self.out/f"projection-proof-{self.count}.json",proof)
   dump(self.out/f"actual-projected-request-{self.count}.json",q)
+  _actual_wire_arm="on" if (effective_arm=="on" or _wire_goal_blocks>0) else "off"
   if not compact and (getattr(self,"_pending_compaction_pairs",None) or self._pending_compaction_pair is not None):
-   self._flush_compaction_pair(q,effective_arm,goal_telemetry)
+   self._flush_compaction_pair(q,_actual_wire_arm,goal_telemetry)
   return q,d
  def _queue_pending_compaction(self,pending_pair):
   if not hasattr(self,"_pending_compaction_pairs") or self._pending_compaction_pairs is None:
@@ -780,6 +831,16 @@ def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=No
     "new_calls":[e["params"]["item"]for e in tail if e.get("method")=="item/completed"and e["params"]["item"].get("type")=="dynamicToolCall"],"provider_requests":app._history_bridge.count,"arm":ARM,"phase":PHASE}
    if delivery.get("reason") in (daily_delivery_check.STAGE,daily_delivery_check.REASON,daily_delivery_check.DEGENERATE,daily_delivery_check.PREAMBLE,daily_delivery_check.OUTAGE):result["reason"]=delivery["reason"]
    if completed:POLICY.evaluate(completed=True)
+   if (completed and GOAL_SIDECAR_ENABLED and active_goal_policy is not None
+       and active_goal_policy.mode in ("shadow_capture","guarded_projection")):
+    _sc_cfg={"model":"daily-cpu-fixture"} if CPU else launch_config()
+    _sc_url="http://127.0.0.1:18437" if CPU else guarded_url(_sc_cfg)
+    _sc_asst="\n\n".join(a for a in answers if isinstance(a,str))
+    result["goal_sidecar"]=daily_goal_sidecar.run_post_turn_sidecar_for_journal(
+        store=store,thread_id=thread,turn_id=target_turn,user_request=text,
+        assistant_final_text=_sc_asst,out_dir=out,base_url=_sc_url,model=_sc_cfg["model"],
+        enable_thinking=bool(GOAL_SIDECAR_ENABLE_THINKING),client=GOAL_SIDECAR_CLIENT,
+        projection_mode=active_goal_policy.mode)
    if completed and getattr(app, "controlled_compaction", False):
     from research.longitudinal_dialogue import compact_existing_thread
     guard_check(guard)

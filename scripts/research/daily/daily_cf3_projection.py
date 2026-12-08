@@ -48,6 +48,7 @@ MUTABLE_HOST_KEYS: tuple[str, ...] = (
     "uaea.semantic_state_projection",
 )
 MUTABLE_HOST_KEY_SET: frozenset[str] = frozenset(MUTABLE_HOST_KEYS)
+GOAL_PROJECTION_KEY = "uaea.goal_projection"
 
 STATIC_HOST_APPLICATION_KEYS: tuple[str, ...] = (
     "uaea.runtime_facts.model",
@@ -596,7 +597,7 @@ def _strip_prior_host_blocks_with_map(
                                     break
 
                 elif role == "user":
-                    for key in MUTABLE_HOST_KEYS:
+                    for key in (*MUTABLE_HOST_KEYS, GOAL_PROJECTION_KEY):
                         if _is_complete_single_envelope(text, key):
                             host_proven = (
                                 (native_index is not None and native_index.xml_source(item, key) == "host")
@@ -714,7 +715,7 @@ def measure_host_recovery_wire_bytes(
         if role == "developer" and (tag == HOST_MUTABLE_CONTRACT_KEY or tag.startswith("uaea.")):
             if not _is_user_provenance_item(item, native_index):
                 host_items.append(item)
-        elif role == "user" and (tag in MUTABLE_HOST_KEY_SET or tag.startswith("external_uaea.")):
+        elif role == "user" and (tag in MUTABLE_HOST_KEY_SET or tag == GOAL_PROJECTION_KEY or tag.startswith("external_uaea.")):
             if not _is_user_provenance_item(item, native_index):
                 host_items.append(item)
     if not host_items:
@@ -735,6 +736,7 @@ def project_request_cf3(
     already_omitted_keys: Iterable[str] = (),
     host_byte_limit: int | None = None,
     host_injected_external_indices: set[int] | frozenset[int] | None = None,
+    goal_projection_payload: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Apply formal CF3 projection to a non-compact Responses API payload.
 
@@ -965,10 +967,24 @@ def project_request_cf3(
             }
         )
 
+    # Prepare optional bounded <uaea.goal_projection> (EXCLUSIVELY role="user" trailing Host cluster; 0 B in developer).
+    active_goal_proj: dict[str, Any] | None = None
+    if goal_projection_payload is not None:
+        import daily_goal_sidecar as _goal_sidecar
+        active_goal_proj = _goal_sidecar.build_goal_projection_payload(
+            active_heads=list(goal_projection_payload.get("active_heads") or []),
+            shelved_heads=list(goal_projection_payload.get("shelved_heads") or []),
+            omitted_active_heads=int(goal_projection_payload.get("omitted_active_heads", 0)),
+            omitted_shelved_heads=int(goal_projection_payload.get("omitted_shelved_heads", 0)),
+            max_bytes=_goal_sidecar.GOAL_PROJECTION_MAX_BYTES,
+        )
+    goal_projection_trims: list[str] = []
+
     # Helper to assemble final items; <uaea.host_mutable_contract> is ALWAYS preserved (non-trimmable authority).
-    def _assemble(static_keys: list[str]) -> tuple[list[dict[str, Any]], list[str], str, set[int]]:
+    def _assemble(static_keys: list[str]) -> tuple[list[dict[str, Any]], list[str], str, set[int], set[int]]:
         head_insert: list[dict[str, Any]] = list(skills_head_items)
         host_obj_ids: set[int] = set(host_external_obj_ids)
+        goal_proj_obj_ids: set[int] = set()
         contract_item = {
             "type": "message",
             "role": "developer",
@@ -994,6 +1010,13 @@ def project_request_cf3(
                 mutable_items.append(m_item)
                 host_obj_ids.add(id(m_item))
                 mut_keys.append(k)
+        if active_goal_proj is not None:
+            g_body = json.dumps(active_goal_proj, ensure_ascii=False, separators=(",", ":"))
+            g_item = _render_host_block_item(GOAL_PROJECTION_KEY, g_body, role="user")
+            mutable_items.append(g_item)
+            host_obj_ids.add(id(g_item))
+            goal_proj_obj_ids.add(id(g_item))
+            mut_keys.append(GOAL_PROJECTION_KEY)
 
         def _is_host_suffix(it: dict[str, Any]) -> bool:
             if not _is_trailing_host_user_item(it):
@@ -1021,7 +1044,7 @@ def project_request_cf3(
             else:
                 items = items + mutable_items
                 placement_mode = "tail_after_non_user"
-        return items, mut_keys, placement_mode, host_obj_ids
+        return items, mut_keys, placement_mode, host_obj_ids, goal_proj_obj_ids
 
     ordered_static = [
         k for k in (
@@ -1035,7 +1058,7 @@ def project_request_cf3(
     #    Measure and trim ONLY Host-injected items from THIS pass; NEVER touch user-origin quotes,
     #    and NEVER drop mandatory <uaea.host_mutable_contract>.
     budget_trimmed_keys: list[str] = []
-    items, mutable_keys_emitted, placement, host_obj_ids = _assemble(ordered_static)
+    items, mutable_keys_emitted, placement, host_obj_ids, goal_proj_obj_ids = _assemble(ordered_static)
     final_host_bytes = measure_host_recovery_wire_bytes(items, host_item_obj_ids=host_obj_ids)
 
     def _trim_host_injected_external_tiers() -> None:
@@ -1055,7 +1078,7 @@ def project_request_cf3(
                     payload["background_omitted_for_budget"] = True
                     it["content"] = [{"type": "input_text", "text": "<external_uaea.semantic_interpretations>\n" + json.dumps(payload, ensure_ascii=False) + "\n</external_uaea.semantic_interpretations>"}]
                     budget_trimmed_keys.append("uaea.semantic_interpretations.background")
-                    items, mutable_keys_emitted, placement, host_obj_ids = _assemble(ordered_static)
+                    items, mutable_keys_emitted, placement, host_obj_ids, goal_proj_obj_ids = _assemble(ordered_static)
                     final_host_bytes = measure_host_recovery_wire_bytes(items, host_item_obj_ids=host_obj_ids)
                     break
         if final_host_bytes <= host_byte_limit:
@@ -1076,7 +1099,7 @@ def project_request_cf3(
                         retained["older_requests_omitted_for_budget"] = True
                         trimmed_any = True
                         it["content"] = [{"type": "input_text", "text": "<external_uaea.retained_user_requests>\n" + json.dumps(retained, ensure_ascii=False) + "\n</external_uaea.retained_user_requests>"}]
-                        items, mutable_keys_emitted, placement, host_obj_ids = _assemble(ordered_static)
+                        items, mutable_keys_emitted, placement, host_obj_ids, goal_proj_obj_ids = _assemble(ordered_static)
                         final_host_bytes = measure_host_recovery_wire_bytes(items, host_item_obj_ids=host_obj_ids)
                     if trimmed_any:
                         budget_trimmed_keys.append("uaea.retained_user_requests.older")
@@ -1115,7 +1138,7 @@ def project_request_cf3(
                         if changed:
                             it["content"] = [{"type": "input_text", "text": "<external_uaea.recovery_sources>\n" + json.dumps(sources, ensure_ascii=False) + "\n</external_uaea.recovery_sources>"}]
                             budget_trimmed_keys.append(f"uaea.recovery_sources.text:{lim}")
-                            items, mutable_keys_emitted, placement, host_obj_ids = _assemble(ordered_static)
+                            items, mutable_keys_emitted, placement, host_obj_ids, goal_proj_obj_ids = _assemble(ordered_static)
                             final_host_bytes = measure_host_recovery_wire_bytes(items, host_item_obj_ids=host_obj_ids)
                             if final_host_bytes <= host_byte_limit:
                                 break
@@ -1126,7 +1149,7 @@ def project_request_cf3(
                             src_list.pop()
                             dropped_src += 1
                             it["content"] = [{"type": "input_text", "text": "<external_uaea.recovery_sources>\n" + json.dumps(sources, ensure_ascii=False) + "\n</external_uaea.recovery_sources>"}]
-                            items, mutable_keys_emitted, placement, host_obj_ids = _assemble(ordered_static)
+                            items, mutable_keys_emitted, placement, host_obj_ids, goal_proj_obj_ids = _assemble(ordered_static)
                             final_host_bytes = measure_host_recovery_wire_bytes(items, host_item_obj_ids=host_obj_ids)
                         if dropped_src:
                             budget_trimmed_keys.append(f"uaea.recovery_sources.entries:{dropped_src}")
@@ -1141,18 +1164,27 @@ def project_request_cf3(
                 host_external_obj_ids.discard(id(it))
                 base_items[:] = [b for b in base_items if id(b) != id(it)]
                 budget_trimmed_keys.append("uaea.semantic_interpretations")
-                items, mutable_keys_emitted, placement, host_obj_ids = _assemble(ordered_static)
+                items, mutable_keys_emitted, placement, host_obj_ids, goal_proj_obj_ids = _assemble(ordered_static)
                 final_host_bytes = measure_host_recovery_wire_bytes(items, host_item_obj_ids=host_obj_ids)
                 break
 
     if host_byte_limit is not None and final_host_bytes > host_byte_limit:
         _trim_host_injected_external_tiers()
+    if host_byte_limit is not None and final_host_bytes > host_byte_limit and active_goal_proj is not None:
+        import daily_goal_sidecar as _goal_sidecar
+        while final_host_bytes > host_byte_limit and active_goal_proj is not None:
+            active_goal_proj, _gp_trim = _goal_sidecar.trim_goal_projection_step(active_goal_proj)
+            if _gp_trim:
+                goal_projection_trims.append(_gp_trim)
+                budget_trimmed_keys.append(_gp_trim)
+            items, mutable_keys_emitted, placement, host_obj_ids, goal_proj_obj_ids = _assemble(ordered_static)
+            final_host_bytes = measure_host_recovery_wire_bytes(items, host_item_obj_ids=host_obj_ids)
     if host_byte_limit is not None and final_host_bytes > host_byte_limit:
         for opt_key in OPTIONAL_BUDGET_TRIM_ORDER:
             if opt_key in ordered_static:
                 ordered_static.remove(opt_key)
                 budget_trimmed_keys.append(opt_key)
-                items, mutable_keys_emitted, placement, host_obj_ids = _assemble(ordered_static)
+                items, mutable_keys_emitted, placement, host_obj_ids, goal_proj_obj_ids = _assemble(ordered_static)
                 final_host_bytes = measure_host_recovery_wire_bytes(items, host_item_obj_ids=host_obj_ids)
                 if final_host_bytes <= host_byte_limit:
                     break
@@ -1163,6 +1195,19 @@ def project_request_cf3(
         )
 
     cleaned["input"] = items
+    host_owned_item_indices = sorted(
+        _idx for _idx, _it in enumerate(items)
+        if id(_it) in host_obj_ids or (isinstance(_it, dict) and _it.get("role") == "developer")
+    )
+    goal_projection_item_indices = sorted(
+        _idx for _idx, _it in enumerate(items) if id(_it) in goal_proj_obj_ids
+    )
+    import daily_goal_sidecar as _goal_sidecar_audit
+    _final_goal_audit = _goal_sidecar_audit.inspect_outbound_goal_projection(
+        cleaned,
+        host_owned_indices=set(host_owned_item_indices),
+        native_index=native_index,
+    )
     meta = {
         "schema": "uaea.cf3_projection.v1",
         "applied": True,
@@ -1183,5 +1228,15 @@ def project_request_cf3(
         "budget_trimmed_keys": budget_trimmed_keys,
         "final_host_recovery_bytes": final_host_bytes,
         "host_byte_limit": host_byte_limit,
+        "host_owned_item_indices": host_owned_item_indices,
+        "goal_projection_item_indices": goal_projection_item_indices,
+        "goal_projection_block_count": int(_final_goal_audit["goal_projection_block_count"]),
+        "goal_projection_included": bool(_final_goal_audit["goal_projection_block_count"] > 0),
+        "goal_projection_bytes": int(_final_goal_audit["projected_goal_bytes"]),
+        "projected_goal_candidate_ids": list(_final_goal_audit["projected_goal_candidate_ids"]),
+        "projected_active_goal_candidate_ids": list(_final_goal_audit["projected_active_candidate_ids"]),
+        "projected_shelved_goal_candidate_ids": list(_final_goal_audit["projected_shelved_candidate_ids"]),
+        "goal_projection_trims": goal_projection_trims,
+        "developer_mutable_goal_bytes": int(_final_goal_audit["developer_goal_projection_bytes"]),
     }
     return cleaned, meta
