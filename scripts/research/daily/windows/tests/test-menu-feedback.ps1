@@ -108,3 +108,30 @@ function Get-SessionList { @{sessions=@()} }
 foreach ($k in @('Spacebar','Escape','Escape','Escape')) { $keys.Enqueue($k) }
 $result=(Show-Launcher $true 6>&1 | Out-String)
 Check ($result.Contains('查看模型状态') -and !$result.Contains('预览永久删除') -and !$result.Contains('恢复会话')) 'empty removed list offers only applicable operations'
+
+# The action menu dispatches M without launching a session or touching the service.
+function Read-MenuKey { 'D2' }
+foreach ($k in @('Spacebar','M','Escape')) { $keys.Enqueue($k) }
+$result=(Show-Launcher $false 6>&1 | Out-String)
+Check ($result.Contains('Goal 研究模式') -and $result.Contains('Goal Step 2 OFF') -and $script:goalMode -eq 'shadow_capture' -and $launches -eq 0) 'Space > M updates the Goal status in place'
+
+# Walk across section headings using only arrows. Empty daily list has five
+# session operations, three service operations, then the two settings.
+$script:LaunchMode='standard'
+function Get-ModelState { @{state='other_mode'; running_mode='b1-a'; detail='verified'} }
+function Get-SessionList { @{sessions=@()} }
+function Read-MenuKey { $script:choiceKeys.Dequeue() }
+$script:choiceKeys=[Collections.Generic.Queue[string]]::new()
+foreach ($k in @('DownArrow','Enter')) { $choiceKeys.Enqueue($k) }
+$keys.Enqueue('Spacebar')
+foreach ($n in 1..9) { $keys.Enqueue('DownArrow') }
+foreach ($k in @('Enter','Escape')) { $keys.Enqueue($k) }
+$result=(Show-Launcher $false 6>&1 | Out-String -Width 256)
+Check ($result.Contains('会话操作') -and $result.Contains('模型服务') -and $result.Contains('运行设置') -and $result.Contains('模型缓存档位    1 GiB 标准') -and $result.Contains('Goal 研究模式   Step 2 OFF')) 'three action groups show both setting values'
+Check ($result.Contains('下次启动 1 GiB 标准') -and $result.Contains('运行档位 B1 A') -and $script:goalMode -eq 'guarded_projection' -and $choiceKeys.Count -eq 0 -and $launches -eq 0) 'arrow-only navigation selects Goal ON while the verified running service differs from the next start'
+# K uses the same keyboard interaction. Stub only the user preference write.
+function Save-LaunchMode($Name) { $script:savedChoice=$Name }
+foreach ($k in @('DownArrow','Enter','DownArrow','Escape')) { $choiceKeys.Enqueue($k) }
+Select-LaunchMode
+Select-LaunchMode
+Check ($script:savedChoice -eq 'b1-a' -and $script:LaunchMode -eq 'b1-a' -and $script:goalMode -eq 'guarded_projection') 'arrows confirm cache mode, Escape cancels, Goal choice stays independent'

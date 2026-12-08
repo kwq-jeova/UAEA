@@ -2,6 +2,19 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PYTHONDONTWRITEBYTECODE=1
+# Route before importing Daily, resolving its data root, or consulting its Guard.
+if [[ "${1:-}" == "--provider" ]]; then
+    case "${2:-}" in
+        gemini)
+            shift 2
+            unset GEMINI_API_KEY GOOGLE_API_KEY
+            exec python3 -B "$SCRIPT_DIR/../../smoke_gemini_gateway.py" "$@"
+            ;;
+        local-bolt) shift 2 ;;
+        *) echo "Unknown provider" >&2; exit 2 ;;
+    esac
+fi
+
 
 PY_CODE=$(cat <<'PYRUN'
 import argparse
@@ -122,6 +135,9 @@ def main() -> int:
     parser.add_argument("--guard", type=Path, default=None, help="Optional explicit Guard record directory")
     parser.add_argument("--cpu-fixture", action="store_true", help="Run against local CPU protocol fixture (offline)")
     parser.add_argument("--dry-run", action="store_true", help="Verify paths/checkpoint and print pilot.py command without launching")
+    parser.add_argument("--goal-projection-mode", choices=("off", "shadow_capture", "guarded_projection"))
+    parser.add_argument("--goal-sidecar", action="store_true")
+    parser.add_argument("--goal-sidecar-thinking", action="store_true")
     args = parser.parse_args(argv)
 
     if args.list or (not args.profile_pos and not args.profile_opt):
@@ -139,6 +155,13 @@ def main() -> int:
         cmd.append("--cpu-fixture")
     if args.guard is not None:
         cmd.extend(["--guard", str(args.guard)])
+
+    if args.goal_sidecar:
+        cmd.append("--goal-sidecar")
+    if args.goal_projection_mode is not None:
+        cmd.extend(["--goal-projection-mode", args.goal_projection_mode])
+    if args.goal_sidecar_thinking:
+        cmd.append("--goal-sidecar-thinking")
 
     if args.branch_from:
         try:

@@ -1,0 +1,65 @@
+﻿# CPU only: exercise Invoke-Daily and the real shell parser/exec with an argv probe.
+param([string]$Launcher = (Join-Path (Split-Path $PSScriptRoot -Parent) 'uaea.ps1'),
+      [string]$TestDistro = $env:UAEA_LAUNCHER_DISTRO)
+$ErrorActionPreference='Stop'
+$tempRoot=[IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$dir=Join-Path $tempRoot ('uaea goal fixture '+[guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($dir)
+$enc=[Text.UTF8Encoding]::new($false)
+function Write-Fixture($Name,$Text) { [IO.File]::WriteAllText((Join-Path $dir $Name),$Text,$enc) }
+function Check($ok,$description) { if (!$ok) { throw $description }; Write-Host "PASS $description" }
+try {
+    $distArgs=if ($TestDistro) { @('-d',$TestDistro) }
+    $linux=(wsl.exe @distArgs --exec wslpath -u $dir).Trim()
+    if ($LASTEXITCODE -or !$linux.StartsWith('/')) { throw 'Temporary WSL path unavailable' }
+    $src=Join-Path (Split-Path (Split-Path $Launcher -Parent) -Parent) 'start_runtime.sh'
+    Copy-Item -LiteralPath $src -Destination $dir
+    [void][IO.Directory]::CreateDirectory((Join-Path $dir 'research'))
+    Write-Fixture 'research/check_checkpoint.py' 'def inspect(*args): raise AssertionError("unexpected checkpoint access")'
+    Write-Fixture 'study.py' ''
+    Write-Fixture 'entry_helpers.py' ''
+    Write-Fixture 'daily_paths.py' 'from pathlib import Path; DATA=Path(__file__).parent'
+    Write-Fixture 'pilot.py' @'
+import json, sys
+from pathlib import Path
+def auto_guard(): return "fixture"
+def owned_guard(guard): assert guard == "fixture"
+if __name__ == "__main__":
+    root = Path(__file__).parent
+    with (root/"calls.jsonl").open("a", encoding="utf-8") as out:
+        print(json.dumps(sys.argv[1:]), file=out)
+    if (root/"reject").exists():
+        print("Host fixture: step1a shadow lock rejected guarded_projection", flush=True)
+        sys.exit(7)
+'@
+    $params=@{DailyDir=$linux; LaunchMode='standard'}
+    if ($TestDistro) { $params.Distro=$TestDistro }
+    . $Launcher @params
+    function Read-MenuKey { $script:nextKey }
+    function Last-Args { (Get-Content -LiteralPath (Join-Path $dir 'calls.jsonl') -Tail 1) | ConvertFrom-Json }
+    $plain='--profile|step2_s01|--expected-profile|test-id'
+    foreach ($case in @(
+        @{Key=$null; Args=$plain},
+        @{Key='D2'; Args="$plain|--goal-sidecar|--goal-projection-mode|shadow_capture"},
+        @{Key='NumPad3'; Args="$plain|--goal-sidecar|--goal-projection-mode|guarded_projection"},
+        @{Key='Escape'; Args="$plain|--goal-sidecar|--goal-projection-mode|guarded_projection"},
+        @{Key='D1'; Args=$plain}
+    )) {
+        if ($case.Key) { $script:nextKey=$case.Key; Select-GoalMode }
+        Invoke-Daily 'step2_s01' '' 'test-id'
+        Check ($LASTEXITCODE -eq 0 -and ((Last-Args) -join '|') -ceq $case.Args) ("pilot argv: "+$case.Args)
+    }
+    $script:nextKey='D3'; Select-GoalMode
+    Write-Fixture 'reject' ''
+    $shown=(Invoke-Daily 'step1a_example' '' 'test-id' 6>&1 | Out-String -Width 256)
+    Check ($shown.Contains('Host fixture: step1a shadow lock rejected guarded_projection') -and $shown.Contains('退出码 7') -and $shown.Contains('step2_s01') -and @(Get-Content (Join-Path $dir 'calls.jsonl')).Count -eq 6) 'Host refusal and hint survive, one launch only'
+    $result=wsl.exe @distArgs --exec bash "$linux/start_runtime.sh" 'example' --dry-run --goal-sidecar-thinking --goal-projection-mode off
+    Check ($LASTEXITCODE -eq 0 -and ((($result -replace '^DRY_RUN_CMD: ','') | ConvertFrom-Json) -join '|').EndsWith('|--profile|example|--goal-projection-mode|off|--goal-sidecar-thinking')) 'shell accepts off and explicit thinking independently'
+    $result=wsl.exe @distArgs --exec bash "$linux/start_runtime.sh" 'example' --goal-projection-mode typo
+    Check ($LASTEXITCODE -eq 2 -and @(Get-Content (Join-Path $dir 'calls.jsonl')).Count -eq 6) 'invalid mode rejected before pilot execution'
+} finally {
+    $target=[IO.Path]::GetFullPath($dir)
+    if ([IO.Path]::GetDirectoryName($target).TrimEnd('\') -eq $tempRoot.TrimEnd('\') -and [IO.Path]::GetFileName($target) -match '^uaea goal fixture [0-9a-f]{32}$') {
+        Remove-Item -LiteralPath $target -Recurse -Force
+    }
+}

@@ -24,6 +24,14 @@ $launchModes = [ordered]@{
     'b1-a' = @{Label='B1 A · 8 GiB（推荐）'; Bundle='bolt-64k-b1-launch'; Dtype='bfloat16'; Retention=2112}
     'b1-b' = @{Label='B1 B · 8 GiB'; Bundle='bolt-64k-b1-launch'; Dtype='float32'; Retention=4160}
 }
+# This research choice lasts only until the launcher exits.
+$script:goalMode = 'baseline'
+$goalModes = [ordered]@{
+    baseline           = @{Label='关闭'; Detail='传统基线，旁路关闭'}
+    shadow_capture     = @{Label='Step 2 OFF'; Detail='对照：后台记录，不向模型投影'}
+    guarded_projection = @{Label='Step 2 ON'; Detail='实验：后台记录，启用受控 Goal 尾部投影'}
+}
+$goalHint = 'Step 1A 登记会话锁定 shadow_capture。要运行 Step 2，请新建独立会话（如 step2_s01）。'
 $modeHint = '如提示档位不匹配，请选回服务或旧会话原档位；改用新档位时，请先在原档位停止服务，再以新档位启动并新建会话。'
 
 $modeFile = Join-Path $env:LOCALAPPDATA 'UAEA\launcher\launch-mode.txt'
@@ -67,24 +75,50 @@ function Get-WslPrefix([string]$RunMode=$script:LaunchMode) {
     if ($mode.Dtype) { "UAEA_B1_MAMBA_SSM_DTYPE=$($mode.Dtype)" }
 }
 
-function Select-LaunchMode {
-    $names = @($launchModes.Keys)
+function Read-SettingChoice($Title, [string[]]$Labels, [int]$Current, $Hint) {
     Clear-Host
-    Write-Host '选择运行档位（下次打开时沿用）'
-    for ($i=0; $i -lt $names.Count; $i++) {
-        $mode = $launchModes[$names[$i]]
-        $mark = if ($names[$i] -eq $script:LaunchMode) { '  ← 当前' } else { '' }
-        $dtype = if ($mode.Dtype) { $mode.Dtype } else { 'bfloat16' }
-        Write-Host ("  [{0}] {1}   {2} / {3}{4}" -f ($i+1),$mode.Label,$dtype,$mode.Retention,$mark)
+    Write-Host $Title
+    Write-Host $Hint
+    Write-Host '↑↓ 选择，Enter 确认，Esc 返回。也可以直接按数字。'
+    $width=[Math]::Max(1,[Math]::Min([Console]::WindowWidth,[Console]::BufferWidth)-1)
+    $frame=@{Top=[Console]::CursorTop; Width=$width; Rows=@{}}
+    $cursor=$Current
+    while ($true) {
+        for ($i=0; $i -lt $Labels.Count; $i++) {
+            $marker = if ($i -eq $cursor) { '> ' } else { '  ' }
+            $currentMark = if ($i -eq $Current) { '  ← 当前' } else { '' }
+            Write-MenuRow $frame $i ("{0}[{1}] {2}{3}" -f $marker,($i+1),$Labels[$i],$currentMark) $null
+        }
+        $key=Read-MenuKey
+        switch ($key) {
+            'UpArrow'   { $cursor=[Math]::Max(0,$cursor-1) }
+            'DownArrow' { $cursor=[Math]::Min($Labels.Count-1,$cursor+1) }
+            'Enter'     { return $cursor }
+            'Escape'    { return }
+            { $_ -match '^(?:D|NumPad)[123]$' } { return ([int]$key.Substring($key.Length-1)-1) }
+        }
     }
-    Write-Host (Get-LaunchEnvironmentLabel)
-    Write-Host '按 1 / 2 / 3 选择，Esc 返回。切换档位不会启停服务。'
-    do { $key=Read-MenuKey } until ($key -eq 'Escape' -or $key -match '^(?:D|NumPad)([123])$')
-    if ($key -ne 'Escape') {
-        $choice=$names[[int]$Matches[1]-1]
-        Save-LaunchMode $choice
-        $script:LaunchMode=$choice
+}
+
+function Select-LaunchMode {
+    $names=@($launchModes.Keys)
+    $labels=foreach ($name in $names) {
+        $mode=$launchModes[$name]
+        $dtype=if ($mode.Dtype) { $mode.Dtype } else { 'bfloat16' }
+        "$($mode.Label)   $dtype / $($mode.Retention)"
     }
+    $index=Read-SettingChoice '模型缓存档位' $labels ($names.IndexOf($script:LaunchMode.ToLowerInvariant())) '下次启动服务使用；记住选择，当前服务继续运行。'
+    if ($null -ne $index) {
+        Save-LaunchMode $names[$index]
+        $script:LaunchMode=$names[$index]
+    }
+}
+
+function Select-GoalMode {
+    $names=@($goalModes.Keys)
+    $labels=foreach ($name in $names) { $goalModes[$name].Label + '   ' + $goalModes[$name].Detail }
+    $index=Read-SettingChoice 'Goal 研究模式' $labels ($names.IndexOf($script:goalMode)) ("下次进入 Daily 时使用；重新打开启动器后恢复关闭。" + [Environment]::NewLine + $goalHint)
+    if ($null -ne $index) { $script:goalMode=$names[$index] }
 }
 
 function ConvertTo-ProcessArgument([string]$Value) {
@@ -171,7 +205,7 @@ function Format-Activity($Value) {
 }
 function Get-ModelLabel($Service) {
     switch ($Service.state) {
-        'ready'    { '已就绪，可以开始对话。' }
+        'ready'    { '已就绪 · 运行档位 ' + $launchModes[$script:LaunchMode].Label }
         'starting' { '启动中' }
         'other_mode' { '在线 · 运行档位 ' + $launchModes[$Service.running_mode].Label }
         'stopped'  { '离线，已停止' }
@@ -179,7 +213,7 @@ function Get-ModelLabel($Service) {
     }
 }
 function Write-ModelState($Service) {
-    Write-Host ('所选档位 · ' + (Get-LaunchEnvironmentLabel))
+    Write-Host ('下次启动 · ' + $launchModes[$script:LaunchMode].Label + ' · ' + (Get-LaunchEnvironmentLabel))
     $label = Get-ModelLabel $Service
     Write-Host ("模型服务  {0}  {1}" -f $label,(Get-Printable $Service.detail))
     if ($Service.state -eq 'other_mode') {
@@ -241,11 +275,18 @@ function Invoke-Daily([string]$Name, [string]$Source, [string]$Identity) {
     $argv = @(Get-WslPrefix) + @('bash', "$DailyDir/start_runtime.sh", $Name)
     if ($Source) { $argv += @('--from', $Source) }
     $argv += @('--expected-profile', $Identity)
+    if ($script:goalMode -ne 'baseline') {
+        if (!$goalModes.Contains($script:goalMode)) { throw "未知 Goal 模式：$script:goalMode" }
+        $argv += @('--goal-sidecar', '--goal-projection-mode', $script:goalMode)
+        Write-Host ("请求的 Goal 模式 · " + $goalModes[$script:goalMode].Label)
+        Write-Host $goalHint
+    }
     # Native invocation inherits the console, including IME input, EOF and Ctrl+C.
     & $WslExe @argv
     if ($LASTEXITCODE -ne 0) {
         Write-Host ("Daily 结束，退出码 {0}。" -f $LASTEXITCODE) -ForegroundColor Yellow
         Write-Host $modeHint
+        if ($script:goalMode -ne 'baseline') { Write-Host $goalHint }
     }
 }
 
@@ -409,8 +450,11 @@ function Get-PickerHint([bool]$Removed, [int]$Width) {
 }
 
 function Get-PickerActions($ListKeys, $ServiceKeys, [bool]$HasSession, [bool]$Removed) {
-    foreach ($group in @($ListKeys,$ServiceKeys)) {
-        foreach ($entry in $group.GetEnumerator()) {
+    $settings=[ordered]@{K="模型缓存档位    $($launchModes[$script:LaunchMode].Label)"; M="Goal 研究模式   $($goalModes[$script:goalMode].Label)"}
+    $groups=[ordered]@{'会话操作'=$ListKeys; '模型服务'=$ServiceKeys; '运行设置'=$settings}
+    foreach ($group in $groups.GetEnumerator()) {
+        [pscustomobject]@{Key=$null; Value=$group.Key}
+        foreach ($entry in $group.Value.GetEnumerator()) {
             if (!$HasSession -and $entry.Key -in @('Enter','X','P','I')) { continue }
             if (!$HasSession -and $Removed -and $entry.Key -eq 'R') { continue }
             $entry
@@ -561,8 +605,8 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
     $inActions = $View.ActionsOpen
     $rowCount = if ($inActions) { $actions.Count } else { $Items.Count }
     $gap = [int]($height -ge 16)
-    $firstRow = 3+$gap
-    $slots = [Math]::Max(1,[Math]::Min([Math]::Min(15,$rowCount),$height-8-2*$gap))
+    $firstRow = 3+$gap-[int][bool]$inActions
+    $slots = [Math]::Max(1,[Math]::Min([Math]::Min(15,$rowCount),$height-8-2*$gap+[int][bool]$inActions))
     $detailRow = $firstRow+$slots+$gap
     $layout = "$width/$height/$slots/$Title/$inActions"
     $visible = [Console]::CursorVisible
@@ -572,10 +616,9 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
             Clear-Host
             $top = [Console]::CursorTop
             $View.Frame = @{Layout=$layout; Width=$width; Top=$top; Rows=@{}; Feedback=$detailRow+2}
-            $heading = if ($inActions) { '  可选操作' } else { Format-PickerRow $null $width $false }
             $hint = if (!$inActions) { Get-PickerHint $removed $width }
                     elseif ($width -ge 40) { '↑↓ 选择    Enter 执行    Esc 返回' } else { '↑↓选 Enter执行 Esc返回' }
-            Write-MenuRow $View.Frame ($firstRow-1) $heading $View.MutedColor
+            if (!$inActions) { Write-MenuRow $View.Frame ($firstRow-1) (Format-PickerRow $null $width $false) $View.MutedColor }
             Write-MenuRow $View.Frame ($detailRow+3) $hint $KeyColor
         }
         $frame = $View.Frame
@@ -583,13 +626,13 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
             if ([Console]::WindowHeight -ne $height -or [Math]::Min([Console]::WindowWidth,[Console]::BufferWidth)-1 -ne $width) { return 'Resize' }
             $index = $Selection.Value
             $cursor = if ($inActions) { $View.ActionIndex } else { $index }
-            $offset = $cursor - ($cursor % $slots)
+            $offset = [Math]::Min($cursor - ($cursor % $slots), [Math]::Max(0,$rowCount-$slots))
             $position=if ($rowCount) { "$($cursor+1)/$rowCount" } else { '0' }
             $heading = if ($inActions) { "操作菜单 · $Title" } else { $Title }
-            Write-MenuRow $frame 0 "UAEA   $heading    $position   ·   所选 $($launchModes[$script:LaunchMode].Label)" $null
+            Write-MenuRow $frame 0 "Goal $($goalModes[$script:goalMode].Label)   ·   UAEA   $heading    $position   ·   下次启动 $($launchModes[$script:LaunchMode].Label)" $null
             $model = switch ($Service.state) {
                 'stopped' { '模型  离线' }
-                'ready' { '模型  已就绪' }
+                'ready' { '模型  已就绪 · 运行档位 ' + $launchModes[$script:LaunchMode].Label }
                 'other_mode' { '模型  ' + (Get-ModelLabel $Service) }
                 'starting' { '模型  启动中' }
                 default { '模型  状态未核实 · ' + (Get-Printable $Service.detail) }
@@ -600,7 +643,6 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
             if ($View.ShowMetrics -and $Service.state -in @('ready','stopped','starting')) {
                 $model+=' · '+(Get-Printable $Service.detail)
             }
-            if ($View.ShowMetrics -and !$gap -and $Service.metrics_summary) { $model=Get-Printable $Service.metrics_summary }
             Write-MenuRow $frame 1 $model $modelColor
             if ($View.ShowMetrics -and $gap) { Write-MenuRow $frame 2 (Get-Printable $Service.metrics_summary) $View.MutedColor }
             elseif ($gap) { Write-MenuRow $frame 2 '' $null }
@@ -609,11 +651,11 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
                 $line = if ($inActions) {
                     $marker = if ($i -eq $cursor) { '> ' } else { '  ' }
                     $action=$actions[$i]
-                    $label=$marker+$action.Value
-                    if ($action.Key -notin @('Enter','Escape')) { $label+="  [$($action.Key)]" }
+                    $label=if ($action.Key) { $marker+$action.Value } else { $action.Value }
+                    if ($action.Key -and $action.Key -notin @('Enter','Escape')) { $label+="  [$($action.Key)]" }
                     $label
                 } elseif ($i -lt $Items.Count) { Format-PickerRow $Items[$i] $width ($i -eq $index) } else { '（没有会话）' }
-                $color = if ($rowCount -and $i -eq $cursor) { $SelectedColor }
+                $color = if ($inActions -and !$actions[$i].Key) { $View.MutedColor } elseif ($rowCount -and $i -eq $cursor) { $SelectedColor }
                 Write-MenuRow $frame ($firstRow+$slot) $line $color
             }
             $selected = if ($Items.Count) { $Items[$index] }
@@ -638,6 +680,7 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
                 $preview = if ($selected) { '所选会话 · ' + (Get-Printable $selected.name) } else { '当前列表没有会话' }
                 $meta = ''
             }
+            if ($View.ShowMetrics -and !$gap -and $Service.metrics_summary) { $meta=Get-Printable $Service.metrics_summary }
             $previewColor=if ($View.PreviewWarning -and !$removed) { $View.WarnColor }
             Write-MenuRow $frame $detailRow $preview $previewColor
             Write-MenuRow $frame ($detailRow+1) $meta $View.MutedColor
@@ -679,8 +722,12 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
             }
             if ($inActions -and $key -ne 'Tick') {
                 switch ($key) {
-                    'UpArrow' { $View.ActionIndex=[Math]::Max(0,$cursor-1) }
-                    'DownArrow' { $View.ActionIndex=[Math]::Min($actions.Count-1,$cursor+1) }
+                    { $_ -in @('UpArrow','DownArrow') } {
+                        $step=if ($key -eq 'UpArrow') { -1 } else { 1 }
+                        $next=$cursor+$step
+                        while ($next -ge 0 -and $next -lt $actions.Count -and !$actions[$next].Key) { $next+=$step }
+                        if ($next -ge 0 -and $next -lt $actions.Count) { $View.ActionIndex=$next }
+                    }
                     'Enter' { $View.ChosenAction=$actions[$cursor].Key; $View.ActionsOpen=$false }
                     { $_ -in @('Escape','F1','Spacebar') } { $View.ActionsOpen=$false }
                     default {
@@ -696,7 +743,7 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
                 'DownArrow' { $Selection.Value=[Math]::Max(0,[Math]::Min($Items.Count-1,$index+1)) }
                 { $_ -in @('F1','Spacebar') } {
                     $View.ActionsOpen=$true
-                    $View.ActionIndex=0
+                    $View.ActionIndex=1  # First action follows the section heading.
                     return 'Redraw'
                 }
                 default {
@@ -713,9 +760,9 @@ function Show-Launcher([bool]$Removed) {
     $lightBackground = @('White','Gray','Yellow','Cyan','Green','Magenta') -contains $Host.UI.RawUI.BackgroundColor.ToString()
     $selectedColor = if ($lightBackground) { 'DarkCyan' } else { 'Cyan' }
     $keyColor = if ($lightBackground) { 'DarkBlue' } else { 'Gray' }
-    $dailyKeys = [ordered]@{Enter='继续会话'; N='新建会话'; X='移出列表'; R='查看已移除会话'; Escape='退出菜单'}
-    $removedKeys = [ordered]@{R='恢复会话'; P='预览永久删除'; I='导入审计记录'; Escape='返回日常列表'}
-    $serviceKeys = [ordered]@{G='查看模型状态'; S='启动模型'; T='停止模型并退出'; V='查看存储'; F5='刷新状态'; K='选择运行档位'}
+    $dailyKeys = [ordered]@{Enter='继续会话'; N='新建会话'; X='移出列表'; R='查看已移除会话'; V='查看存储'; F5='刷新状态'; Escape='退出菜单'}
+    $removedKeys = [ordered]@{R='恢复会话'; P='预览永久删除'; I='导入审计记录'; V='查看存储'; F5='刷新状态'; Escape='返回日常列表'}
+    $serviceKeys = [ordered]@{G='查看模型状态'; S='启动模型'; T='停止模型并退出'}
     $view=New-MenuView
     $view.KeyColor=$keyColor
     $view.MutedColor=if ($lightBackground) { 'DarkGray' } else { 'Gray' }
@@ -761,6 +808,11 @@ function Show-Launcher([bool]$Removed) {
                 switch ($key) {
                     'Escape' { if ($Removed) { $Removed=$false; $index=0 } else { return } }
                     'Tab' { $Removed = !$Removed; $index=0 }
+                    'M' {
+                        Select-GoalMode
+                        $view.Frame=$null
+                        Set-MenuNotice $view ('所选 Goal 模式 · ' + $goalModes[$script:goalMode].Detail)
+                    }
                     'K' {
                         Select-LaunchMode
                         $view.PollStale=$true
@@ -854,7 +906,7 @@ function Start-UaeaInterface([string]$Mode) {
         }
         'status' { Write-ModelState (Get-ModelState) }
         'storage' { Show-Storage (Get-SessionList) }
-        'help' { Write-Host 'uaea 打开交互菜单。uaea list / status / storage 只读查看。uaea removed 打开已移除列表。用 K 选择运行档位，或指定 -LaunchMode standard / b1-a / b1-b。' }
+        'help' { Write-Host 'uaea 打开交互菜单。uaea list / status / storage 只读查看。uaea removed 打开已移除列表。用 K 选择运行档位，或指定 -LaunchMode standard / b1-a / b1-b。按空格，在「运行设置」查看模型缓存档位（K）和 Goal 研究模式（M）。' }
         'removed' { Show-Launcher $true }
         default { Show-Launcher $false }
     }
