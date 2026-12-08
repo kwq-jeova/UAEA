@@ -11,12 +11,33 @@ $src = (Resolve-Path -LiteralPath 'scripts/research/daily/windows').ProviderPath
 $installer = Join-Path $env:TEMP ("uaea-install-" + [guid]::NewGuid() + ".ps1")
 Copy-Item -LiteralPath (Join-Path $src 'install-uaea.ps1') -Destination $installer
 try { & $installer -SourceDirectory $src } finally { Remove-Item -LiteralPath $installer }
+Import-Module UAEA -Force
 uaea
 ```
 
+## 选择运行档位
+
+在会话列表按 **空格 → 选择运行档位**（快捷键 **K**），再按屏幕上的数字。标题显示本次所选档位。切换后启动器会重新查询状态；服务启停仍需单独操作。首次运行 `uaea` 使用 1 GiB 标准档。菜单中按数字选定后，当前 Windows 用户下次直接输入 `uaea` 会沿用上次选择；Esc 取消会保留原记录。显式传入 `-LaunchMode` 只覆盖本次启动。
+
+| 启动命令 | KV | SSM / 保留间隔 | 适用场景 |
+|---|---:|---|---|
+| `uaea -LaunchMode standard` | 1 GiB | bfloat16 / 2112 | 标准档，延续 s11 等旧会话 |
+| `uaea -LaunchMode b1-a` | 8 GiB | bfloat16 / 2112 | Path B1 方案 A，推荐 |
+| `uaea -LaunchMode b1-b` | 8 GiB | float32 / 4160 | Path B1 方案 B，显式选择 |
+
+上述命令在更新安装器后可用。也可以用 `uaea status -LaunchMode b1-b` 查看该档位的完整设置和 Guard 回执。两个 B1 档都会向服务与 Daily Host 显式传入 `UAEA_LAUNCH_BUNDLE=bolt-64k-b1-launch`，并分别设置 `UAEA_B1_MAMBA_SSM_DTYPE=bfloat16` 或 `float32`。每个子进程会清除继承的保留间隔覆盖值。标准档显式选择 `bolt-64k-launch` 并清除 B1 dtype 覆盖值。
+
+例如，正在跑 1 GiB 模型时想试 B1 A，请先用标准档的 **T** 停止服务并退出，再运行 `uaea -LaunchMode b1-a`，启动服务并新建会话。已有会话按原缓存档位续接。如果菜单所选档位与已运行的服务不同，启动器会只读核验其他档位。找到唯一已就绪的服务后，顶部显示其运行档位。按 **T** 可核对实际档位和运行编号，按 **Y** 通过原 Guard 停机；这不会改变保存的档位。若绑定被拒，可按 **G** 查看完整原因；Daily 的错误会直接显示在终端。
+
 ## 继续对话
 
-↑↓ 选会话，Enter 会运行 Daily 的恢复核验。N 新建独立会话。X 隐藏，R 打开已移除列表，再按 R 可恢复。Esc 返回上一层或退出。G 实时查看模型是否在线，并显示 Guard 的核验结果；按任意键回到列表。V 显示已核实的会话占用。进入对话时，服务已停会调用现有受保护启动脚本。按 S 提前启动后可以继续浏览会话。加载期间列表每两秒自动查询 Guard，就绪后显示「已就绪，可以开始对话」。启动中断或无法核验时，列表显示实际状态和原因。用 `/quit` 离开对话后，Enter 或 Esc 直接回到 PowerShell 并保持模型现状，M 才返回会话列表。T 可在会话列表或退出选项中使用，输入 Y 确认后请求 Guard 停机。收到停机回执就直接回到 PowerShell。Guard 状态、监听端口或资源读数无法核实时，界面会报告阻断原因。F5 刷新。
+列表把会话名放在第一列，按最近活动排序；窄窗口只列名称，所选会话的轮数、时间与占用在下方查看。选好会话后，按 **空格**（或 F1）打开操作菜单，用 ↑↓ 选中文操作名，按 Enter 执行。按 Esc 可回到原先选中的会话。例如，想知道模型是否在线，直接选“查看模型状态”。原有单键快捷方式仍可在会话列表直接使用。
+
+↑↓ 选会话。光标停稳后，列表会显示当前会话能直接继续、仅能从哪个检查点开分支，或为什么受阻。Enter 会重新核验后再进入。N 新建独立会话。X 移出列表；R 打开已移除列表，再按 R 恢复。操作结果就地显示会话名。
+
+按 S 会先检查模型。离线时按 Enter 确认启动，Esc 取消；若已经就绪则直接提示。等待时可继续浏览，状态栏显示等待时间和 Guard 最近的回执，就绪后留在列表。G 在原位核实状态，F5 刷新并尽量保留选中的会话。V 查看存储。进入会话时仍沿用原有的受保护启动流程。
+
+用 `/quit` 离开对话后，Enter 或 Esc 回到 PowerShell 并保持模型现状，M 返回会话列表。T 停止模型并退出，输入 Y 确认后等待 Guard 的停机回执。
 
 会话显示的占用含自身目录和已验明归属的封存目录；合计按文件系统及 inode 去重。目录中未能判定归属的封存单列为警示。永久清理计划另外计算删除后可回收的 Linux 文件系统块数。Windows 上 WSL 虚拟磁盘文件的大小可能暂时不变。
 

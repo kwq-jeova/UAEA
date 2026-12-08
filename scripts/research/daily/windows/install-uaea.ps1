@@ -17,10 +17,11 @@ $content = @'
 # UAEA managed command shim v1
 function uaea {
     [CmdletBinding()]
-    param([Parameter(Position=0)][string]$Action='menu')
+    param([Parameter(Position=0)][string]$Action='menu',
+          [ValidateSet('standard','b1-a','b1-b')][string]$LaunchMode)
     $dist = if ($env:UAEA_LAUNCHER_DISTRO) { $env:UAEA_LAUNCHER_DISTRO } else { '__DISTRO__' }
     $daily = if ($env:UAEA_DAILY_DIR) { $env:UAEA_DAILY_DIR } else { '__DAILY__' }
-    & (Join-Path $PSScriptRoot 'launcher.ps1') -Action $Action -Distro $dist -DailyDir $daily
+    & (Join-Path $PSScriptRoot 'launcher.ps1') @PSBoundParameters -Distro $dist -DailyDir $daily
 }
 Export-ModuleMember -Function uaea
 '@

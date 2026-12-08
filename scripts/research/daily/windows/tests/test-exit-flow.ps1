@@ -73,6 +73,7 @@ Test-MenuCase 'checkpoint branch also uses exit options' @('Enter','Enter') @('n
 function Read-SessionMenu {
     if (!$args[5].Contains('G')) { throw 'Status shortcut is missing from the legend' }
     $script:displayStates += $args[2].state
+    Write-Host $args[8].Notice
     Next-Key
 }
 function Get-ModelState {
@@ -87,7 +88,7 @@ function Get-ModelState {
 foreach ($removed in @($false,$true)) {
     $script:displayStates=@(); $script:queries=0; $script:unexpected=@(); $script:launches=@(); $script:stops=0
     $script:keyQueue=[Collections.Generic.Queue[string]]::new()
-    foreach ($key in @('G','Enter','G','Enter','Escape')) { $script:keyQueue.Enqueue($key) }
+    foreach ($key in @('G','G','Enter','Escape')) { $script:keyQueue.Enqueue($key) }
     if ($removed) { $script:keyQueue.Enqueue('Escape') }
     $shown = (Show-Launcher $removed 6>&1 | Out-String)
     $frames = if ($removed) { 'ready,stopped,blocked,blocked' } else { 'ready,stopped,blocked' }
