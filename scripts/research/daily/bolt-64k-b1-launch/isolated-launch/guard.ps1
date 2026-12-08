@@ -38,7 +38,7 @@ Start-Sleep -Milliseconds 1100
 $Log=[IO.StreamWriter]::new((Join-Path $Out 'resource-samples.jsonl'),$false)
 $HeartStream=[IO.FileStream]::new((Join-Path $Out 'windows-heartbeats.jsonl'),[IO.FileMode]::Append,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite)
 $Heart=[IO.StreamWriter]::new($HeartStream,[Text.UTF8Encoding]::new($false));$Heart.AutoFlush=$true
-$Rows=[Collections.Generic.List[object]]::new();$script:Seq=0;$RunId=[guid]::NewGuid().ToString()
+$Rows=[Collections.Generic.List[object]]::new();$script:Seq=0;$script:ThermalLockContentionCount=0;$RunId=[guid]::NewGuid().ToString()
 function Save($name,$data){[IO.File]::WriteAllText((Join-Path $Out $name),($data|ConvertTo-Json -Depth 10))}
 Save 'run-policy.json' $Policy
 Write-Output ("Lifecycle: "+$Mode+$(if($Experiment){"; experiment deadline "+$ServiceSeconds+" seconds, including loading"}else{"; no fixed experiment deadline; Ctrl+C stops owned service; all safety guards remain active"}))
@@ -204,16 +204,128 @@ $script:WarnTl5Samples=0
 $script:WarnTl0Samples=0
 $script:WarnCore85Samples=0
 $script:WarnCore88Samples=0
+$script:WarnSwSamples=0
 $script:Tl0Segs=[Collections.Generic.List[object]]::new()
 $script:Core88Segs=[Collections.Generic.List[object]]::new()
+$script:SwSegs=[Collections.Generic.List[object]]::new()
 $script:MaxTl0Rolling60S=0.0
 $script:MaxCore88Rolling60S=0.0
+$script:MaxSwRolling60S=0.0
 $script:LastThermalStatus=$null
 $script:LastThermalStatusSeq=-1
 function SaveAtomic($name,$data){
- $p=Join-Path $Out $name;$tmp=$p+'.tmp'
- [IO.File]::WriteAllText($tmp,($data|ConvertTo-Json -Depth 10))
- [IO.File]::Move($tmp,$p,$true)
+ $p=Join-Path $Out $name;$tmp=$p+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+ $json=($data|ConvertTo-Json -Depth 10)
+ $atomicMove={param($src,$dst)
+  if($PSVersionTable.PSVersion.Major -ge 7){[IO.File]::Move($src,$dst,$true)}
+  else{Move-Item -LiteralPath $src -Destination $dst -Force}
+ }
+ if($name -ne 'thermal-status.json'){
+  [IO.File]::WriteAllText($tmp,$json)
+  & $atomicMove $tmp $p
+  return
+ }
+ $lockPath=Join-Path $Out 'thermal-ready.lock'
+ $myToken=[guid]::NewGuid().ToString('N')
+ $ownerJson=([ordered]@{token=$myToken;host='windows';pid=[int]$PID;created_utc=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000.0}|ConvertTo-Json -Compress)
+ $ownerBytes=[Text.Encoding]::UTF8.GetBytes($ownerJson)
+ $lockStream=$null;$acquired=$false
+ $lockWatch=[Diagnostics.Stopwatch]::StartNew()
+ while(-not $acquired -and $lockWatch.ElapsedMilliseconds -lt 250){
+  try{
+   $lockStream=[IO.File]::Open($lockPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+   $lockStream.Write($ownerBytes,0,$ownerBytes.Length)
+   $lockStream.Dispose();$lockStream=$null
+   $acquired=$true
+  }catch [IO.IOException]{
+   if($null -ne $lockStream){try{$lockStream.Dispose()}catch{};$lockStream=$null}
+   # Live-PID protection: NEVER reap a lock purely by age or across hosts; only reap a provably dead Windows PID.
+   try{
+    if([IO.File]::Exists($lockPath)){
+     $rawLock=[IO.File]::ReadAllText($lockPath)
+     if(-not [string]::IsNullOrWhiteSpace($rawLock)){
+      $holder=$rawLock|ConvertFrom-Json
+      if($holder.host -eq 'windows' -and $null -ne $holder.pid -and -not [string]::IsNullOrWhiteSpace([string]$holder.token)){
+       $hPid=[int]$holder.pid
+       if($hPid -gt 0 -and $null -eq (Get-Process -Id $hPid -ErrorAction SilentlyContinue)){
+        $recheck=([IO.File]::ReadAllText($lockPath)|ConvertFrom-Json)
+        if($recheck.token -eq $holder.token){[IO.File]::Delete($lockPath)}
+       }
+      }
+     }
+    }
+   }catch{}
+   Start-Sleep -Milliseconds 10
+  }
+ }
+ if(-not $acquired){
+  # Bounded 250ms contention timeout:
+  # 1) FIRST claim the shared one-shot atomic decision file (CreateNew) with reject_contention
+  #    so it is impossible for both Guard contention rejection and service ready.json publish to succeed.
+  $decisionPath=Join-Path $Out 'ready-decision.json'
+  $decStream=$null
+  try{
+   $decStream=[IO.File]::Open($decisionPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+   $decObj=[ordered]@{
+    schema='uaea.n1x.ready_decision.v1'
+    decision='reject_contention'
+    host='windows'
+    run_id=$data.run_id
+    seq=$data.seq
+    hw_thermal_slowdown=$data.hw_thermal_slowdown
+    sw_thermal_slowdown=$data.sw_thermal_slowdown
+    warn_sw_samples=$data.warn_sw_samples
+    max_sw_rolling60_s=$data.max_sw_rolling60_s
+    contended_at_utc=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000.0
+   }
+   $decBytes=[Text.Encoding]::UTF8.GetBytes(($decObj|ConvertTo-Json -Compress))
+   $decStream.Write($decBytes,0,$decBytes.Length)
+   $decStream.Flush()
+  }catch [IO.IOException]{
+   # Already decided (service already linearly won allow_ready or prior contention recorded reject_contention).
+  }finally{
+   if($null -ne $decStream){try{$decStream.Dispose()}catch{}}
+  }
+  # 2) SECOND preserve full contending frame atomically; NEVER overwrite thermal-status.json locklessly.
+  $script:ThermalLockContentionCount=([int]$script:ThermalLockContentionCount)+1
+  $cPath=Join-Path $Out 'thermal-status.contended.json'
+  $cTmp=$cPath+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+  $contended=[ordered]@{
+   schema='uaea.n1x.guard_thermal_contended.v1'
+   contention_count=$script:ThermalLockContentionCount
+   contended_at_utc=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000.0
+   run_id=$data.run_id
+   seq=$data.seq
+   hw_thermal_slowdown=$data.hw_thermal_slowdown
+   sw_thermal_slowdown=$data.sw_thermal_slowdown
+   warn_sw_samples=$data.warn_sw_samples
+   max_sw_rolling60_s=$data.max_sw_rolling60_s
+   stop_reason=$data.stop_reason
+   frame=$data
+  }
+  [IO.File]::WriteAllText($cTmp,($contended|ConvertTo-Json -Depth 10))
+  & $atomicMove $cTmp $cPath
+  try{
+   [IO.File]::AppendAllText((Join-Path $Out 'thermal-status.contended.jsonl'),
+    ($contended|ConvertTo-Json -Depth 10 -Compress)+[Environment]::NewLine)
+  }catch{}
+  return
+ }
+ try{
+  [IO.File]::WriteAllText($tmp,$json)
+  & $atomicMove $tmp $p
+ }finally{
+  if($null -ne $lockStream){try{$lockStream.Dispose()}catch{}}
+  if($acquired){
+   # Token-checked release ONLY: never unlink a successor's lock.
+   try{
+    if([IO.File]::Exists($lockPath)){
+     $cur=([IO.File]::ReadAllText($lockPath)|ConvertFrom-Json)
+     if($cur.token -eq $myToken){[IO.File]::Delete($lockPath)}
+    }
+   }catch{}
+  }
+ }
 }
 function ResetThermalWatchdogWindow {
  $now=Mono
@@ -226,6 +338,7 @@ function ResetThermalWatchdogWindow {
  $script:ActiveThermalWarn=$null
  $script:Tl0Segs=[Collections.Generic.List[object]]::new()
  $script:Core88Segs=[Collections.Generic.List[object]]::new()
+ $script:SwSegs=[Collections.Generic.List[object]]::new()
 }
 function EvaluateThermal($x,[bool]$UpdateState=$true){
  $now=Mono
@@ -238,17 +351,17 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
  $tl=if($tv){[double]$g.gpu_t_limit_c}else{$null}
  $hw=if($tv){[int]$g.hw_thermal_slowdown}else{0}
  $sw=if($tv){[int]$g.sw_thermal_slowdown}else{0}
- # Class I Instant Hard Stops (0s, 100% unchanged; always take precedence over warnings & rolling backstop).
+ # Class I Instant Hard Stops (0s; always take precedence over warnings & rolling backstop).
  $stopReason=$null
  if($gap -gt 3.0){$stopReason='THERMAL_TELEMETRY_STALL_GT_3S'}
  elseif(-not $tv){$stopReason='THERMAL_TELEMETRY_INVALID'}
  elseif($hw -ne 0){$stopReason='HW_THERMAL_SLOWDOWN'}
- elseif($sw -ne 0){$stopReason='SW_THERMAL_SLOWDOWN'}
  # On telemetry stall (>3.0s) or invalid frame, immediately clear rolling-60s buffers, active spans, and
  # previous valid anchor so offline or continued evaluation can NEVER stitch across an invalid/gap frame.
  if($UpdateState -and ($gap -gt 3.0 -or -not $tv)){
   $script:Tl0Segs=[Collections.Generic.List[object]]::new()
   $script:Core88Segs=[Collections.Generic.List[object]]::new()
+  $script:SwSegs=[Collections.Generic.List[object]]::new()
   $script:Tl12SinceTicks=$null
   $script:Tl10SinceTicks=$null
   $script:Tl5SinceTicks=$null
@@ -350,16 +463,25 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
    $script:WarnCore88Samples++
    $warnCodes.Add('GPU_CORE_TEMP_GE_88C_WARNING')
   }
+  $wSw=($sw -ne 0)
+  if($wSw){
+   $script:WarnSwSamples++
+   $warnCodes.Add('SW_THERMAL_SLOWDOWN_WARN')
+  }
   if($warnCodes.Count -gt 0){$script:ThermalWarnSeq++}
   # Exact trailing 60.0s monotonic rolling-window accumulation backstop (never stitches across gap > 3.0s / invalid).
   [long]$tl0RollTicks=& $updateRolling $script:Tl0Segs $wTl0 $canStitch
   [long]$core88RollTicks=& $updateRolling $script:Core88Segs $wCore88 $canStitch
+  [long]$swRollTicks=& $updateRolling $script:SwSegs $wSw $canStitch
   $tl0RollS=([double]$tl0RollTicks)/$freq
   $core88RollS=([double]$core88RollTicks)/$freq
+  $swRollS=([double]$swRollTicks)/$freq
   if($tl0RollS -gt $script:MaxTl0Rolling60S){$script:MaxTl0Rolling60S=$tl0RollS}
   if($core88RollS -gt $script:MaxCore88Rolling60S){$script:MaxCore88Rolling60S=$core88RollS}
+  if($swRollS -gt $script:MaxSwRolling60S){$script:MaxSwRolling60S=$swRollS}
   if($null -eq $stopReason -and $tl0RollTicks -ge $stop30Ticks){$stopReason='GPU_T_LIMIT_LE_0C_ROLLING60_30S'}
   elseif($null -eq $stopReason -and $core88RollTicks -ge $stop30Ticks){$stopReason='GPU_CORE_TEMP_GE_88C_ROLLING60_30S'}
+  elseif($null -eq $stopReason -and $swRollTicks -ge $stop30Ticks){$stopReason='SW_THERMAL_SLOWDOWN_ROLLING60_30S'}
   $recOk=($tl -gt 12.0 -and $tc -lt 80.0 -and $hw -eq 0 -and $sw -eq 0 -and $null -eq $stopReason)
   $status=[ordered]@{
    schema='uaea.n1x.guard_thermal_status.v1'
@@ -386,14 +508,18 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
    core88_rolling60_s=[Math]::Round($core88RollS,3)
    max_core88_rolling60_s=[Math]::Round($script:MaxCore88Rolling60S,3)
    core88_warning_active=$wCore88
+   sw_rolling60_s=[Math]::Round($swRollS,3)
+   max_sw_rolling60_s=[Math]::Round($script:MaxSwRolling60S,3)
+   sw_warning_active=$wSw
    thermal_warn_seq=$script:ThermalWarnSeq
    warn_tl12_samples=$script:WarnTl12Samples
    warn_tl5_samples=$script:WarnTl5Samples
    warn_tl0_samples=$script:WarnTl0Samples
    warn_core85_samples=$script:WarnCore85Samples
    warn_core88_samples=$script:WarnCore88Samples
+   warn_sw_samples=$script:WarnSwSamples
    warning_codes=[string[]]@($warnCodes)
-   thermal_policy='warn_first_rolling60s_tl0_30s_core88_30s_v4'
+   thermal_policy='warn_first_rolling60s_tl0_30s_core88_30s_sw30s_v5'
    warning_active=($warnCodes.Count -gt 0)
    warning_episodes_count=$script:ThermalWarnEpisodes.Count
    recovery_ok=$recOk;stop_reason=$stopReason
@@ -404,6 +530,7 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
  }elseif($UpdateState -and -not $tv){
   [long]$tl0RollTicks=& $updateRolling $script:Tl0Segs $false $false
   [long]$core88RollTicks=& $updateRolling $script:Core88Segs $false $false
+  [long]$swRollTicks=& $updateRolling $script:SwSegs $false $false
   $status=[ordered]@{
    schema='uaea.n1x.guard_thermal_status.v1'
    run_id=$RunId;seq=$x.windows.seq;case=$x.case;valid=$false;utc=$x.utc
@@ -429,14 +556,18 @@ function EvaluateThermal($x,[bool]$UpdateState=$true){
    core88_rolling60_s=[Math]::Round(([double]$core88RollTicks)/$freq,3)
    max_core88_rolling60_s=[Math]::Round($script:MaxCore88Rolling60S,3)
    core88_warning_active=$false
+   sw_rolling60_s=[Math]::Round(([double]$swRollTicks)/$freq,3)
+   max_sw_rolling60_s=[Math]::Round($script:MaxSwRolling60S,3)
+   sw_warning_active=$false
    thermal_warn_seq=$script:ThermalWarnSeq
    warn_tl12_samples=$script:WarnTl12Samples
    warn_tl5_samples=$script:WarnTl5Samples
    warn_tl0_samples=$script:WarnTl0Samples
    warn_core85_samples=$script:WarnCore85Samples
    warn_core88_samples=$script:WarnCore88Samples
+   warn_sw_samples=$script:WarnSwSamples
    warning_codes=[string[]]@()
-   thermal_policy='warn_first_rolling60s_tl0_30s_core88_30s_v4'
+   thermal_policy='warn_first_rolling60s_tl0_30s_core88_30s_sw30s_v5'
    warning_active=$false
    warning_episodes_count=$script:ThermalWarnEpisodes.Count
    recovery_ok=$false;stop_reason=$stopReason

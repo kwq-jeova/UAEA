@@ -8,6 +8,7 @@ Guard `run_id`, guarded by pre- and post-warmup fresh advancing Guard thermal ch
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import http.client
@@ -22,6 +23,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -97,6 +99,9 @@ def resolve_service_cache_expectations(
     }
 WARMUP_PAYLOAD_FILENAME = "startup-warmup-payload.json"
 WARMUP_RECEIPT_FILENAME = "warmup-receipt.json"
+THERMAL_READY_LOCK_FILENAME = "thermal-ready.lock"
+THERMAL_CONTENDED_FILENAME = "thermal-status.contended.json"
+READY_DECISION_FILENAME = "ready-decision.json"
 EXPECTED_WARMUP_PAYLOAD_SHA256 = (
     "1875b273fbef6a06b06f6e7b9683401744a4a827ae9583dd60a145e0bd8018e9"
 )
@@ -105,12 +110,12 @@ EXPECTED_WARMUP_INPUT_TOKENS = 2771
 # Thermal separation of duties. Startup warmup intentionally keeps its own STRICTER single-sample gate:
 # pre-/post-warmup admission requires a fresh (<=3.0s), advancing, same-run_id sample with core < 80C & T.Limit > 12C,
 # and any single-sample T.Limit <= 5C / core >= 85C / hw-sw slowdown / Guard stop aborts warmup fail-closed.
-# Normal runtime Guard (guard.ps1) uses owner-registered warn_first_rolling60s_tl0_30s_core88_30s_v4.
+# Normal runtime Guard (guard.ps1) uses owner-registered warn_first_rolling60s_tl0_30s_core88_30s_sw30s_v5.
 STARTUP_WARMUP_THERMAL_POLICY_NOTE = (
     "startup warmup enforces its own stricter single-sample warmup gate (pre/post core < 80C & T.Limit > 12C, "
     "fresh advancing same-run_id sample; single-sample core >= 85C or T.Limit <= 5C aborts warmup); normal runtime "
-    "uses owner-registered warn_first_rolling60s_tl0_30s_core88_30s_v4 (zero single-point temp/T.Limit stops; "
-    "exact 60.0s rolling-window >= 30.0s backstop on T.Limit <= 0C or core >= 88C plus instant Class I hw/sw/stall/memory stops)"
+    "uses owner-registered warn_first_rolling60s_tl0_30s_core88_30s_sw30s_v5 (zero single-point temp/T.Limit/sw stops; "
+    "exact 60.0s rolling-window >= 30.0s backstop on T.Limit <= 0C, core >= 88C, or SW_THERMAL_SLOWDOWN plus instant Class I hw/stall/memory stops)"
 )
 
 
@@ -140,10 +145,202 @@ def _load_daily_guard_gate():
 
 def save_atomic_json(directory: Path, name: str, value: Any) -> Path:
     p = directory / name
-    t = p.with_suffix(".tmp")
+    t = p.with_name(f".{p.name}.{os.getpid()}.{threading.get_ident()}.{time.monotonic_ns()}.tmp")
     t.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
     t.replace(p)
     return p
+
+
+def _try_reap_provably_dead_wsl_lock(lock_path: Path) -> bool:
+    """Reap thermal-ready.lock ONLY if it parses as a WSL-owned lock whose PID is provably dead (ESRCH).
+    NEVER reap a live holder by age, NEVER reap a cross-host Windows lock, and NEVER reap unparsed files."""
+    try:
+        st_before = os.stat(lock_path)
+        raw = lock_path.read_text(encoding="utf-8")
+        obj = json.loads(raw)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(obj, dict):
+        return False
+    if obj.get("host") != "wsl":
+        return False
+    pid = obj.get("pid")
+    token = obj.get("token")
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
+    if not isinstance(token, str) or not token.strip():
+        return False
+    try:
+        os.kill(pid, 0)
+        return False  # Process is alive -> NEVER reap!
+    except ProcessLookupError:
+        pass  # ESRCH: owning WSL process is provably dead
+    except PermissionError:
+        return False  # Process exists under another user -> alive
+    except OSError:
+        return False
+    # Re-verify inode + token immediately before unlinking so a brand-new successor lock is never deleted.
+    try:
+        st_after = os.stat(lock_path)
+        obj_after = json.loads(lock_path.read_text(encoding="utf-8"))
+        if (
+            (st_after.st_dev, st_after.st_ino) == (st_before.st_dev, st_before.st_ino)
+            and isinstance(obj_after, dict)
+            and obj_after.get("token") == token
+        ):
+            lock_path.unlink(missing_ok=True)
+            return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def _read_ready_decision_with_retry(decision_path: Path, *, max_wait_s: float = 0.05) -> Optional[Dict[str, Any]]:
+    """Read an existing ready-decision.json (retrying briefly up to 50ms if Windows is still flushing bytes)."""
+    deadline = time.monotonic() + float(max_wait_s)
+    while True:
+        try:
+            raw = decision_path.read_text(encoding="utf-8")
+            if raw.strip():
+                obj = json.loads(raw)
+                if isinstance(obj, dict):
+                    return obj
+        except (OSError, ValueError):
+            pass
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.005)
+
+
+def _write_all_and_fsync(fd: int, raw: bytes) -> int:
+    """Write all bytes on fd via a strict POSIX short-write loop and fsync before returning."""
+    view = memoryview(raw)
+    written = 0
+    total = len(raw)
+    while written < total:
+        n = os.write(fd, view[written:])
+        if n <= 0:
+            raise OSError(f"short_write_zero_progress:written={written}/{total}")
+        written += n
+    if written != total:
+        raise OSError(f"short_write_incomplete:written={written}/{total}")
+    os.fsync(fd)
+    return written
+
+
+def _try_claim_ready_decision(
+    out_dir: Path,
+    payload: Dict[str, Any],
+) -> Tuple[str, Optional[Dict[str, Any]], Optional[str]]:
+    """One-shot kernel-atomic decision claim on <run_dir>/ready-decision.json (O_CREAT | O_EXCL).
+
+    Returns:
+      - ("won", payload, None) ONLY after all len(raw) bytes are written in a POSIX short-write loop and fsynced.
+      - ("already_exists", existing_obj_or_None, None) if ready-decision.json already existed.
+      - ("write_failed", detail_dict, error_str) if short write / OSError / fsync failed; keeps claimed file on disk."""
+    decision_path = out_dir / READY_DECISION_FILENAME
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    try:
+        fd = os.open(str(decision_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        return "already_exists", _read_ready_decision_with_retry(decision_path), None
+    try:
+        _write_all_and_fsync(fd, raw)
+    except OSError as exc:
+        err = f"{type(exc).__name__}:{exc}"
+        return (
+            "write_failed",
+            {"path": str(decision_path), "expected_bytes": len(raw), "error": err},
+            err,
+        )
+    finally:
+        os.close(fd)
+    return "won", payload, None
+
+
+def _inspect_contended_thermal(out_dir: Path, expected_run_id: Optional[str]) -> Optional[Tuple[str, Dict[str, Any]]]:
+    """Check whether guard.ps1 preserved a lock-contended thermal frame; any matching/unreadable contention fails closed."""
+    contended_path = out_dir / THERMAL_CONTENDED_FILENAME
+    if not contended_path.is_file():
+        return None
+    try:
+        obj = json.loads(contended_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return (
+            f"thermal_ready_guard_lock_contention:unreadable_contended_artifact:{type(exc).__name__}",
+            {"path": str(contended_path), "unreadable": True},
+        )
+    if not isinstance(obj, dict):
+        return (
+            "thermal_ready_guard_lock_contention:invalid_contended_artifact",
+            {"path": str(contended_path), "invalid": True},
+        )
+    c_run = obj.get("run_id")
+    if expected_run_id is not None and isinstance(c_run, str) and c_run and c_run != expected_run_id:
+        return None
+    reason = (
+        f"thermal_ready_guard_lock_contention:"
+        f"seq={obj.get('seq')},sw={obj.get('sw_thermal_slowdown')},"
+        f"warn_sw_samples={obj.get('warn_sw_samples')},"
+        f"contention_count={obj.get('contention_count')}"
+    )
+    return reason, obj
+
+
+@contextlib.contextmanager
+def _acquire_thermal_ready_lock(
+    out_dir: Path,
+    *,
+    timeout_s: float = 1.0,
+    poll_s: float = 0.01,
+):
+    """Cross-OS token-owned atomic exclusive-create lock serializing guard.ps1 thermal-status.json publish
+    against service.py's final warmup SW-latch check, warmup-receipt.json commit, and ready.json publish.
+
+    Live-PID & token safety invariants:
+    - NEVER reaps a live lock holder by age (nor cross-host Windows locks); only reaps provably dead WSL PIDs (ESRCH).
+    - Release verifies BOTH (st_dev, st_ino) AND JSON owner token match this acquisition before unlinking."""
+    lock_path = out_dir / THERMAL_READY_LOCK_FILENAME
+    my_token = uuid.uuid4().hex
+    owner_payload = json.dumps(
+        {"token": my_token, "host": "wsl", "pid": os.getpid(), "created_utc": time.time()},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    deadline = time.monotonic() + float(timeout_s)
+    acquired = False
+    my_dev_ino: Optional[Tuple[int, int]] = None
+    while True:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            try:
+                st_fd = os.fstat(fd)
+                my_dev_ino = (st_fd.st_dev, st_fd.st_ino)
+                _write_all_and_fsync(fd, owner_payload)
+            finally:
+                os.close(fd)
+            acquired = True
+            break
+        except FileExistsError:
+            if _try_reap_provably_dead_wsl_lock(lock_path):
+                continue
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"thermal_ready_lock_timeout:{lock_path}")
+            time.sleep(float(poll_s))
+    try:
+        yield lock_path
+    finally:
+        if acquired and my_dev_ino is not None:
+            try:
+                cur_st = os.stat(lock_path)
+                cur_obj = json.loads(lock_path.read_text(encoding="utf-8"))
+                if (
+                    (cur_st.st_dev, cur_st.st_ino) == my_dev_ino
+                    and isinstance(cur_obj, dict)
+                    and cur_obj.get("token") == my_token
+                ):
+                    lock_path.unlink(missing_ok=True)
+            except (OSError, ValueError):
+                pass
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -187,6 +384,8 @@ def _inspect_guard_abort(
     run_id: Optional[str],
     proc: Any,
     terminated_flag: List[bool],
+    *,
+    baseline_warn_sw_samples: Optional[int] = None,
 ) -> Optional[str]:
     """Check whether Guard redline, cancel.json, SIGTERM, or vLLM exit has aborted warmup."""
     if terminated_flag and terminated_flag[0]:
@@ -211,6 +410,18 @@ def _inspect_guard_abort(
             sw = st.get("sw_thermal_slowdown")
             if hw not in (None, 0, False) or sw not in (None, 0, False):
                 return f"guard_thermal_slowdown_during_warmup:hw={hw},sw={sw}"
+            if baseline_warn_sw_samples is not None:
+                wsw = st.get("warn_sw_samples")
+                if isinstance(wsw, bool) or not isinstance(wsw, int) or wsw < baseline_warn_sw_samples:
+                    return (
+                        f"guard_thermal_warn_sw_invalid_or_regressed_during_warmup:"
+                        f"baseline={baseline_warn_sw_samples},actual={wsw!r}"
+                    )
+                if wsw > baseline_warn_sw_samples:
+                    return (
+                        f"startup_warmup_sw_thermal_slowdown_observed:"
+                        f"pre_warn_sw={baseline_warn_sw_samples},post_warn_sw={wsw}"
+                    )
             tc = st.get("gpu_temp_c")
             tl = st.get("gpu_t_limit_c")
             if (isinstance(tc, (int, float)) and not isinstance(tc, bool) and tc >= 85.0) or (
@@ -239,6 +450,7 @@ def _verify_pre_post_thermal_snapshot(
     min_seq: Optional[int],
     max_age_s: float,
     now_utc_fn: Callable[[], float],
+    baseline_warn_sw_samples: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Re-verify the latest thermal-status.json immediately after 2x queue-empty and strictly before POST."""
     dgg = _load_daily_guard_gate()
@@ -252,6 +464,7 @@ def _verify_pre_post_thermal_snapshot(
         "gpu_temp_c": None,
         "gpu_t_limit_c": None,
         "recovery_ok": None,
+        "warn_sw_samples": None,
         "stop_reason": None,
         "reason": None,
     }
@@ -315,6 +528,21 @@ def _verify_pre_post_thermal_snapshot(
     if hw not in (0, False) or sw not in (0, False):
         base["reason"] = f"pre_post_guard_thermal_slowdown_active:hw={hw},sw={sw}"
         return base
+    wsw = st.get("warn_sw_samples")
+    base["warn_sw_samples"] = wsw
+    if baseline_warn_sw_samples is not None:
+        if isinstance(wsw, bool) or not isinstance(wsw, int) or wsw < baseline_warn_sw_samples:
+            base["reason"] = (
+                f"pre_post_thermal_warn_sw_invalid_or_regressed:"
+                f"baseline={baseline_warn_sw_samples},actual={wsw!r}"
+            )
+            return base
+        if wsw > baseline_warn_sw_samples:
+            base["reason"] = (
+                f"startup_warmup_sw_thermal_slowdown_observed:"
+                f"pre_warn_sw={baseline_warn_sw_samples},post_warn_sw={wsw}"
+            )
+            return base
     if temp_c >= 85.0 or tl_c <= 5.0:
         base["reason"] = f"pre_post_guard_thermal_hard_redline:temp={temp_c}C,t_limit={tl_c}C"
         return base
@@ -384,6 +612,7 @@ def run_startup_warmup(
     now_utc_fn: Callable[[], float] = time.time,
     sleep_fn: Callable[[float], None] = time.sleep,
     terminated_flag: Optional[List[bool]] = None,
+    defer_success_receipt_write: bool = False,
 ) -> Tuple[Dict[str, Any], str]:
     """Execute fail-closed startup warmup gate strictly once per Guard run_id.
 
@@ -445,6 +674,9 @@ def run_startup_warmup(
 
     def _finish() -> Tuple[Dict[str, Any], str]:
         receipt["ok"] = len(failure_reasons) == 0
+        if receipt["ok"] and defer_success_receipt_write:
+            draft_bytes = json.dumps(receipt, indent=2, ensure_ascii=False).encode("utf-8")
+            return receipt, sha256_bytes(draft_bytes)
         written = save_atomic_json(service_dir, WARMUP_RECEIPT_FILENAME, receipt)
         return receipt, sha256_bytes(written.read_bytes())
 
@@ -466,7 +698,7 @@ def run_startup_warmup(
             failure_reasons.append(abort_reason)
             return _finish()
 
-        # 1. Pre-warmup gate: fresh advancing same-run_id thermal + 2x empty /metrics queue
+        # 1. Pre-warmup gate: fresh advancing same-run_id thermal (strict sw=0) + 2x empty /metrics queue
         pre_th = dgg.verify_guard_thermal_ready(
             out_dir,
             max_wait_s=thermal_max_wait_s,
@@ -476,6 +708,22 @@ def run_startup_warmup(
             clock_fn=clock_fn,
             now_utc_fn=now_utc_fn,
             sleep_fn=sleep_fn,
+            fail_on_sw_slowdown=True,
+        )
+        pre_wm = (
+            pre_th.get("thermal_watermark")
+            if isinstance(pre_th.get("thermal_watermark"), dict)
+            else dgg.read_guard_thermal_watermark(out_dir)
+        )
+        pre_warn_sw_samples = (
+            pre_wm.get("warn_sw_samples")
+            if (
+                isinstance(pre_wm, dict)
+                and pre_wm.get("valid") is True
+                and not isinstance(pre_wm.get("warn_sw_samples"), bool)
+                and isinstance(pre_wm.get("warn_sw_samples"), int)
+            )
+            else None
         )
         pre_q = dgg.verify_vllm_queue_empty_2x(
             url,
@@ -491,22 +739,28 @@ def run_startup_warmup(
             min_seq=pre_th.get("observed_seq"),
             max_age_s=thermal_max_age_s,
             now_utc_fn=now_utc_fn,
+            baseline_warn_sw_samples=pre_warn_sw_samples,
         )
         receipt["pre_warmup_gate"] = {
             "thermal": pre_th,
+            "thermal_watermark": pre_wm,
             "queue_empty": pre_q,
             "thermal_recheck": pre_th_recheck,
         }
 
         if not pre_th.get("thermal_ready") or not pre_th.get("seq_advanced") or pre_th.get("run_id") != run_id:
             failure_reasons.append(f"pre_warmup_thermal_gate_failed:{pre_th.get('reason') or 'not_ready'}")
+        elif pre_warn_sw_samples is None:
+            failure_reasons.append("pre_warmup_thermal_watermark_invalid")
         if not pre_q.get("queue_empty_verified"):
             failure_reasons.append("pre_warmup_queue_empty_gate_failed")
         if not pre_th_recheck.get("thermal_ready"):
             failure_reasons.append(
                 f"pre_warmup_thermal_recheck_failed:{pre_th_recheck.get('reason') or 'not_ready'}"
             )
-        abort_reason = _inspect_guard_abort(out_dir, service_dir, run_id, proc, term_flag)
+        abort_reason = _inspect_guard_abort(
+            out_dir, service_dir, run_id, proc, term_flag, baseline_warn_sw_samples=pre_warn_sw_samples
+        )
         if abort_reason:
             failure_reasons.append(abort_reason)
         if failure_reasons:
@@ -521,7 +775,9 @@ def run_startup_warmup(
         def _abort_check() -> bool:
             if abort_holder[0] is not None:
                 return True
-            why = _inspect_guard_abort(out_dir, service_dir, run_id, proc, term_flag)
+            why = _inspect_guard_abort(
+                out_dir, service_dir, run_id, proc, term_flag, baseline_warn_sw_samples=pre_warn_sw_samples
+            )
             if why is not None:
                 abort_holder[0] = why
                 return True
@@ -604,7 +860,9 @@ def run_startup_warmup(
             failure_reasons.append("warmup_request_timeout")
         if abort_holder[0] is not None and abort_holder[0] not in failure_reasons:
             failure_reasons.append(abort_holder[0])
-        post_stream_abort = _inspect_guard_abort(out_dir, service_dir, run_id, proc, term_flag)
+        post_stream_abort = _inspect_guard_abort(
+            out_dir, service_dir, run_id, proc, term_flag, baseline_warn_sw_samples=pre_warn_sw_samples
+        )
         if post_stream_abort and post_stream_abort not in failure_reasons:
             failure_reasons.append(post_stream_abort)
 
@@ -638,7 +896,7 @@ def run_startup_warmup(
         if failure_reasons:
             return _finish()
 
-        # 3. Post-warmup gate: 2x empty /metrics queue + fresh advancing same-run_id thermal
+        # 3. Post-warmup gate: 2x empty /metrics queue + fresh advancing same-run_id thermal (strict sw=0 + monotonic latch)
         post_q = dgg.verify_vllm_queue_empty_2x(
             url,
             max_wait_s=queue_max_wait_s,
@@ -655,15 +913,44 @@ def run_startup_warmup(
             clock_fn=clock_fn,
             now_utc_fn=now_utc_fn,
             sleep_fn=sleep_fn,
+            fail_on_sw_slowdown=True,
         )
-        receipt["post_warmup_gate"] = {"thermal": post_th, "queue_empty": post_q}
+        post_wm = (
+            post_th.get("thermal_watermark")
+            if isinstance(post_th.get("thermal_watermark"), dict)
+            else dgg.read_guard_thermal_watermark(out_dir)
+        )
+        wm_diff = dgg.diff_thermal_watermarks(pre_wm, post_wm)
+        receipt["post_warmup_gate"] = {
+            "thermal": post_th,
+            "thermal_watermark": post_wm,
+            "thermal_warnings": wm_diff,
+            "queue_empty": post_q,
+        }
 
         if not post_q.get("queue_empty_verified"):
             failure_reasons.append("post_warmup_queue_empty_gate_failed")
         if not post_th.get("thermal_ready") or not post_th.get("seq_advanced") or post_th.get("run_id") != run_id:
             failure_reasons.append(f"post_warmup_thermal_gate_failed:{post_th.get('reason') or 'not_ready'}")
-        final_abort = _inspect_guard_abort(out_dir, service_dir, run_id, proc, term_flag)
-        if final_abort:
+        if not wm_diff.get("evidence_integrity_ok"):
+            err_str = ";".join(wm_diff.get("integrity_errors") or [str(wm_diff.get("reason") or "unknown")])
+            failure_reasons.append(f"post_warmup_thermal_watermark_integrity_failed:{err_str}")
+        elif (
+            wm_diff.get("delta_warn_sw_samples", 0) > 0
+            or wm_diff.get("delta_max_sw_rolling60_s", 0.0) > 0.0
+            or (post_th.get("transient_sw_slowdown_samples") or 0) > 0
+        ):
+            post_wsw = post_wm.get("warn_sw_samples") if isinstance(post_wm, dict) else None
+            failure_reasons.append(
+                f"startup_warmup_sw_thermal_slowdown_observed:"
+                f"pre_warn_sw={pre_warn_sw_samples},post_warn_sw={post_wsw},"
+                f"delta_warn_sw={wm_diff.get('delta_warn_sw_samples')},"
+                f"max_sw_rolling60_s={wm_diff.get('max_sw_rolling60_s')}"
+            )
+        final_abort = _inspect_guard_abort(
+            out_dir, service_dir, run_id, proc, term_flag, baseline_warn_sw_samples=pre_warn_sw_samples
+        )
+        if final_abort and final_abort not in failure_reasons:
             failure_reasons.append(final_abort)
         return _finish()
     except _GuardTerminated:
@@ -698,6 +985,10 @@ def run_service(
     sleep_fn: Callable[[float], None] = time.sleep,
     smoke_sleep_s: float = 100.0,
     on_ready_fn: Optional[Callable[[Dict[str, Any]], None]] = None,
+    before_ready_publish_fn: Optional[Callable[[Dict[str, Any]], None]] = None,
+    inside_ready_lock_fn: Optional[Callable[[Path], None]] = None,
+    before_ready_decision_fn: Optional[Callable[[Path], None]] = None,
+    ready_lock_timeout_s: float = 1.0,
 ) -> int:
     """Formal Guard-supervised service entrypoint."""
     launch_dir = Path(__file__).resolve().parent
@@ -849,6 +1140,7 @@ def run_service(
                     now_utc_fn=now_utc_fn,
                     sleep_fn=sleep_fn,
                     terminated_flag=terminated_flag,
+                    defer_success_receipt_write=True,
                 )
             finally:
                 if is_main_thread and prev_sigterm is not None:
@@ -859,39 +1151,300 @@ def run_service(
                 reasons_str = ", ".join(warmup_receipt.get("failure_reasons") or ["unknown"])
                 raise RuntimeError(f"Startup warmup failed closed (ready.json not published): {reasons_str}")
 
-            ready_payload = {
-                "ready": True,
-                "model": config["model"],
-                "url": url,
-                "context": config["context"],
-                "fixed_kv_bytes": cache_exp["fixed_kv_bytes"],
-                "mamba_ssm_cache_dtype": exp_dtype,
-                "prefix_cache_retention_interval": exp_retention,
-                "compilation_config": live_cc,
-                "enforce_eager": False,
-                "run_id": manifest_run_id,
-                "service_pid": p.pid,
-                "verified_cmdline_args": {
-                    "max_model_len": config["context"],
-                    "kv_cache_memory_bytes": cache_exp["fixed_kv_bytes"],
+            if before_ready_publish_fn is not None:
+                before_ready_publish_fn(warmup_receipt)
+
+            # Serialize final SW-latch check, final warmup-receipt.json commit, and ready.json publish
+            # under the cross-OS thermal-ready.lock shared with guard.ps1's thermal-status.json publish.
+            dgg = _load_daily_guard_gate()
+            pre_wm = (
+                warmup_receipt.get("pre_warmup_gate", {}).get("thermal_watermark")
+                if isinstance(warmup_receipt.get("pre_warmup_gate"), dict)
+                else None
+            )
+            pre_warn_sw_samples = (
+                pre_wm.get("warn_sw_samples")
+                if (
+                    isinstance(pre_wm, dict)
+                    and pre_wm.get("valid") is True
+                    and not isinstance(pre_wm.get("warn_sw_samples"), bool)
+                    and isinstance(pre_wm.get("warn_sw_samples"), int)
+                )
+                else None
+            )
+            def _fail_ready_publish(
+                latch_reasons_list: List[str],
+                *,
+                locked_flag: bool,
+                seq_val: Optional[int] = None,
+                wm_val: Optional[Dict[str, Any]] = None,
+                diff_val: Optional[Dict[str, Any]] = None,
+                contended_val: Optional[Dict[str, Any]] = None,
+                decision_val: Optional[Dict[str, Any]] = None,
+                claim_reject_decision: bool = True,
+            ) -> None:
+                if claim_reject_decision:
+                    _try_claim_ready_decision(
+                        out,
+                        {
+                            "schema": "uaea.n1x.ready_decision.v1",
+                            "decision": "reject_latch",
+                            "host": "wsl",
+                            "run_id": manifest_run_id,
+                            "seq": seq_val,
+                            "reason": latch_reasons_list[0] if latch_reasons_list else "unknown",
+                            "decided_at_utc": time.time(),
+                        },
+                    )
+                post_gate_local = warmup_receipt.setdefault("post_warmup_gate", {})
+                warmup_receipt["ok"] = False
+                for r_item in latch_reasons_list:
+                    if r_item not in warmup_receipt["failure_reasons"]:
+                        warmup_receipt["failure_reasons"].append(r_item)
+                latch_entry: Dict[str, Any] = {
+                    "ok": False,
+                    "locked": locked_flag,
+                    "seq": seq_val,
+                    "reason": latch_reasons_list[0] if latch_reasons_list else "unknown",
+                    "reasons": list(latch_reasons_list),
+                    "thermal_watermark": wm_val,
+                    "thermal_warnings": diff_val,
+                }
+                if contended_val is not None:
+                    latch_entry["contended_frame"] = contended_val
+                if decision_val is not None:
+                    latch_entry["ready_decision"] = decision_val
+                post_gate_local["ready_publish_latch"] = latch_entry
+                try:
+                    save_atomic_json(service_dir, WARMUP_RECEIPT_FILENAME, warmup_receipt)
+                except OSError:
+                    pass
+                reasons_str = ", ".join(warmup_receipt.get("failure_reasons") or ["unknown"])
+                raise RuntimeError(f"Startup warmup failed closed (ready.json not published): {reasons_str}")
+
+            try:
+                lock_cm = _acquire_thermal_ready_lock(out, timeout_s=ready_lock_timeout_s)
+                lock_cm.__enter__()
+            except TimeoutError:
+                _fail_ready_publish(["thermal_ready_lock_timeout"], locked_flag=False)
+                raise  # unreachable
+
+            lock_exc: Any = (None, None, None)
+            try:
+                if inside_ready_lock_fn is not None:
+                    inside_ready_lock_fn(out)
+
+                latch_reasons: List[str] = []
+                final_wm: Optional[Dict[str, Any]] = None
+                final_diff: Optional[Dict[str, Any]] = None
+                final_seq: Optional[int] = None
+                contended_obj: Optional[Dict[str, Any]] = None
+
+                contended_pre = _inspect_contended_thermal(out, manifest_run_id)
+                if contended_pre is not None:
+                    c_reason, contended_obj = contended_pre
+                    latch_reasons.append(c_reason)
+
+                th_path = out / "thermal-status.json"
+                st_final: Any = None
+                if not th_path.is_file():
+                    latch_reasons.append("ready_publish_thermal_status_missing")
+                else:
+                    try:
+                        st_final = json.loads(th_path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError) as exc:
+                        latch_reasons.append(f"ready_publish_thermal_status_unreadable:{type(exc).__name__}")
+                if isinstance(st_final, dict):
+                    final_seq = st_final.get("seq")
+                    if manifest_run_id is not None and st_final.get("run_id") != manifest_run_id:
+                        latch_reasons.append("ready_publish_thermal_run_id_mismatch")
+                    if st_final.get("valid") is not True:
+                        latch_reasons.append("ready_publish_thermal_status_invalid")
+                    if st_final.get("stop_reason"):
+                        latch_reasons.append(f"guard_thermal_redline_at_ready_publish:{st_final.get('stop_reason')}")
+                    hw_f = st_final.get("hw_thermal_slowdown")
+                    sw_f = st_final.get("sw_thermal_slowdown")
+                    if hw_f not in (0, False):
+                        latch_reasons.append(f"guard_thermal_hw_slowdown_at_ready_publish:hw={hw_f}")
+                    if sw_f not in (0, False):
+                        latch_reasons.append(
+                            f"startup_warmup_sw_thermal_slowdown_observed:"
+                            f"stage=ready_publish,sw={sw_f},pre_warn_sw={pre_warn_sw_samples},"
+                            f"post_warn_sw={st_final.get('warn_sw_samples')!r}"
+                        )
+                    tc_f = dgg._finite_float(st_final.get("gpu_temp_c"))
+                    tl_f = dgg._finite_float(st_final.get("gpu_t_limit_c"))
+                    if (tc_f is not None and tc_f >= 85.0) or (tl_f is not None and tl_f <= 5.0):
+                        latch_reasons.append(f"guard_thermal_hard_redline_at_ready_publish:temp={tc_f},t_limit={tl_f}")
+                    final_wm = dgg.extract_thermal_watermark(st_final)
+                    final_diff = dgg.diff_thermal_watermarks(pre_wm, final_wm)
+                    if not final_diff.get("evidence_integrity_ok"):
+                        err_str = ";".join(
+                            final_diff.get("integrity_errors") or [str(final_diff.get("reason") or "unknown")]
+                        )
+                        latch_reasons.append(f"ready_publish_thermal_watermark_integrity_failed:{err_str}")
+                    elif (
+                        final_diff.get("delta_warn_sw_samples", 0) > 0
+                        or final_diff.get("delta_max_sw_rolling60_s", 0.0) > 0.0
+                    ):
+                        msg = (
+                            f"startup_warmup_sw_thermal_slowdown_observed:"
+                            f"stage=ready_publish,pre_warn_sw={pre_warn_sw_samples},"
+                            f"post_warn_sw={final_wm.get('warn_sw_samples')},"
+                            f"delta_warn_sw={final_diff.get('delta_warn_sw_samples')},"
+                            f"max_sw_rolling60_s={final_diff.get('max_sw_rolling60_s')}"
+                        )
+                        if not any("startup_warmup_sw_thermal_slowdown_observed" in r for r in latch_reasons):
+                            latch_reasons.append(msg)
+                elif not latch_reasons:
+                    latch_reasons.append("ready_publish_thermal_status_not_object")
+
+                locked_abort = _inspect_guard_abort(
+                    out,
+                    service_dir,
+                    manifest_run_id,
+                    p,
+                    terminated_flag,
+                    baseline_warn_sw_samples=pre_warn_sw_samples,
+                )
+                if locked_abort and not any(locked_abort in r for r in latch_reasons):
+                    if not (
+                        "startup_warmup_sw_thermal_slowdown_observed" in locked_abort
+                        and any("startup_warmup_sw_thermal_slowdown_observed" in r for r in latch_reasons)
+                    ):
+                        latch_reasons.append(locked_abort)
+
+                if latch_reasons:
+                    _fail_ready_publish(
+                        latch_reasons,
+                        locked_flag=True,
+                        seq_val=final_seq,
+                        wm_val=final_wm,
+                        diff_val=final_diff,
+                        contended_val=contended_obj,
+                    )
+
+                # Prepare candidate ok=True receipt in memory ONLY; do NOT persist warmup-receipt.json
+                # or ready.json until this call linearly wins the one-shot O_CREAT|O_EXCL ready-decision.json!
+                post_gate = warmup_receipt.setdefault("post_warmup_gate", {})
+                post_gate["ready_publish_latch"] = {
+                    "ok": True,
+                    "locked": True,
+                    "seq": final_seq,
+                    "decision": "allow_ready",
+                    "decision_file": READY_DECISION_FILENAME,
+                    "reason": None,
+                    "reasons": [],
+                    "thermal_watermark": final_wm,
+                    "thermal_warnings": final_diff,
+                }
+                candidate_receipt_text = json.dumps(warmup_receipt, indent=2, ensure_ascii=False)
+                warmup_receipt_sha256 = sha256_bytes(candidate_receipt_text.encode("utf-8"))
+
+                if before_ready_decision_fn is not None:
+                    before_ready_decision_fn(out)
+
+                # SINGLE ONE-SHOT ATOMIC LINEARIZATION POINT shared with guard.ps1's CreateNew reject_contention!
+                decision_payload = {
+                    "schema": "uaea.n1x.ready_decision.v1",
+                    "decision": "allow_ready",
+                    "host": "wsl",
+                    "run_id": manifest_run_id,
+                    "seq": final_seq,
+                    "warmup_receipt_sha256": warmup_receipt_sha256,
+                    "decided_at_utc": time.time(),
+                }
+                claim_status, existing_decision, write_err = _try_claim_ready_decision(out, decision_payload)
+                if claim_status == "write_failed":
+                    _fail_ready_publish(
+                        [f"ready_decision_short_write:{write_err}"],
+                        locked_flag=True,
+                        seq_val=final_seq,
+                        wm_val=final_wm,
+                        diff_val=final_diff,
+                        decision_val=existing_decision,
+                        claim_reject_decision=False,
+                    )
+                if claim_status != "won":
+                    contended_after = _inspect_contended_thermal(out, manifest_run_id)
+                    c_obj_after = contended_after[1] if contended_after is not None else None
+                    dec_kind = (
+                        existing_decision.get("decision")
+                        if isinstance(existing_decision, dict)
+                        else "unknown_existing_decision"
+                    )
+                    dec_seq = existing_decision.get("seq") if isinstance(existing_decision, dict) else None
+                    dec_sw = (
+                        existing_decision.get("sw_thermal_slowdown")
+                        if isinstance(existing_decision, dict)
+                        else None
+                    )
+                    dec_wsw = (
+                        existing_decision.get("warn_sw_samples")
+                        if isinstance(existing_decision, dict)
+                        else None
+                    )
+                    _fail_ready_publish(
+                        [
+                            f"thermal_ready_guard_lock_contention_decision:"
+                            f"decision={dec_kind},seq={dec_seq},sw={dec_sw},warn_sw_samples={dec_wsw}"
+                        ],
+                        locked_flag=True,
+                        seq_val=final_seq,
+                        wm_val=final_wm,
+                        diff_val=final_diff,
+                        contended_val=c_obj_after,
+                        decision_val=existing_decision,
+                        claim_reject_decision=False,
+                    )
+
+                # Service linearly won ready-decision.json -> commit final ok=True receipt & ready.json atomically!
+                receipt_p = service_dir / WARMUP_RECEIPT_FILENAME
+                receipt_tmp = receipt_p.with_name(
+                    f".{receipt_p.name}.{os.getpid()}.{threading.get_ident()}.{time.monotonic_ns()}.tmp"
+                )
+                receipt_tmp.write_text(candidate_receipt_text, encoding="utf-8")
+                receipt_tmp.replace(receipt_p)
+                assert sha256_bytes(receipt_p.read_bytes()) == warmup_receipt_sha256
+
+                ready_payload = {
+                    "ready": True,
+                    "model": config["model"],
+                    "url": url,
+                    "context": config["context"],
+                    "fixed_kv_bytes": cache_exp["fixed_kv_bytes"],
                     "mamba_ssm_cache_dtype": exp_dtype,
                     "prefix_cache_retention_interval": exp_retention,
                     "compilation_config": live_cc,
                     "enforce_eager": False,
-                },
-                "warmup": {
-                    "completed": True,
-                    "receipt_file": WARMUP_RECEIPT_FILENAME,
-                    "receipt_sha256": warmup_receipt_sha256,
-                    "payload_sha256": warmup_receipt["payload_sha256"],
-                    "server_resp_id": warmup_receipt["warmup_request"]["server_resp_id"],
-                    "server_terminal_status": warmup_receipt["warmup_request"]["server_terminal_status"],
-                    "input_tokens": warmup_receipt["warmup_request"]["input_tokens"],
-                    "wall_s": warmup_receipt["warmup_request"]["wall_s"],
-                },
-                "seconds": float(clock_fn()) - started,
-            }
-            save_atomic_json(service_dir, "ready.json", ready_payload)
+                    "run_id": manifest_run_id,
+                    "service_pid": p.pid,
+                    "verified_cmdline_args": {
+                        "max_model_len": config["context"],
+                        "kv_cache_memory_bytes": cache_exp["fixed_kv_bytes"],
+                        "mamba_ssm_cache_dtype": exp_dtype,
+                        "prefix_cache_retention_interval": exp_retention,
+                        "compilation_config": live_cc,
+                        "enforce_eager": False,
+                    },
+                    "warmup": {
+                        "completed": True,
+                        "receipt_file": WARMUP_RECEIPT_FILENAME,
+                        "receipt_sha256": warmup_receipt_sha256,
+                        "payload_sha256": warmup_receipt["payload_sha256"],
+                        "server_resp_id": warmup_receipt["warmup_request"]["server_resp_id"],
+                        "server_terminal_status": warmup_receipt["warmup_request"]["server_terminal_status"],
+                        "input_tokens": warmup_receipt["warmup_request"]["input_tokens"],
+                        "wall_s": warmup_receipt["warmup_request"]["wall_s"],
+                    },
+                    "seconds": float(clock_fn()) - started,
+                }
+                save_atomic_json(service_dir, "ready.json", ready_payload)
+            except BaseException:
+                lock_exc = sys.exc_info()
+                raise
+            finally:
+                lock_cm.__exit__(*lock_exc)
             print("READY", url, config["model"], flush=True)
             if on_ready_fn is not None:
                 on_ready_fn(ready_payload)

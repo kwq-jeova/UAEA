@@ -51,7 +51,7 @@ svc_mod = _load_service_module()
 
 
 def _atomic_write_json(path: Path, obj: Any) -> None:
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{time.monotonic_ns()}.tmp")
     tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)
 
@@ -87,11 +87,16 @@ class _ThermalTicker:
         self.advance_seq = advance_seq
         self.age_offset_s = age_offset_s
         self.valid = valid
+        self.thermal_warn_seq = 0
+        self.warn_sw_samples = 0
+        self.max_sw_rolling60_s = 0.0
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
 
     def write_once(self) -> None:
         with self.lock:
+            if self._stop.is_set() or not self.guard_dir.is_dir():
+                return
             if self.advance_seq:
                 self.seq += 1
             payload = {
@@ -113,17 +118,19 @@ class _ThermalTicker:
                     and self.stop_reason is None
                 ),
                 "stop_reason": self.stop_reason,
-                "thermal_policy": "warn_first_rolling60s_tl0_30s_core88_30s_v4",
-                "thermal_warn_seq": 0,
+                "thermal_policy": "warn_first_rolling60s_tl0_30s_core88_30s_sw30s_v5",
+                "thermal_warn_seq": self.thermal_warn_seq,
                 "warn_tl12_samples": 0,
                 "warn_tl5_samples": 0,
                 "warn_tl0_samples": 0,
                 "warn_core85_samples": 0,
                 "warn_core88_samples": 0,
+                "warn_sw_samples": self.warn_sw_samples,
                 "max_tl0_rolling60_s": 0.0,
                 "max_core88_rolling60_s": 0.0,
+                "max_sw_rolling60_s": self.max_sw_rolling60_s,
             }
-        _atomic_write_json(self.guard_dir / "thermal-status.json", payload)
+            _atomic_write_json(self.guard_dir / "thermal-status.json", payload)
 
     def start(self) -> None:
         self.write_once()
@@ -1311,6 +1318,1080 @@ class StartupWarmupIsolationAndCompatibilityTests(unittest.TestCase):
                 ticker.stop()
                 srv.stop()
                 fix.cleanup_procs()
+
+    def test_post_sse_completed_single_sw_frame_latches_and_blocks_ready_both_bundles_while_runtime_v5_recovers(self):
+        """Audit counterexample for BOTH bolt-64k-launch and bolt-64k-b1-launch:
+        Warmup SSE returns completed -> 1 frame hw=0, sw=1 (warn_sw_samples 0->1) -> next frame sw=0.
+        Startup warmup MUST preserve server completed, write ok=False receipt, and REFUSE ready.json;
+        meanwhile normal runtime v5 verify_guard_thermal_ready(..., require_recovery=True) MUST treat the
+        identical hw=0, sw=1 -> sw=0 sequence as a v5 advisory warning and succeed."""
+        b1_service_py = DAILY_DIR / "bolt-64k-b1-launch" / "isolated-launch" / "service.py"
+        self.assertEqual(SERVICE_PY.read_bytes(), b1_service_py.read_bytes())
+
+        def _load_bundle_svc(label: str, path: Path):
+            spec = importlib.util.spec_from_file_location(f"_test_bundle_svc_{label}", path)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        bundles = (
+            ("bolt_64k_launch", _load_bundle_svc("b64k", SERVICE_PY)),
+            ("bolt_64k_b1_launch", _load_bundle_svc("b1", b1_service_py)),
+        )
+
+        # Test BOTH sub-timings on BOTH launch bundles via formal service.run_service():
+        #   (a) active_during_post_wait: 1 frame sw=1 active when post-warmup wait starts, next frame recovers sw=0
+        #   (b) already_recovered_before_post_wait: 1 frame sw=1 -> sw=0 already recovered before post-warmup wait polls
+        for bundle_name, bundle_svc in bundles:
+            for timing_mode in ("active_during_post_wait", "already_recovered_before_post_wait"):
+                with self.subTest(bundle=bundle_name, timing=timing_mode), tempfile.TemporaryDirectory() as td:
+                    root = Path(td)
+                    port = _pick_free_port()
+                    fix = _ServiceFixture(root, port)
+                    ticker = _ThermalTicker(fix.guard_dir, fix.run_id, interval_s=0.05)
+                    ticker.start()
+
+                    def _sse_completed_handler(handler, body: bytes, call_idx: int) -> None:
+                        chunks = _FakeVllmServer.sse_completed_chunks(resp_id="resp_warmup_sw_latch_01")
+                        handler.send_response(200)
+                        handler.send_header("Content-Type", "text/event-stream")
+                        handler.send_header("Content-Length", str(sum(len(c) for c in chunks)))
+                        handler.end_headers()
+                        for chunk in chunks:
+                            handler.wfile.write(chunk)
+                            handler.wfile.flush()
+
+                    def _post_sse_metrics_provider(call_idx: int) -> Tuple[int, str]:
+                        # Calls 1-2 are pre-warmup queue-empty; calls 3-4 are post-warmup queue-empty strictly AFTER SSE completed.
+                        if call_idx == 4:
+                            ticker.update(
+                                sw=1, temp_c=84.0, t_limit_c=2.0,
+                                thermal_warn_seq=1, warn_sw_samples=1, max_sw_rolling60_s=1.0,
+                            )
+                            if timing_mode == "already_recovered_before_post_wait":
+                                ticker.update(
+                                    sw=0, temp_c=62.0, t_limit_c=32.0,
+                                    thermal_warn_seq=1, warn_sw_samples=1, max_sw_rolling60_s=1.0,
+                                )
+                            else:
+                                def _recover_next_frame():
+                                    time.sleep(0.08)
+                                    ticker.update(
+                                        sw=0, temp_c=62.0, t_limit_c=32.0,
+                                        thermal_warn_seq=1, warn_sw_samples=1, max_sw_rolling60_s=1.0,
+                                    )
+                                threading.Thread(target=_recover_next_frame, daemon=True).start()
+                        return 200, _FakeVllmServer.default_clean_metrics()
+
+                    srv = _DeferredFakeVllmServer(
+                        port,
+                        metrics_provider=_post_sse_metrics_provider,
+                        responses_handler=_sse_completed_handler,
+                    )
+
+                    def popen_and_bind(cmd, stdout=None, stderr=None):
+                        srv.start()
+                        return fix.fake_popen(cmd, stdout=stdout, stderr=stderr)
+
+                    try:
+                        with self.assertRaises(RuntimeError) as ctx:
+                            bundle_svc.run_service(
+                                fix.guard_dir,
+                                "service",
+                                cfg=fix.cfg,
+                                serve_args_path=fix.serve_args_path,
+                                payload_path=PAYLOAD_PATH,
+                                gpu_check_fn=lambda: None,
+                                validate_model_shards=False,
+                                popen_fn=popen_and_bind,
+                                cmdline_fn=fix.fake_cmdline,
+                                health_timeout_s=5.0,
+                                health_poll_s=0.02,
+                                warmup_timeout_s=2.0,
+                                stream_poll_s=0.05,
+                                thermal_max_wait_s=1.5,
+                                thermal_max_age_s=3.0,
+                                queue_max_wait_s=0.5,
+                                queue_poll_interval_s=0.05,
+                            )
+                        self.assertIn("Startup warmup failed closed (ready.json not published)", str(ctx.exception))
+                        # ready.json MUST NOT be published!
+                        self.assertFalse((fix.service_dir / "ready.json").exists())
+                        # Failed warmup receipt MUST exist and preserve server completed status!
+                        receipt_path = fix.service_dir / "warmup-receipt.json"
+                        self.assertTrue(receipt_path.is_file())
+                        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                        self.assertFalse(receipt["ok"])
+                        self.assertEqual(receipt["warmup_request"]["server_terminal_status"], "completed")
+                        self.assertEqual(receipt["warmup_request"]["server_resp_id"], "resp_warmup_sw_latch_01")
+                        reasons = receipt["failure_reasons"]
+                        self.assertTrue(
+                            any("startup_warmup_sw_thermal_slowdown_observed" in r for r in reasons),
+                            reasons,
+                        )
+                    finally:
+                        ticker.stop()
+                        srv.stop()
+                        fix.cleanup_procs()
+
+        # Contrast: normal runtime post-turn verify_guard_thermal_ready(..., require_recovery=True) under v5
+        # MUST treat the exact same 1-frame hw=0, sw=1 (warn_sw_samples 0->1) -> next frame sw=0 as advisory and PASS!
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            g = root / "guard"
+            (g / "service").mkdir(parents=True)
+            rid = "22222222-3333-4444-5555-666666666666"
+            _atomic_write_json(g / "service" / "manifest.json", {"run_id": rid})
+            base_utc = 1796500000.0
+            clk = [0.0]
+            seq = [20]
+
+            def _pub(sw_val: int, temp_c: float, tl_c: float, wsw: int, max_sw: float):
+                _atomic_write_json(
+                    g / "thermal-status.json",
+                    {
+                        "schema": "uaea.n1x.guard_thermal_status.v1",
+                        "run_id": rid,
+                        "seq": seq[0],
+                        "case": "service",
+                        "valid": True,
+                        "utc": base_utc + clk[0] - 0.1,
+                        "gpu_temp_c": temp_c,
+                        "gpu_t_limit_c": tl_c,
+                        "hw_thermal_slowdown": 0,
+                        "sw_thermal_slowdown": sw_val,
+                        "recovery_ok": (tl_c > 12.0 and temp_c < 80.0 and sw_val == 0),
+                        "stop_reason": None,
+                        "thermal_policy": dgg.THERMAL_POLICY_V5,
+                        "thermal_warn_seq": wsw,
+                        "warn_tl12_samples": 0,
+                        "warn_tl5_samples": 0,
+                        "warn_tl0_samples": 0,
+                        "warn_core85_samples": 0,
+                        "warn_core88_samples": 0,
+                        "warn_sw_samples": wsw,
+                        "max_tl0_rolling60_s": 0.0,
+                        "max_core88_rolling60_s": 0.0,
+                        "max_sw_rolling60_s": max_sw,
+                    },
+                )
+
+            _pub(0, 60.0, 34.0, 0, 0.0)
+            pre_wm = dgg.read_guard_thermal_watermark(g)
+            # Frame 1: hw=0, sw=1 (warn_sw_samples 0 -> 1); Frame 2: recovers to sw=0 (temp=62C, TL=32C)
+            seq[0] += 1
+            _pub(1, 84.0, 2.0, 1, 1.0)
+            step = [0]
+
+            def _sleep_advance(dt: float):
+                clk[0] += dt
+                seq[0] += 1
+                step[0] += 1
+                if step[0] == 1:
+                    _pub(1, 84.0, 2.0, 1, 1.0)
+                else:
+                    _pub(0, 62.0, 32.0, 1, 1.0)
+
+            res = dgg.verify_guard_thermal_ready(
+                g,
+                max_wait_s=60.0,
+                require_recovery=True,
+                clock_fn=lambda: clk[0],
+                now_utc_fn=lambda: base_utc + clk[0],
+                sleep_fn=_sleep_advance,
+            )
+            self.assertTrue(res["thermal_ready"], res)
+            self.assertGreaterEqual(res["transient_sw_slowdown_samples"], 1)
+            diff = dgg.diff_thermal_watermarks(pre_wm, res["thermal_watermark"])
+            self.assertTrue(diff["evidence_integrity_ok"], diff)
+            self.assertTrue(diff["has_warnings"])
+            self.assertEqual(diff["delta_warn_sw_samples"], 1)
+            self.assertIn("SW_THERMAL_SLOWDOWN_WARN", diff["warning_codes"])
+
+    def test_toctou_gap_before_ready_publish_3_cases_both_bundles_and_cross_lock(self):
+        """Exact 3-case formal-entrypoint TOCTOU closure tests for BOTH bolt-64k-launch & bolt-64k-b1-launch:
+          1. Gap sw=1 -> 0 (warn_sw_samples: 0 -> 1) after run_startup_warmup() returns -> ok=False, NO ready.json.
+          2. Gap sustained sw=1 active at ready.json publish moment -> ok=False, NO ready.json.
+          3. Clean control -> ok=True, ready.json published cleanly with exact matching receipt SHA-256.
+        Plus cross-lock mutual exclusion test on thermal-ready.lock."""
+        b1_service_py = DAILY_DIR / "bolt-64k-b1-launch" / "isolated-launch" / "service.py"
+        b1_guard_ps1 = DAILY_DIR / "bolt-64k-b1-launch" / "isolated-launch" / "guard.ps1"
+        self.assertEqual(SERVICE_PY.read_bytes(), b1_service_py.read_bytes())
+        self.assertEqual(GUARD_PS1.read_bytes(), b1_guard_ps1.read_bytes())
+        guard_src = GUARD_PS1.read_text(encoding="utf-8")
+        self.assertIn("thermal-ready.lock", guard_src)
+        self.assertIn("[IO.FileMode]::CreateNew", guard_src)
+
+        def _load_bundle_svc(label: str, path: Path):
+            spec = importlib.util.spec_from_file_location(f"_test_toctou_svc_{label}", path)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        bundles = (
+            ("bolt_64k_launch", _load_bundle_svc("b64k", SERVICE_PY)),
+            ("bolt_64k_b1_launch", _load_bundle_svc("b1", b1_service_py)),
+        )
+
+        for bundle_name, bundle_svc in bundles:
+            for case_name in ("gap_sw_1_to_0", "gap_sw_sustained_1", "clean_control"):
+                with self.subTest(bundle=bundle_name, case=case_name), tempfile.TemporaryDirectory() as td:
+                    root = Path(td)
+                    port = _pick_free_port()
+                    fix = _ServiceFixture(root, port)
+                    ticker = _ThermalTicker(fix.guard_dir, fix.run_id, interval_s=0.05)
+                    ticker.start()
+
+                    def _sse_ok(handler, body: bytes, call_idx: int) -> None:
+                        chunks = _FakeVllmServer.sse_completed_chunks(resp_id=f"resp_toctou_{case_name}")
+                        handler.send_response(200)
+                        handler.send_header("Content-Type", "text/event-stream")
+                        handler.send_header("Content-Length", str(sum(len(c) for c in chunks)))
+                        handler.end_headers()
+                        for c in chunks:
+                            handler.wfile.write(c)
+                            handler.wfile.flush()
+
+                    srv = _DeferredFakeVllmServer(port, responses_handler=_sse_ok)
+
+                    def popen_and_bind(cmd, stdout=None, stderr=None):
+                        srv.start()
+                        return fix.fake_popen(cmd, stdout=stdout, stderr=stderr)
+
+                    def _inject_in_gap(warmup_receipt: Dict[str, Any]) -> None:
+                        # Strictly AFTER run_startup_warmup() returned ok=True, BEFORE locked ready.json publish!
+                        self.assertTrue(warmup_receipt["ok"])
+                        if case_name == "gap_sw_1_to_0":
+                            ticker.update(
+                                sw=1, temp_c=84.0, t_limit_c=2.0,
+                                thermal_warn_seq=1, warn_sw_samples=1, max_sw_rolling60_s=1.0,
+                            )
+                            ticker.update(
+                                sw=0, temp_c=62.0, t_limit_c=32.0,
+                                thermal_warn_seq=1, warn_sw_samples=1, max_sw_rolling60_s=1.0,
+                            )
+                        elif case_name == "gap_sw_sustained_1":
+                            ticker.update(
+                                sw=1, temp_c=84.0, t_limit_c=2.0,
+                                thermal_warn_seq=1, warn_sw_samples=1, max_sw_rolling60_s=1.0,
+                            )
+
+                    try:
+                        if case_name == "clean_control":
+                            rc = bundle_svc.run_service(
+                                fix.guard_dir,
+                                "service",
+                                cfg=fix.cfg,
+                                serve_args_path=fix.serve_args_path,
+                                payload_path=PAYLOAD_PATH,
+                                gpu_check_fn=lambda: None,
+                                validate_model_shards=False,
+                                popen_fn=popen_and_bind,
+                                cmdline_fn=fix.fake_cmdline,
+                                health_timeout_s=5.0,
+                                health_poll_s=0.02,
+                                warmup_timeout_s=2.0,
+                                stream_poll_s=0.05,
+                                thermal_max_wait_s=1.5,
+                                thermal_max_age_s=3.0,
+                                queue_max_wait_s=0.5,
+                                queue_poll_interval_s=0.05,
+                                before_ready_publish_fn=_inject_in_gap,
+                                on_ready_fn=lambda _r: fix.spawned_procs[0].terminate(),
+                            )
+                            self.assertNotEqual(rc, 999)
+                            ready_path = fix.service_dir / "ready.json"
+                            receipt_path = fix.service_dir / "warmup-receipt.json"
+                            self.assertTrue(ready_path.is_file())
+                            self.assertTrue(receipt_path.is_file())
+                            ready = json.loads(ready_path.read_text(encoding="utf-8"))
+                            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                            self.assertTrue(receipt["ok"])
+                            self.assertTrue(receipt["post_warmup_gate"]["ready_publish_latch"]["ok"])
+                            self.assertTrue(receipt["post_warmup_gate"]["ready_publish_latch"]["locked"])
+                            expected_sha = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
+                            self.assertEqual(ready["warmup"]["receipt_sha256"], expected_sha)
+                            self.assertFalse((fix.guard_dir / "thermal-ready.lock").exists())
+                        else:
+                            with self.assertRaises(RuntimeError) as ctx:
+                                bundle_svc.run_service(
+                                    fix.guard_dir,
+                                    "service",
+                                    cfg=fix.cfg,
+                                    serve_args_path=fix.serve_args_path,
+                                    payload_path=PAYLOAD_PATH,
+                                    gpu_check_fn=lambda: None,
+                                    validate_model_shards=False,
+                                    popen_fn=popen_and_bind,
+                                    cmdline_fn=fix.fake_cmdline,
+                                    health_timeout_s=5.0,
+                                    health_poll_s=0.02,
+                                    warmup_timeout_s=2.0,
+                                    stream_poll_s=0.05,
+                                    thermal_max_wait_s=1.5,
+                                    thermal_max_age_s=3.0,
+                                    queue_max_wait_s=0.5,
+                                    queue_poll_interval_s=0.05,
+                                    before_ready_publish_fn=_inject_in_gap,
+                                )
+                            self.assertIn("Startup warmup failed closed (ready.json not published)", str(ctx.exception))
+                            self.assertFalse((fix.service_dir / "ready.json").exists())
+                            self.assertFalse((fix.guard_dir / "thermal-ready.lock").exists())
+                            receipt_path = fix.service_dir / "warmup-receipt.json"
+                            self.assertTrue(receipt_path.is_file())
+                            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                            self.assertFalse(receipt["ok"])
+                            self.assertEqual(receipt["warmup_request"]["server_terminal_status"], "completed")
+                            self.assertEqual(receipt["warmup_request"]["server_resp_id"], f"resp_toctou_{case_name}")
+                            self.assertFalse(receipt["post_warmup_gate"]["ready_publish_latch"]["ok"])
+                            self.assertTrue(receipt["post_warmup_gate"]["ready_publish_latch"]["locked"])
+                            self.assertTrue(
+                                any("startup_warmup_sw_thermal_slowdown_observed" in r for r in receipt["failure_reasons"]),
+                                receipt["failure_reasons"],
+                            )
+                    finally:
+                        ticker.stop()
+                        srv.stop()
+                        fix.cleanup_procs()
+
+        # Cross-lock mutual exclusion + stale-lock cleanup verification
+        with tempfile.TemporaryDirectory() as td:
+            lock_dir = Path(td)
+            order: List[str] = []
+            entered = threading.Event()
+
+            def _contender():
+                entered.wait(timeout=2.0)
+                with svc_mod._acquire_thermal_ready_lock(lock_dir, timeout_s=2.0, poll_s=0.005):
+                    order.append("contender_acquired")
+
+            t = threading.Thread(target=_contender)
+            with svc_mod._acquire_thermal_ready_lock(lock_dir, timeout_s=1.0, poll_s=0.005):
+                self.assertTrue((lock_dir / "thermal-ready.lock").is_file())
+                order.append("holder_acquired")
+                t.start()
+                entered.set()
+                time.sleep(0.06)
+                order.append("holder_releasing")
+            t.join(timeout=2.0)
+            self.assertEqual(order, ["holder_acquired", "holder_releasing", "contender_acquired"])
+            self.assertFalse((lock_dir / "thermal-ready.lock").exists())
+
+            # Dead-PID WSL lockfile IS safely reaped (while unparsed / live-PID locks are NEVER reaped by age)
+            dead_proc = subprocess.Popen([sys.executable, "-B", "-c", "pass"])
+            dead_proc.wait(timeout=5)
+            stale = lock_dir / "thermal-ready.lock"
+            stale.write_text(
+                json.dumps({"token": "dead-token-1", "host": "wsl", "pid": dead_proc.pid, "created_utc": time.time() - 10.0}),
+                encoding="utf-8",
+            )
+            with svc_mod._acquire_thermal_ready_lock(lock_dir, timeout_s=1.0, poll_s=0.005):
+                self.assertTrue(stale.is_file())
+                cur = json.loads(stale.read_text(encoding="utf-8"))
+                self.assertEqual(cur["pid"], os.getpid())
+                self.assertNotEqual(cur["token"], "dead-token-1")
+            self.assertFalse(stale.exists())
+
+    def test_cross_os_locking_3_auditor_counterexamples_both_bundles(self):
+        """Real cross-OS counterexample verification using real Windows PowerShell executing guard.ps1's actual
+        SaveAtomic + real WSL service.run_service() on BOTH bolt-64k-launch and bolt-64k-b1-launch:
+          1. Cross-OS contention: WSL holds thermal-ready.lock -> Windows SaveAtomic waits ~250ms, does NOT overwrite
+             thermal-status.json locklessly, writes thermal-status.contended.json -> WSL fails ready publication with
+             ok=False receipt (server_terminal_status=='completed') and NO ready.json.
+          2. Live-holder (>5.2s) & token-checked release across independent processes: contender CANNOT steal a live
+             holder's lock by age; old holder whose lock token was replaced CANNOT delete the successor's lock.
+          3. Service lock-timeout receipt (both bundles): external live holder holds thermal-ready.lock -> service hits
+             thermal_ready_lock_timeout -> disk warmup-receipt.json has ok=False, server_terminal_status=='completed',
+             ready_publish_latch.ok==False, failure_reason=='thermal_ready_lock_timeout', and NO ready.json."""
+        import base64
+        import shutil
+
+        cfg_real = json.loads((LAUNCH_DIR / "config.json").read_text(encoding="utf-8"))
+        pwsh_win = cfg_real.get("powershell_windows")
+        pwsh_path: Optional[Path] = None
+        if pwsh_win and shutil.which("wslpath") is not None:
+            cand = Path(subprocess.check_output(["wslpath", "-u", pwsh_win], text=True).strip())
+            if cand.is_file():
+                pwsh_path = cand
+
+        b1_launch = DAILY_DIR / "bolt-64k-b1-launch" / "isolated-launch"
+        b1_service_py = b1_launch / "service.py"
+        b1_guard_ps1 = b1_launch / "guard.ps1"
+        self.assertEqual(SERVICE_PY.read_bytes(), b1_service_py.read_bytes())
+        self.assertEqual(GUARD_PS1.read_bytes(), b1_guard_ps1.read_bytes())
+
+        def _load_bundle_svc(label: str, path: Path):
+            spec = importlib.util.spec_from_file_location(f"_test_cross_os_svc_{label}", path)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        bundles = (
+            ("bolt_64k_launch", _load_bundle_svc("b64k", SERVICE_PY), GUARD_PS1),
+            ("bolt_64k_b1_launch", _load_bundle_svc("b1", b1_service_py), b1_guard_ps1),
+        )
+
+        # --- Counterexample 1: Real cross-OS contention (Windows SaveAtomic vs WSL service.run_service) ---
+        if pwsh_path is not None:
+            for bundle_name, bundle_svc, guard_path in bundles:
+                with self.subTest(case="cross_os_contention", bundle=bundle_name), tempfile.TemporaryDirectory() as td:
+                    root = Path(td)
+                    port = _pick_free_port()
+                    fix = _ServiceFixture(root, port)
+                    ticker = _ThermalTicker(fix.guard_dir, fix.run_id, interval_s=0.05)
+                    ticker.start()
+
+                    def _sse_ok(handler, body: bytes, call_idx: int) -> None:
+                        chunks = _FakeVllmServer.sse_completed_chunks(resp_id=f"resp_contend_{bundle_name}")
+                        handler.send_response(200)
+                        handler.send_header("Content-Type", "text/event-stream")
+                        handler.send_header("Content-Length", str(sum(len(c) for c in chunks)))
+                        handler.end_headers()
+                        for c in chunks:
+                            handler.wfile.write(c)
+                            handler.wfile.flush()
+
+                    srv = _DeferredFakeVllmServer(port, responses_handler=_sse_ok)
+
+                    def popen_and_bind(cmd, stdout=None, stderr=None):
+                        srv.start()
+                        return fix.fake_popen(cmd, stdout=stdout, stderr=stderr)
+
+                    ps_meta: Dict[str, Any] = {}
+
+                    def _run_windows_save_atomic_while_locked(out_dir: Path) -> None:
+                        ticker.stop()
+                        lock_file = out_dir / "thermal-ready.lock"
+                        self.assertTrue(lock_file.is_file())
+                        lock_before = json.loads(lock_file.read_text(encoding="utf-8"))
+                        self.assertEqual(lock_before["host"], "wsl")
+                        self.assertEqual(lock_before["pid"], os.getpid())
+                        th_before_bytes = (out_dir / "thermal-status.json").read_bytes()
+
+                        guard_win = subprocess.check_output(["wslpath", "-w", str(guard_path)], text=True).strip()
+                        out_win = subprocess.check_output(["wslpath", "-w", str(out_dir)], text=True).strip()
+                        ps_script = f"""
+$ErrorActionPreference='Stop'
+$t=$null;$e=$null
+$ast=[System.Management.Automation.Language.Parser]::ParseFile('{guard_win}',[ref]$t,[ref]$e)
+if($e.Count -gt 0){{throw ('parse errors: '+$e.Count)}}
+$fn=$ast.FindAll({{param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'SaveAtomic'}},$true)[0]
+. ([scriptblock]::Create($fn.Extent.Text))
+$Out='{out_win}'
+$script:ThermalLockContentionCount=0
+$frame=[ordered]@{{
+ schema='uaea.n1x.guard_thermal_status.v1';run_id='{fix.run_id}';seq=999;case='service';valid=$true
+ utc=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000.0
+ gpu_temp_c=85.0;gpu_t_limit_c=-2.0;hw_thermal_slowdown=0;sw_thermal_slowdown=1
+ warn_sw_samples=1;max_sw_rolling60_s=1.0;thermal_warn_seq=1
+ warn_tl12_samples=1;warn_tl5_samples=1;warn_tl0_samples=1;warn_core85_samples=1;warn_core88_samples=0
+ max_tl0_rolling60_s=1.0;max_core88_rolling60_s=0.0
+ thermal_policy='warn_first_rolling60s_tl0_30s_core88_30s_sw30s_v5';stop_reason=$null
+}}
+$sw=[Diagnostics.Stopwatch]::StartNew()
+SaveAtomic 'thermal-status.json' $frame
+$sw.Stop()
+Write-Output ('ELAPSED_MS='+$sw.ElapsedMilliseconds)
+"""
+                        enc = base64.b64encode(ps_script.encode("utf-16-le")).decode("ascii")
+                        proc = subprocess.run(
+                            [str(pwsh_path), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                        )
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                        m_lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("ELAPSED_MS=")]
+                        self.assertEqual(len(m_lines), 1, proc.stdout)
+                        elapsed_ms = int(m_lines[0].split("=", 1)[1])
+                        ps_meta["elapsed_ms"] = elapsed_ms
+                        # Bounded ~250ms wait, MUST NOT overwrite thermal-status.json locklessly, MUST NOT steal WSL lock!
+                        self.assertGreaterEqual(elapsed_ms, 200)
+                        self.assertLess(elapsed_ms, 2500)
+                        self.assertEqual((out_dir / "thermal-status.json").read_bytes(), th_before_bytes)
+                        self.assertTrue(lock_file.is_file())
+                        self.assertEqual(json.loads(lock_file.read_text(encoding="utf-8"))["token"], lock_before["token"])
+                        contended_path = out_dir / "thermal-status.contended.json"
+                        self.assertTrue(contended_path.is_file())
+                        c_obj = json.loads(contended_path.read_text(encoding="utf-8"))
+                        self.assertEqual(c_obj["run_id"], fix.run_id)
+                        self.assertEqual(c_obj["seq"], 999)
+                        self.assertEqual(c_obj["sw_thermal_slowdown"], 1)
+                        self.assertEqual(c_obj["warn_sw_samples"], 1)
+                        self.assertEqual(c_obj["contention_count"], 1)
+
+                    try:
+                        with self.assertRaises(RuntimeError) as ctx:
+                            bundle_svc.run_service(
+                                fix.guard_dir,
+                                "service",
+                                cfg=fix.cfg,
+                                serve_args_path=fix.serve_args_path,
+                                payload_path=PAYLOAD_PATH,
+                                gpu_check_fn=lambda: None,
+                                validate_model_shards=False,
+                                popen_fn=popen_and_bind,
+                                cmdline_fn=fix.fake_cmdline,
+                                health_timeout_s=5.0,
+                                health_poll_s=0.02,
+                                warmup_timeout_s=2.0,
+                                stream_poll_s=0.05,
+                                thermal_max_wait_s=1.5,
+                                thermal_max_age_s=3.0,
+                                queue_max_wait_s=0.5,
+                                queue_poll_interval_s=0.05,
+                                inside_ready_lock_fn=_run_windows_save_atomic_while_locked,
+                            )
+                        self.assertIn("thermal_ready_guard_lock_contention", str(ctx.exception))
+                        self.assertFalse((fix.service_dir / "ready.json").exists())
+                        self.assertFalse((fix.guard_dir / "thermal-ready.lock").exists())
+                        receipt = json.loads((fix.service_dir / "warmup-receipt.json").read_text(encoding="utf-8"))
+                        self.assertFalse(receipt["ok"])
+                        self.assertEqual(receipt["warmup_request"]["server_terminal_status"], "completed")
+                        self.assertEqual(receipt["warmup_request"]["server_resp_id"], f"resp_contend_{bundle_name}")
+                        self.assertTrue(
+                            any("thermal_ready_guard_lock_contention" in r for r in receipt["failure_reasons"]),
+                            receipt["failure_reasons"],
+                        )
+                    finally:
+                        ticker.stop()
+                        srv.stop()
+                        fix.cleanup_procs()
+
+        # --- Counterexample 2: Live holder > 5.2s CANNOT be stolen by age + token-checked release ---
+        with tempfile.TemporaryDirectory() as td:
+            lock_dir = Path(td)
+            holder_code = f"""
+import importlib.util, pathlib, sys, time
+spec = importlib.util.spec_from_file_location("_holder_svc", {str(SERVICE_PY)!r})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+with mod._acquire_thermal_ready_lock(pathlib.Path({str(lock_dir)!r}), timeout_s=1.0):
+    print("LOCKED", flush=True)
+    time.sleep(5.25)
+print("RELEASED", flush=True)
+"""
+            holder = subprocess.Popen(
+                [sys.executable, "-B", "-c", holder_code],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                assert holder.stdout is not None
+                line = holder.stdout.readline().strip()
+                self.assertEqual(line, "LOCKED")
+                orig_lock = json.loads((lock_dir / "thermal-ready.lock").read_text(encoding="utf-8"))
+                self.assertEqual(orig_lock["pid"], holder.pid)
+                self.assertEqual(orig_lock["host"], "wsl")
+                # Sleep past 5.05s while independent holder is STILL alive -> contender MUST NOT steal it!
+                time.sleep(5.1)
+                self.assertIsNone(holder.poll(), "live holder exited too early")
+                with self.assertRaises(TimeoutError):
+                    with svc_mod._acquire_thermal_ready_lock(lock_dir, timeout_s=0.12, poll_s=0.01):
+                        pass
+                # Lock STILL belongs to live holder!
+                still_lock = json.loads((lock_dir / "thermal-ready.lock").read_text(encoding="utf-8"))
+                self.assertEqual(still_lock["token"], orig_lock["token"])
+                holder.wait(timeout=5)
+                self.assertEqual(holder.returncode, 0)
+                self.assertFalse((lock_dir / "thermal-ready.lock").exists())
+            finally:
+                if holder.poll() is None:
+                    holder.kill()
+                    holder.wait(timeout=3)
+
+            # Token-checked release: if lock file was replaced by a successor token while holder A is inside `with`,
+            # holder A exiting MUST NOT unlink successor B's lock!
+            lock_path = lock_dir / "thermal-ready.lock"
+            with svc_mod._acquire_thermal_ready_lock(lock_dir, timeout_s=1.0):
+                a_obj = json.loads(lock_path.read_text(encoding="utf-8"))
+                # Simulate replacement by successor B (different inode + token)
+                lock_path.unlink()
+                b_obj = {"token": "successor-token-B", "host": "wsl", "pid": os.getpid(), "created_utc": time.time()}
+                lock_path.write_text(json.dumps(b_obj), encoding="utf-8")
+                self.assertNotEqual(a_obj["token"], b_obj["token"])
+            # Successor B's lock MUST remain intact!
+            self.assertTrue(lock_path.is_file())
+            self.assertEqual(json.loads(lock_path.read_text(encoding="utf-8"))["token"], "successor-token-B")
+            lock_path.unlink()
+
+        # --- Counterexample 3: Service lock-timeout MUST persist ok=False receipt, completed, NO ready.json ---
+        for bundle_name, bundle_svc, _ in bundles:
+            with self.subTest(case="lock_timeout_receipt", bundle=bundle_name), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                port = _pick_free_port()
+                fix = _ServiceFixture(root, port)
+                ticker = _ThermalTicker(fix.guard_dir, fix.run_id, interval_s=0.05)
+                ticker.start()
+
+                def _sse_ok(handler, body: bytes, call_idx: int) -> None:
+                    chunks = _FakeVllmServer.sse_completed_chunks(resp_id=f"resp_ltimeout_{bundle_name}")
+                    handler.send_response(200)
+                    handler.send_header("Content-Type", "text/event-stream")
+                    handler.send_header("Content-Length", str(sum(len(c) for c in chunks)))
+                    handler.end_headers()
+                    for c in chunks:
+                        handler.wfile.write(c)
+                        handler.wfile.flush()
+
+                srv = _DeferredFakeVllmServer(port, responses_handler=_sse_ok)
+
+                def popen_and_bind(cmd, stdout=None, stderr=None):
+                    srv.start()
+                    return fix.fake_popen(cmd, stdout=stdout, stderr=stderr)
+
+                ext_holder_box: List[subprocess.Popen] = []
+
+                def _spawn_external_live_lock_holder(draft_receipt: Dict[str, Any]) -> None:
+                    # Draft receipt has ok=True in memory, MUST NOT be persisted with ok=True to disk yet!
+                    self.assertTrue(draft_receipt["ok"])
+                    self.assertFalse((fix.service_dir / "warmup-receipt.json").exists())
+                    h_code = f"""
+import importlib.util, pathlib, time
+spec = importlib.util.spec_from_file_location("_ext_h", {str(SERVICE_PY)!r})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+with mod._acquire_thermal_ready_lock(pathlib.Path({str(fix.guard_dir)!r}), timeout_s=1.0):
+    print("HELD", flush=True)
+    time.sleep(2.0)
+"""
+                    hp = subprocess.Popen(
+                        [sys.executable, "-B", "-c", h_code],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                    )
+                    ext_holder_box.append(hp)
+                    assert hp.stdout is not None
+                    self.assertEqual(hp.stdout.readline().strip(), "HELD")
+
+                try:
+                    with self.assertRaises(RuntimeError) as ctx:
+                        bundle_svc.run_service(
+                            fix.guard_dir,
+                            "service",
+                            cfg=fix.cfg,
+                            serve_args_path=fix.serve_args_path,
+                            payload_path=PAYLOAD_PATH,
+                            gpu_check_fn=lambda: None,
+                            validate_model_shards=False,
+                            popen_fn=popen_and_bind,
+                            cmdline_fn=fix.fake_cmdline,
+                            health_timeout_s=5.0,
+                            health_poll_s=0.02,
+                            warmup_timeout_s=2.0,
+                            stream_poll_s=0.05,
+                            thermal_max_wait_s=1.5,
+                            thermal_max_age_s=3.0,
+                            queue_max_wait_s=0.5,
+                            queue_poll_interval_s=0.05,
+                            before_ready_publish_fn=_spawn_external_live_lock_holder,
+                            ready_lock_timeout_s=0.25,
+                        )
+                    self.assertIn("thermal_ready_lock_timeout", str(ctx.exception))
+                    self.assertFalse((fix.service_dir / "ready.json").exists())
+                    # External live holder's lock was NOT stolen!
+                    self.assertTrue((fix.guard_dir / "thermal-ready.lock").is_file())
+                    receipt_path = fix.service_dir / "warmup-receipt.json"
+                    self.assertTrue(receipt_path.is_file())
+                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                    self.assertFalse(receipt["ok"])
+                    self.assertEqual(receipt["warmup_request"]["server_terminal_status"], "completed")
+                    self.assertEqual(receipt["warmup_request"]["server_resp_id"], f"resp_ltimeout_{bundle_name}")
+                    latch = receipt["post_warmup_gate"]["ready_publish_latch"]
+                    self.assertFalse(latch["ok"])
+                    self.assertFalse(latch["locked"])
+                    self.assertEqual(latch["reason"], "thermal_ready_lock_timeout")
+                    self.assertIn("thermal_ready_lock_timeout", receipt["failure_reasons"])
+                finally:
+                    for hp in ext_holder_box:
+                        if hp.poll() is None:
+                            hp.terminate()
+                            hp.wait(timeout=3)
+                    ticker.stop()
+                    srv.stop()
+                    fix.cleanup_procs()
+
+    def test_auditor_row2_post_check_pre_publish_interleave_linearization_both_bundles(self):
+        """Exact auditor Table Row 2 scheduling-interleave test on BOTH bolt-64k-launch & bolt-64k-b1-launch:
+          1. Pause WSL service.run_service() strictly AFTER its last _inspect_contended_thermal() check (Frame 17
+             verified, thermal-ready.lock held, ready.json absent) and BEFORE claiming ready-decision.json ->
+             real Windows pwsh.exe runs guard.ps1's SaveAtomic with Frame 18 (sw=1) -> Guard claims
+             ready-decision.json (reject_contention) + writes thermal-status.contended.json/.jsonl while main
+             thermal-status.json stays Frame 17 -> resume WSL service -> MUST fail closed on FileExistsError,
+             preserve server_terminal_status=='completed', write warmup-receipt.json ok=False, and NO ready.json!
+          2. Clean control (no contention) -> ready-decision.json has decision=='allow_ready', warmup-receipt.json
+             has ok=True, and ready.json published with exact matching SHA-256."""
+        import base64
+        import shutil
+
+        cfg_real = json.loads((LAUNCH_DIR / "config.json").read_text(encoding="utf-8"))
+        pwsh_win = cfg_real.get("powershell_windows")
+        pwsh_path: Optional[Path] = None
+        if pwsh_win and shutil.which("wslpath") is not None:
+            cand = Path(subprocess.check_output(["wslpath", "-u", pwsh_win], text=True).strip())
+            if cand.is_file():
+                pwsh_path = cand
+        if pwsh_path is None:
+            self.skipTest("pwsh.exe (WSL interop) unavailable")
+
+        b1_launch = DAILY_DIR / "bolt-64k-b1-launch" / "isolated-launch"
+        b1_service_py = b1_launch / "service.py"
+        b1_guard_ps1 = b1_launch / "guard.ps1"
+        self.assertEqual(SERVICE_PY.read_bytes(), b1_service_py.read_bytes())
+        self.assertEqual(GUARD_PS1.read_bytes(), b1_guard_ps1.read_bytes())
+
+        def _load_bundle_svc(label: str, path: Path):
+            spec = importlib.util.spec_from_file_location(f"_test_row2_svc_{label}", path)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        bundles = (
+            ("bolt_64k_launch", _load_bundle_svc("b64k", SERVICE_PY), GUARD_PS1),
+            ("bolt_64k_b1_launch", _load_bundle_svc("b1", b1_service_py), b1_guard_ps1),
+        )
+
+        for bundle_name, bundle_svc, guard_path in bundles:
+            # --- Case 1: Exact Auditor Row 2 interleave (post-check, pre-decision) ---
+            with self.subTest(case="row2_interleave", bundle=bundle_name), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                port = _pick_free_port()
+                fix = _ServiceFixture(root, port)
+                ticker = _ThermalTicker(fix.guard_dir, fix.run_id, interval_s=0.05)
+                ticker.seq = 15
+                ticker.start()
+
+                def _sse_ok(handler, body: bytes, call_idx: int) -> None:
+                    chunks = _FakeVllmServer.sse_completed_chunks(resp_id=f"resp_row2_{bundle_name}")
+                    handler.send_response(200)
+                    handler.send_header("Content-Type", "text/event-stream")
+                    handler.send_header("Content-Length", str(sum(len(c) for c in chunks)))
+                    handler.end_headers()
+                    for c in chunks:
+                        handler.wfile.write(c)
+                        handler.wfile.flush()
+
+                srv = _DeferredFakeVllmServer(port, responses_handler=_sse_ok)
+
+                def popen_and_bind(cmd, stdout=None, stderr=None):
+                    srv.start()
+                    return fix.fake_popen(cmd, stdout=stdout, stderr=stderr)
+
+                def _interleave_frame18_before_decision(out_dir: Path) -> None:
+                    # Strictly AFTER all thermal/contention checks passed and BEFORE ready-decision.json claim!
+                    ticker.stop()
+                    self.assertTrue((out_dir / "thermal-ready.lock").is_file())
+                    self.assertFalse((out_dir / "ready-decision.json").exists())
+                    self.assertFalse((fix.service_dir / "warmup-receipt.json").exists())
+                    self.assertFalse((fix.service_dir / "ready.json").exists())
+                    th_before_bytes = (out_dir / "thermal-status.json").read_bytes()
+                    th_before_seq = json.loads(th_before_bytes.decode("utf-8"))["seq"]
+                    frame18_seq = th_before_seq + 1
+
+                    guard_win = subprocess.check_output(["wslpath", "-w", str(guard_path)], text=True).strip()
+                    out_win = subprocess.check_output(["wslpath", "-w", str(out_dir)], text=True).strip()
+                    ps_script = f"""
+$ErrorActionPreference='Stop'
+$t=$null;$e=$null
+$ast=[System.Management.Automation.Language.Parser]::ParseFile('{guard_win}',[ref]$t,[ref]$e)
+if($e.Count -gt 0){{throw ('parse errors: '+$e.Count)}}
+$fn=$ast.FindAll({{param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'SaveAtomic'}},$true)[0]
+. ([scriptblock]::Create($fn.Extent.Text))
+$Out='{out_win}'
+$script:ThermalLockContentionCount=0
+$frame=[ordered]@{{
+ schema='uaea.n1x.guard_thermal_status.v1';run_id='{fix.run_id}';seq={frame18_seq};case='service';valid=$true
+ utc=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000.0
+ gpu_temp_c=85.0;gpu_t_limit_c=-2.0;hw_thermal_slowdown=0;sw_thermal_slowdown=1
+ warn_sw_samples=1;max_sw_rolling60_s=1.0;thermal_warn_seq=1
+ warn_tl12_samples=1;warn_tl5_samples=1;warn_tl0_samples=1;warn_core85_samples=1;warn_core88_samples=0
+ max_tl0_rolling60_s=1.0;max_core88_rolling60_s=0.0
+ thermal_policy='warn_first_rolling60s_tl0_30s_core88_30s_sw30s_v5';stop_reason=$null
+}}
+SaveAtomic 'thermal-status.json' $frame
+"""
+                    enc = base64.b64encode(ps_script.encode("utf-16-le")).decode("ascii")
+                    proc = subprocess.run(
+                        [str(pwsh_path), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", enc],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    # Main thermal-status.json stayed untouched; Guard claimed ready-decision.json + contended artifacts!
+                    self.assertEqual((out_dir / "thermal-status.json").read_bytes(), th_before_bytes)
+                    dec = json.loads((out_dir / "ready-decision.json").read_text(encoding="utf-8"))
+                    self.assertEqual(dec["decision"], "reject_contention")
+                    self.assertEqual(dec["seq"], frame18_seq)
+                    self.assertEqual(dec["sw_thermal_slowdown"], 1)
+                    self.assertTrue((out_dir / "thermal-status.contended.json").is_file())
+                    self.assertTrue((out_dir / "thermal-status.contended.jsonl").is_file())
+
+                try:
+                    with self.assertRaises(RuntimeError) as ctx:
+                        bundle_svc.run_service(
+                            fix.guard_dir,
+                            "service",
+                            cfg=fix.cfg,
+                            serve_args_path=fix.serve_args_path,
+                            payload_path=PAYLOAD_PATH,
+                            gpu_check_fn=lambda: None,
+                            validate_model_shards=False,
+                            popen_fn=popen_and_bind,
+                            cmdline_fn=fix.fake_cmdline,
+                            health_timeout_s=5.0,
+                            health_poll_s=0.02,
+                            warmup_timeout_s=2.0,
+                            stream_poll_s=0.05,
+                            thermal_max_wait_s=1.5,
+                            thermal_max_age_s=3.0,
+                            queue_max_wait_s=0.5,
+                            queue_poll_interval_s=0.05,
+                            before_ready_decision_fn=_interleave_frame18_before_decision,
+                        )
+                    self.assertIn("thermal_ready_guard_lock_contention_decision", str(ctx.exception))
+                    self.assertFalse((fix.service_dir / "ready.json").exists())
+                    self.assertFalse((fix.guard_dir / "thermal-ready.lock").exists())
+                    receipt = json.loads((fix.service_dir / "warmup-receipt.json").read_text(encoding="utf-8"))
+                    self.assertFalse(receipt["ok"])
+                    self.assertEqual(receipt["warmup_request"]["server_terminal_status"], "completed")
+                    self.assertEqual(receipt["warmup_request"]["server_resp_id"], f"resp_row2_{bundle_name}")
+                    self.assertFalse(receipt["post_warmup_gate"]["ready_publish_latch"]["ok"])
+                    self.assertEqual(
+                        receipt["post_warmup_gate"]["ready_publish_latch"]["ready_decision"]["decision"],
+                        "reject_contention",
+                    )
+                finally:
+                    ticker.stop()
+                    srv.stop()
+                    fix.cleanup_procs()
+
+            # --- Case 2: Clean Control (zero contention -> allow_ready + ok=True + ready.json) ---
+            with self.subTest(case="row2_clean_control", bundle=bundle_name), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                port = _pick_free_port()
+                fix = _ServiceFixture(root, port)
+                ticker = _ThermalTicker(fix.guard_dir, fix.run_id, interval_s=0.05)
+                ticker.start()
+
+                def _sse_ok_ctrl(handler, body: bytes, call_idx: int) -> None:
+                    chunks = _FakeVllmServer.sse_completed_chunks(resp_id=f"resp_row2_ctrl_{bundle_name}")
+                    handler.send_response(200)
+                    handler.send_header("Content-Type", "text/event-stream")
+                    handler.send_header("Content-Length", str(sum(len(c) for c in chunks)))
+                    handler.end_headers()
+                    for c in chunks:
+                        handler.wfile.write(c)
+                        handler.wfile.flush()
+
+                srv = _DeferredFakeVllmServer(port, responses_handler=_sse_ok_ctrl)
+
+                def popen_and_bind_ctrl(cmd, stdout=None, stderr=None):
+                    srv.start()
+                    return fix.fake_popen(cmd, stdout=stdout, stderr=stderr)
+
+                try:
+                    bundle_svc.run_service(
+                        fix.guard_dir,
+                        "service",
+                        cfg=fix.cfg,
+                        serve_args_path=fix.serve_args_path,
+                        payload_path=PAYLOAD_PATH,
+                        gpu_check_fn=lambda: None,
+                        validate_model_shards=False,
+                        popen_fn=popen_and_bind_ctrl,
+                        cmdline_fn=fix.fake_cmdline,
+                        health_timeout_s=5.0,
+                        health_poll_s=0.02,
+                        warmup_timeout_s=2.0,
+                        stream_poll_s=0.05,
+                        thermal_max_wait_s=1.5,
+                        thermal_max_age_s=3.0,
+                        queue_max_wait_s=0.5,
+                        queue_poll_interval_s=0.05,
+                        on_ready_fn=lambda _r: fix.spawned_procs[0].terminate(),
+                    )
+                    dec = json.loads((fix.guard_dir / "ready-decision.json").read_text(encoding="utf-8"))
+                    self.assertEqual(dec["decision"], "allow_ready")
+                    self.assertEqual(dec["run_id"], fix.run_id)
+                    receipt_path = fix.service_dir / "warmup-receipt.json"
+                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                    self.assertTrue(receipt["ok"])
+                    actual_sha = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
+                    self.assertEqual(dec["warmup_receipt_sha256"], actual_sha)
+                    ready = json.loads((fix.service_dir / "ready.json").read_text(encoding="utf-8"))
+                    self.assertEqual(ready["warmup"]["receipt_sha256"], actual_sha)
+                    self.assertFalse((fix.guard_dir / "thermal-ready.lock").exists())
+                finally:
+                    ticker.stop()
+                    srv.stop()
+                    fix.cleanup_procs()
+
+    def test_ready_decision_posix_short_write_paired_counterexamples_both_bundles(self):
+        """Paired POSIX short-write tests on BOTH bolt-64k-launch & bolt-64k-b1-launch:
+          - Pair 1 (short write then complete on same fd): first os.write returns 64 B, remaining writes finish ->
+            service.run_service() succeeds, ready-decision.json is complete valid JSON, warmup-receipt.json ok=True,
+            ready.json published with exact matching SHA-256.
+          - Pair 2a (real kernel RLIMIT_FSIZE=64 scoped to ready-decision.json write): 64 B written then EFBIG ->
+            claimed 64 B ready-decision.json kept on disk (not unlinked), ready.json NOT published,
+            warmup-receipt.json preserves server_terminal_status=='completed', ok=False, ready_decision_short_write.
+          - Pair 2b (short write then zero progress n==0): same fail-closed guarantee."""
+        import resource
+
+        b1_service_py = DAILY_DIR / "bolt-64k-b1-launch" / "isolated-launch" / "service.py"
+        self.assertEqual(SERVICE_PY.read_bytes(), b1_service_py.read_bytes())
+
+        def _load_bundle_svc(label: str, path: Path):
+            spec = importlib.util.spec_from_file_location(f"_test_swrite_svc_{label}", path)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        bundles = (
+            ("bolt_64k_launch", _load_bundle_svc("b64k", SERVICE_PY)),
+            ("bolt_64k_b1_launch", _load_bundle_svc("b1", b1_service_py)),
+        )
+
+        real_open = os.open
+        real_write = os.write
+
+        for bundle_name, bundle_svc in bundles:
+            for mode in ("short_then_complete", "rlimit_fsize_64", "short_then_zero"):
+                with self.subTest(bundle=bundle_name, mode=mode), tempfile.TemporaryDirectory() as td:
+                    root = Path(td)
+                    port = _pick_free_port()
+                    fix = _ServiceFixture(root, port)
+                    ticker = _ThermalTicker(fix.guard_dir, fix.run_id, interval_s=0.05)
+                    ticker.start()
+
+                    def _sse_ok(handler, body: bytes, call_idx: int) -> None:
+                        chunks = _FakeVllmServer.sse_completed_chunks(resp_id=f"resp_swrite_{mode}_{bundle_name}")
+                        handler.send_response(200)
+                        handler.send_header("Content-Type", "text/event-stream")
+                        handler.send_header("Content-Length", str(sum(len(c) for c in chunks)))
+                        handler.end_headers()
+                        for c in chunks:
+                            handler.wfile.write(c)
+                            handler.wfile.flush()
+
+                    srv = _DeferredFakeVllmServer(port, responses_handler=_sse_ok)
+
+                    def popen_and_bind(cmd, stdout=None, stderr=None):
+                        srv.start()
+                        return fix.fake_popen(cmd, stdout=stdout, stderr=stderr)
+
+                    decision_fd: List[Optional[int]] = [None]
+                    write_calls: List[int] = [0]
+
+                    def _tracked_open(p, flags, *a, **kw):
+                        fd = real_open(p, flags, *a, **kw)
+                        if str(p).endswith("ready-decision.json"):
+                            decision_fd[0] = fd
+                        return fd
+
+                    def _wrapped_write(fd, data):
+                        if decision_fd[0] is not None and fd == decision_fd[0]:
+                            write_calls[0] += 1
+                            if mode == "short_then_complete":
+                                if write_calls[0] == 1 and len(data) > 64:
+                                    return real_write(fd, data[:64])
+                                return real_write(fd, data)
+                            if mode == "short_then_zero":
+                                if write_calls[0] == 1 and len(data) > 64:
+                                    return real_write(fd, data[:64])
+                                return 0
+                            if mode == "rlimit_fsize_64":
+                                # Real kernel RLIMIT_FSIZE=64 scoped strictly to ready-decision.json write!
+                                old_sig = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                                soft_old, hard_old = resource.getrlimit(resource.RLIMIT_FSIZE)
+                                try:
+                                    resource.setrlimit(resource.RLIMIT_FSIZE, (64, hard_old))
+                                    return real_write(fd, data)
+                                finally:
+                                    resource.setrlimit(resource.RLIMIT_FSIZE, (soft_old, hard_old))
+                                    signal.signal(signal.SIGXFSZ, old_sig)
+                        return real_write(fd, data)
+
+                    try:
+                        with patch.object(bundle_svc.os, "open", side_effect=_tracked_open),                              patch.object(bundle_svc.os, "write", side_effect=_wrapped_write):
+                            if mode == "short_then_complete":
+                                bundle_svc.run_service(
+                                    fix.guard_dir,
+                                    "service",
+                                    cfg=fix.cfg,
+                                    serve_args_path=fix.serve_args_path,
+                                    payload_path=PAYLOAD_PATH,
+                                    gpu_check_fn=lambda: None,
+                                    validate_model_shards=False,
+                                    popen_fn=popen_and_bind,
+                                    cmdline_fn=fix.fake_cmdline,
+                                    health_timeout_s=5.0,
+                                    health_poll_s=0.02,
+                                    warmup_timeout_s=2.0,
+                                    stream_poll_s=0.05,
+                                    thermal_max_wait_s=1.5,
+                                    thermal_max_age_s=3.0,
+                                    queue_max_wait_s=0.5,
+                                    queue_poll_interval_s=0.05,
+                                    on_ready_fn=lambda _r: fix.spawned_procs[0].terminate(),
+                                )
+                                self.assertGreaterEqual(write_calls[0], 2, "must exercise multi-write loop on same fd")
+                                dec_path = fix.guard_dir / "ready-decision.json"
+                                dec = json.loads(dec_path.read_text(encoding="utf-8"))
+                                self.assertEqual(dec["decision"], "allow_ready")
+                                receipt_path = fix.service_dir / "warmup-receipt.json"
+                                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                                self.assertTrue(receipt["ok"])
+                                actual_sha = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
+                                self.assertEqual(dec["warmup_receipt_sha256"], actual_sha)
+                                ready = json.loads((fix.service_dir / "ready.json").read_text(encoding="utf-8"))
+                                self.assertEqual(ready["warmup"]["receipt_sha256"], actual_sha)
+                            else:
+                                with self.assertRaises(RuntimeError) as ctx:
+                                    bundle_svc.run_service(
+                                        fix.guard_dir,
+                                        "service",
+                                        cfg=fix.cfg,
+                                        serve_args_path=fix.serve_args_path,
+                                        payload_path=PAYLOAD_PATH,
+                                        gpu_check_fn=lambda: None,
+                                        validate_model_shards=False,
+                                        popen_fn=popen_and_bind,
+                                        cmdline_fn=fix.fake_cmdline,
+                                        health_timeout_s=5.0,
+                                        health_poll_s=0.02,
+                                        warmup_timeout_s=2.0,
+                                        stream_poll_s=0.05,
+                                        thermal_max_wait_s=1.5,
+                                        thermal_max_age_s=3.0,
+                                        queue_max_wait_s=0.5,
+                                        queue_poll_interval_s=0.05,
+                                    )
+                                self.assertIn("ready_decision_short_write", str(ctx.exception))
+                                self.assertGreaterEqual(write_calls[0], 2)
+                                # Claimed ready-decision.json MUST stay on disk (64 B, never unlinked!)
+                                dec_path = fix.guard_dir / "ready-decision.json"
+                                self.assertTrue(dec_path.is_file())
+                                self.assertEqual(dec_path.stat().st_size, 64)
+                                # ready.json MUST NOT be published!
+                                self.assertFalse((fix.service_dir / "ready.json").exists())
+                                self.assertFalse((fix.guard_dir / "thermal-ready.lock").exists())
+                                # warmup-receipt.json MUST preserve server completed and record ok=False!
+                                receipt = json.loads((fix.service_dir / "warmup-receipt.json").read_text(encoding="utf-8"))
+                                self.assertFalse(receipt["ok"])
+                                self.assertEqual(receipt["warmup_request"]["server_terminal_status"], "completed")
+                                self.assertEqual(
+                                    receipt["warmup_request"]["server_resp_id"],
+                                    f"resp_swrite_{mode}_{bundle_name}",
+                                )
+                                self.assertFalse(receipt["post_warmup_gate"]["ready_publish_latch"]["ok"])
+                                self.assertTrue(
+                                    any("ready_decision_short_write" in r for r in receipt["failure_reasons"]),
+                                    receipt["failure_reasons"],
+                                )
+                    finally:
+                        ticker.stop()
+                        srv.stop()
+                        fix.cleanup_procs()
 
 
 if __name__ == "__main__":

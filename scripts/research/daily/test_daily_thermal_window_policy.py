@@ -40,10 +40,14 @@ import study  # noqa: E402
 import test_daily_audit_p1_replay as p1  # noqa: E402  (module import only; its TestCases are not re-collected)
 
 GUARD_PS1 = DAILY / "bolt-64k-launch/isolated-launch/guard.ps1"
+B1_GUARD_PS1 = DAILY / "bolt-64k-b1-launch/isolated-launch/guard.ps1"
 LAUNCH_CONFIG = DAILY / "bolt-64k-launch/isolated-launch/config.json"
 SUMMARY_SCRIPT = p1.SUMMARY_SCRIPT
 
 POLICY_V4 = "warn_first_rolling60s_tl0_30s_core88_30s_v4"
+POLICY_V5 = "warn_first_rolling60s_tl0_30s_core88_30s_sw30s_v5"
+STEP2A_S04_RECORD_PATH = Path("/home/wqkan_wsl/uaea-n1x/nemotron-bolt/records/manual-20261208T013952Z-30b76208/resource-samples.jsonl")
+STEP2A_S04_RECORD_SHA256 = "ebb7632d9b846f9040ebe9e8e2e5a8d19303636765dab49db63f6ec2796c86f9"
 
 REAL_PREFIXES = {
     "real_s04_turn2_prefix": {
@@ -70,7 +74,7 @@ $wanted=@('Mono','Seconds','SaveAtomic','ResetThermalWatchdogWindow','EvaluateTh
 $funcs=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst]},$true) | Where-Object { $wanted -contains $_.Name })
 if($funcs.Count -ne $wanted.Count){throw ('missing guard.ps1 functions; found: '+(($funcs|ForEach-Object{$_.Name}) -join ','))}
 foreach($f in $funcs){ . ([scriptblock]::Create($f.Extent.Text)) }
-$initRe='^\$script:(ThermalStartTicks|LastValidThermalTicks|Tl\d+SinceTicks|MaxTl\d+SpanS|Core85SinceTicks|MaxCore85SpanS|PeakTempC|MinTLimitC|ThermalWarnEpisodes|ActiveThermalWarn|ThermalWarnSeq|WarnTl\d+Samples|WarnCore\d+Samples|Tl0Segs|Core88Segs|MaxTl0Rolling60S|MaxCore88Rolling60S|LastThermalStatus|LastThermalStatusSeq)='
+$initRe='^\$script:(ThermalStartTicks|LastValidThermalTicks|Tl\d+SinceTicks|MaxTl\d+SpanS|Core85SinceTicks|MaxCore85SpanS|PeakTempC|MinTLimitC|ThermalWarnEpisodes|ActiveThermalWarn|ThermalWarnSeq|WarnTl\d+Samples|WarnCore\d+Samples|WarnSwSamples|Tl0Segs|Core88Segs|SwSegs|MaxTl0Rolling60S|MaxCore88Rolling60S|MaxSwRolling60S|LastThermalStatus|LastThermalStatusSeq)='
 $inits=@($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Extent.Text -match $initRe })
 $freq=[double][Diagnostics.Stopwatch]::Frequency
 $script:FakeTicks=[long]0
@@ -232,11 +236,36 @@ SYNTHETIC_SCENARIOS: List[Dict[str, Any]] = [
      "samples": [_sample(t, 86.0, -1.0) for t in range(0, 29)] + [_sample(32.0, 86.0, -1.0)]},
     {"name": "synthetic_no_stitch_invalid_telemetry", "stop_on_first": True,
      "samples": [_sample(t, 86.0, -1.0) for t in range(0, 29)] + [_sample(29.0, 86.0, -1.0, valid=0)]},
+    # Suite 2g (v5): SW_THERMAL_SLOWDOWN (hw=0) warn-first + 60.0s rolling-window >= 30.0s backstop.
+    {"name": "synthetic_sw_1s_warn_only", "stop_on_first": True,
+     "samples": [_sample(0, 68.0, 26.0), _sample(1, 85.0, -2.0, sw=1)]},
+    {"name": "synthetic_sw_10s_warn_only", "stop_on_first": True,
+     "samples": [_sample(t, 82.0, 4.0, sw=1) for t in range(0, 11)]},
+    {"name": "synthetic_sw_29_999s_warn_only", "stop_on_first": True,
+     "samples": [_sample(t, 82.0, 4.0, sw=1) for t in range(0, 30)] + [_sample(29.999, 82.0, 4.0, sw=1)]},
+    {"name": "synthetic_sw_30_000s_stops", "stop_on_first": True,
+     "samples": [_sample(t, 82.0, 4.0, sw=1) for t in range(0, 30)] + [_sample(29.999, 82.0, 4.0, sw=1), _sample(30.0, 82.0, 4.0, sw=1)]},
+    {"name": "synthetic_sw_oscillation_14s_1s_stops", "stop_on_first": True,
+     "samples": [_sample(t, 82.0, 4.0, sw=(1 if (t % 15) < 14 else 0)) for t in range(0, 181)]},
+    {"name": "synthetic_sw_recovery_60s_aging_out_no_stop", "stop_on_first": True,
+     "samples": ([_sample(t, 82.0, 4.0, sw=1) for t in range(0, 26)]
+                 + [_sample(t, 68.0, 15.0, sw=0) for t in range(26, 86)]
+                 + [_sample(t, 82.0, 4.0, sw=1) for t in range(86, 111)])},
+    {"name": "synthetic_sw_offline_continue_after_invalid_no_stitch", "stop_on_first": False,
+     "samples": ([_sample(t, 82.0, 4.0, sw=1) for t in range(0, 29)]
+                 + [_sample(29.0, 82.0, 4.0, sw=1, valid=0)]
+                 + [_sample(30.0, 82.0, 4.0, sw=1), _sample(31.0, 82.0, 4.0, sw=1), _sample(32.0, 82.0, 4.0, sw=1)])},
+    {"name": "synthetic_sw_offline_continue_after_gap_no_stitch", "stop_on_first": False,
+     "samples": ([_sample(t, 82.0, 4.0, sw=1) for t in range(0, 29)]
+                 + [_sample(32.5, 82.0, 4.0, sw=1)]
+                 + [_sample(33.5, 82.0, 4.0, sw=1), _sample(34.5, 82.0, 4.0, sw=1), _sample(35.5, 82.0, 4.0, sw=1)])},
     # Suite 3a: Same-sample Class I hard-fault priority over warnings AND rolling-30s threshold.
+    {"name": "synthetic_priority_hw_frame0_instant_stop", "stop_on_first": True,
+     "samples": [_sample(0, 65.0, 25.0, hw=1, sw=0)]},
     {"name": "synthetic_priority_hw_over_rolling30", "stop_on_first": True,
-     "samples": [_sample(t, 88.5, -1.0) for t in range(0, 30)] + [_sample(30.0, 88.5, -1.0, hw=1)]},
-    {"name": "synthetic_priority_sw_over_warn", "stop_on_first": True,
-     "samples": [_sample(0, 60.0, 30.0), _sample(1, 88.5, -2.0, sw=1)]},
+     "samples": [_sample(t, 88.5, -1.0, sw=1) for t in range(0, 30)] + [_sample(30.0, 88.5, -1.0, hw=1, sw=1)]},
+    {"name": "synthetic_priority_hw_over_sw_and_warn", "stop_on_first": True,
+     "samples": [_sample(0, 60.0, 30.0), _sample(1, 88.5, -2.0, hw=1, sw=1)]},
     {"name": "synthetic_priority_invalid_over_warn", "stop_on_first": True,
      "samples": [_sample(0, 60.0, 30.0), _sample(1, 88.5, -2.0, valid=0)]},
     {"name": "synthetic_priority_stall_over_warn", "stop_on_first": True,
@@ -291,17 +320,20 @@ class GuardPs1Rolling60WarnFirstEvaluatorTests(unittest.TestCase):
         self.assertIn(name, self.results)
         return self.results[name]
 
-    def test_guard_source_has_v4_policy_and_zero_single_point_temp_stops(self):
+    def test_guard_source_has_v5_policy_and_zero_single_point_temp_or_sw_stops(self):
         src = GUARD_PS1.read_text(encoding="utf-8")
-        # Class I instant hard stops 100% unchanged
+        # Both launch bundles must remain byte-for-byte identical for guard.ps1 and service.py
+        self.assertEqual(GUARD_PS1.read_bytes(), B1_GUARD_PS1.read_bytes())
+        self.assertEqual((GUARD_PS1.parent / "service.py").read_bytes(), (B1_GUARD_PS1.parent / "service.py").read_bytes())
+        # Class I instant hard stops (0s) strictly intact (HW_THERMAL_SLOWDOWN remains 0s instant!)
         self.assertIn("if($gap -gt 3.0){$stopReason='THERMAL_TELEMETRY_STALL_GT_3S'}", src)
         self.assertIn("elseif(-not $tv){$stopReason='THERMAL_TELEMETRY_INVALID'}", src)
         self.assertIn("elseif($hw -ne 0){$stopReason='HW_THERMAL_SLOWDOWN'}", src)
-        self.assertIn("elseif($sw -ne 0){$stopReason='SW_THERMAL_SLOWDOWN'}", src)
         for mem_redline in ("WINDOWS_COMMIT", "WINDOWS_PHYSICAL", "WSL_MEMORY", "WSL_SWAP", "GPU_CAPACITY_CHANGED"):
             self.assertIn(mem_redline, src)
-        # ZERO single-point temperature / T.Limit stops & ZERO positive-margin kill timers
+        # ZERO single-point temperature / T.Limit / SW_THERMAL_SLOWDOWN stops & ZERO positive-margin kill timers
         for removed in (
+            "$stopReason='SW_THERMAL_SLOWDOWN'",
             "$stopReason='GPU_CORE_TEMP_GE_88C'",
             "$stopReason='GPU_T_LIMIT_LE_0C'",
             "$stopReason='GPU_CORE_TEMP_GE_85C_SUSTAINED_15S'",
@@ -310,12 +342,14 @@ class GuardPs1Rolling60WarnFirstEvaluatorTests(unittest.TestCase):
             "$stopReason='GPU_T_LIMIT_LE_12C_60S'",
         ):
             self.assertNotIn(removed, src)
-        # Exact v4 rolling-60s 30s backstop & policy identifier
+        # Exact v5 rolling-60s 30s backstop & policy identifier
         self.assertIn("$stopReason='GPU_T_LIMIT_LE_0C_ROLLING60_30S'", src)
         self.assertIn("$stopReason='GPU_CORE_TEMP_GE_88C_ROLLING60_30S'", src)
-        self.assertIn(f"thermal_policy='{POLICY_V4}'", src)
-        self.assertGreaterEqual(self._r("synthetic_tl0_30_000s_stops")["init_statements"], 23)
-        # Verify service.py startup warmup remains untouched
+        self.assertIn("$stopReason='SW_THERMAL_SLOWDOWN_ROLLING60_30S'", src)
+        self.assertIn("$warnCodes.Add('SW_THERMAL_SLOWDOWN_WARN')", src)
+        self.assertIn(f"thermal_policy='{POLICY_V5}'", src)
+        self.assertGreaterEqual(self._r("synthetic_tl0_30_000s_stops")["init_statements"], 26)
+        # Verify service.py startup warmup stricter gate remains untouched
         svc_src = (GUARD_PS1.parent / "service.py").read_text(encoding="utf-8")
         self.assertIn("tc >= 85.0", svc_src)
         self.assertIn("if temp_c >= 85.0 or tl_c <= 5.0:", svc_src)
@@ -342,7 +376,7 @@ class GuardPs1Rolling60WarnFirstEvaluatorTests(unittest.TestCase):
         self.assertIsNone(res["first_stop"], res["stops"])
         st = res["final_status"]
         self.assertIsNone(st["stop_reason"])
-        self.assertEqual(st["thermal_policy"], POLICY_V4)
+        self.assertEqual(st["thermal_policy"], POLICY_V5)
         self.assertTrue(st["tl0_warning_active"])
         self.assertIn("GPU_T_LIMIT_LE_0C_WARNING", st["warning_codes"])
         self.assertGreaterEqual(st["warn_tl0_samples"], 1)
@@ -375,7 +409,7 @@ class GuardPs1Rolling60WarnFirstEvaluatorTests(unittest.TestCase):
             self.assertIsNone(r07["first_stop"], r07["stops"])
             st07 = r07["final_status"]
             self.assertIsNone(st07["stop_reason"])
-            self.assertEqual(st07["thermal_policy"], POLICY_V4)
+            self.assertEqual(st07["thermal_policy"], POLICY_V5)
             self.assertGreater(st07["thermal_warn_seq"], 0)
             self.assertEqual(st07["warn_tl0_samples"], 0)
             self.assertEqual(st07["tl0_rolling60_s"], 0.0)
@@ -403,6 +437,103 @@ class GuardPs1Rolling60WarnFirstEvaluatorTests(unittest.TestCase):
                 self.assertIsNone(r["first_stop"], r["stops"])
                 self.assertIsNone(r["final_status"]["stop_reason"])
                 self.assertGreaterEqual(r["final_status"]["warn_tl5_samples"], 1)
+
+    def test_suite1_real_step2a_s04_seq_190_201_and_service_prefix_v5_warn_only(self):
+        if not STEP2A_S04_RECORD_PATH.is_file():
+            self.skipTest("real step2a_s04 Guard record not present")
+        self.assertEqual(
+            hashlib.sha256(STEP2A_S04_RECORD_PATH.read_bytes()).hexdigest(),
+            STEP2A_S04_RECORD_SHA256,
+            "sealed step2a_s04 raw resource-samples.jsonl changed",
+        )
+        # Replay exact Turn 1 R2 ramp seq 190..201 AND full service prefix up to seq=201 (excluding postflight seq=202).
+        ramp_samples = _load_real_service_prefix(STEP2A_S04_RECORD_PATH, min_seq=190, max_seq=201)
+        full_samples = _load_real_service_prefix(STEP2A_S04_RECORD_PATH, max_seq=201)
+        self.assertEqual(len(ramp_samples), 12)
+        self.assertEqual(ramp_samples[-1]["temp"], 85.0)
+        self.assertEqual(ramp_samples[-1]["tl"], -2.0)
+        self.assertEqual(ramp_samples[-1]["hw"], 0)
+        self.assertEqual(ramp_samples[-1]["sw"], 1)
+        self.assertEqual(sum(s["sw"] for s in ramp_samples), 1)
+        self.assertEqual(sum(s["hw"] for s in full_samples), 0)
+        self.assertEqual(sum(s["sw"] for s in full_samples), 1)
+
+        out = _run_guard_evaluator(
+            [
+                {"name": "real_step2a_s04_seq_190_201", "stop_on_first": False, "samples": ramp_samples},
+                {"name": "real_step2a_s04_service_up_to_201", "stop_on_first": False, "samples": full_samples},
+            ],
+            _pwsh_path(),
+        )
+        for case_name in ("real_step2a_s04_seq_190_201", "real_step2a_s04_service_up_to_201"):
+            with self.subTest(case=case_name):
+                res = out[case_name]
+                self.assertIsNone(res["first_stop"], res["stops"])
+                st = res["final_status"]
+                self.assertIsNone(st["stop_reason"])
+                self.assertEqual(st["thermal_policy"], POLICY_V5)
+                self.assertTrue(st["sw_warning_active"])
+                self.assertEqual(st["warn_sw_samples"], 1)
+                self.assertIn("SW_THERMAL_SLOWDOWN_WARN", st["warning_codes"])
+                self.assertIn("GPU_T_LIMIT_LE_0C_WARNING", st["warning_codes"])
+                self.assertIn("GPU_CORE_TEMP_GE_85C_TRANSIENT", st["warning_codes"])
+                self.assertGreater(st["sw_rolling60_s"], 0.0)
+                self.assertLess(st["sw_rolling60_s"], 30.0)
+                self.assertAlmostEqual(st["max_sw_rolling60_s"], st["sw_rolling60_s"], places=3)
+                lt = res["last_logged_thermal"]
+                self.assertEqual(lt["warn_sw_samples"], 1)
+                self.assertEqual(lt["max_sw_rolling60_s"], st["max_sw_rolling60_s"])
+
+    def test_suite2_v5_sw_rolling60_warn_stop_aging_and_no_stitch(self):
+        # 1s, 10s, and 29.999s sw=1 -> WARN ONLY, NO stop
+        for name, exp_samples, exp_roll in (
+            ("synthetic_sw_1s_warn_only", 1, 1.0),
+            ("synthetic_sw_10s_warn_only", 11, 10.0),
+            ("synthetic_sw_29_999s_warn_only", 31, 29.999),
+        ):
+            with self.subTest(case=name):
+                r = self._r(name)
+                self.assertIsNone(r["first_stop"], r["stops"])
+                st = r["final_status"]
+                self.assertIsNone(st["stop_reason"])
+                self.assertEqual(st["thermal_policy"], POLICY_V5)
+                self.assertTrue(st["sw_warning_active"])
+                self.assertIn("SW_THERMAL_SLOWDOWN_WARN", st["warning_codes"])
+                self.assertEqual(st["warn_sw_samples"], exp_samples)
+                self.assertAlmostEqual(st["sw_rolling60_s"], exp_roll, places=3)
+                self.assertAlmostEqual(st["max_sw_rolling60_s"], exp_roll, places=3)
+
+        # 30.000s continuous sw=1 -> HARD STOP SW_THERMAL_SLOWDOWN_ROLLING60_30S
+        r_stop = self._r("synthetic_sw_30_000s_stops")
+        self.assertEqual(r_stop["first_stop"], "SW_THERMAL_SLOWDOWN_ROLLING60_30S")
+        self.assertEqual(r_stop["first_stop_index"], 31)
+        self.assertEqual(r_stop["final_status"]["stop_reason"], "SW_THERMAL_SLOWDOWN_ROLLING60_30S")
+        self.assertAlmostEqual(r_stop["final_status"]["sw_rolling60_s"], 30.0, places=3)
+        self.assertAlmostEqual(r_stop["final_status"]["max_sw_rolling60_s"], 30.0, places=3)
+
+        # Oscillating 14s sw=1 + 1s sw=0 -> HARD STOP SW_THERMAL_SLOWDOWN_ROLLING60_30S
+        r_osc = self._r("synthetic_sw_oscillation_14s_1s_stops")
+        self.assertEqual(r_osc["first_stop"], "SW_THERMAL_SLOWDOWN_ROLLING60_30S")
+        self.assertLessEqual(r_osc["first_stop_index"], 35)
+        self.assertGreaterEqual(r_osc["final_status"]["sw_rolling60_s"], 30.0)
+
+        # Rolling window decays past 60.0s: 25s sw=1 -> 60s sw=0 -> 25s sw=1 -> NO stop
+        r_age = self._r("synthetic_sw_recovery_60s_aging_out_no_stop")
+        self.assertIsNone(r_age["first_stop"])
+        self.assertIsNone(r_age["final_status"]["stop_reason"])
+        self.assertAlmostEqual(r_age["final_status"]["sw_rolling60_s"], 25.0, places=2)
+        self.assertAlmostEqual(r_age["final_status"]["max_sw_rolling60_s"], 25.0, places=2)
+
+        # Invalid & gap frames reset sw rolling accumulator (never stitches to 30s)
+        r_inv = self._r("synthetic_sw_offline_continue_after_invalid_no_stitch")
+        self.assertEqual([s["reason"] for s in r_inv["stops"]], ["THERMAL_TELEMETRY_INVALID"])
+        self.assertAlmostEqual(r_inv["final_status"]["sw_rolling60_s"], 2.0, places=2)
+        self.assertIsNone(r_inv["final_status"]["stop_reason"])
+
+        r_gap = self._r("synthetic_sw_offline_continue_after_gap_no_stitch")
+        self.assertEqual([s["reason"] for s in r_gap["stops"]], ["THERMAL_TELEMETRY_STALL_GT_3S"])
+        self.assertAlmostEqual(r_gap["final_status"]["sw_rolling60_s"], 2.0, places=2)
+        self.assertIsNone(r_gap["final_status"]["stop_reason"])
 
     # --- Suite 2: Rolling-60s timing, oscillation defeat & recovery aging ---
     def test_suite2_rolling60_exact_boundaries_29_999s_vs_30_000s(self):
@@ -481,8 +612,9 @@ class GuardPs1Rolling60WarnFirstEvaluatorTests(unittest.TestCase):
     # --- Suite 3a: Hard-fault priority ---
     def test_suite3_hard_fault_priority_over_warnings_and_rolling30(self):
         expected = {
+            "synthetic_priority_hw_frame0_instant_stop": "HW_THERMAL_SLOWDOWN",
             "synthetic_priority_hw_over_rolling30": "HW_THERMAL_SLOWDOWN",
-            "synthetic_priority_sw_over_warn": "SW_THERMAL_SLOWDOWN",
+            "synthetic_priority_hw_over_sw_and_warn": "HW_THERMAL_SLOWDOWN",
             "synthetic_priority_invalid_over_warn": "THERMAL_TELEMETRY_INVALID",
             "synthetic_priority_stall_over_warn": "THERMAL_TELEMETRY_STALL_GT_3S",
             "synthetic_priority_wsl_memory_over_warn": "WSL_MEMORY",
@@ -493,6 +625,7 @@ class GuardPs1Rolling60WarnFirstEvaluatorTests(unittest.TestCase):
             with self.subTest(case=name):
                 r = self._r(name)
                 self.assertEqual(r["first_stop"], reason)
+        self.assertEqual(self._r("synthetic_priority_hw_frame0_instant_stop")["first_stop_index"], 0)
 
     def test_audit_repro_2a_frame2_windows_commit_omits_stale_frame1_thermal(self):
         r = self._r("audit_repro_2a_frame2_windows_commit_no_stale_frame1_thermal")
@@ -524,15 +657,15 @@ class GuardPs1Rolling60WarnFirstEvaluatorTests(unittest.TestCase):
         self.assertAlmostEqual(r_gap["final_status"]["tl0_rolling60_s"], 2.0, places=2)
         self.assertIsNone(r_gap["final_status"]["stop_reason"])
 
-    def test_audit_repro_3_service_warmup_policy_note_matches_v4(self):
+    def test_audit_repro_3_service_warmup_policy_note_matches_v5(self):
         import importlib.util
         svc_path = GUARD_PS1.parent / "service.py"
         spec = importlib.util.spec_from_file_location("_uaea_test_service_note", svc_path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         note = mod.STARTUP_WARMUP_THERMAL_POLICY_NOTE
-        self.assertIn(POLICY_V4, note)
-        self.assertIn("zero single-point temp/T.Limit stops", note)
+        self.assertIn(POLICY_V5, note)
+        self.assertIn("zero single-point temp/T.Limit/sw stops", note)
         self.assertIn("single-sample core >= 85C or T.Limit <= 5C aborts warmup", note)
         self.assertNotIn("with instant stops on core >= 88C", note)
         self.assertNotIn("sustained >= 15s", note)
@@ -575,10 +708,10 @@ class _ThermalScript:
         payload: Dict[str, Any] = {
             "run_id": self.run_id, "seq": self.seq, "utc": self.base + self.t - 0.1, "valid": True,
             "gpu_temp_c": temp, "gpu_t_limit_c": tl, "hw_thermal_slowdown": hw, "sw_thermal_slowdown": sw,
-            "stop_reason": stop, "thermal_policy": POLICY_V4,
+            "stop_reason": stop, "thermal_policy": POLICY_V5,
             "thermal_warn_seq": 0, "warn_tl12_samples": 0, "warn_tl5_samples": 0, "warn_tl0_samples": 0,
-            "warn_core85_samples": 0, "warn_core88_samples": 0,
-            "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0,
+            "warn_core85_samples": 0, "warn_core88_samples": 0, "warn_sw_samples": 0,
+            "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0, "max_sw_rolling60_s": 0.0,
         }
         if self.extra_fn is not None:
             for k, v in self.extra_fn(self.t).items():
@@ -614,14 +747,18 @@ class DailyGuardGateV4AlignmentTests(unittest.TestCase):
             ts = _ThermalScript(g, self.RUN_ID, trajectory)
             return dgg.verify_guard_thermal_ready(g, **kw, **ts.kwargs())
 
-    def test_in_flight_defers_single_point_core88_and_tl0_to_guard_while_failing_class1(self):
-        # Single-point core=88.5C and TL=-2.0C with stop_reason=None and hw=sw=0 PASS in-flight!
+    def test_in_flight_defers_single_point_core88_tl0_and_sw_to_guard_while_failing_class1(self):
+        # Single-point core=88.5C, TL=-2.0C, and transient sw=1 (hw=0, stop_reason=None) PASS in-flight under v5!
         r88 = self._verify(lambda t: (88.5, 1.0, 0, 0, None), require_recovery=False)
         self.assertTrue(r88["thermal_ready"], r88)
         self.assertEqual(r88["transient_core_ge88_samples"], 1)
         rtl0 = self._verify(lambda t: (86.0, -2.0, 0, 0, None), require_recovery=False)
         self.assertTrue(rtl0["thermal_ready"], rtl0)
         self.assertEqual(rtl0["transient_tl_le0_samples"], 1)
+        rsw = self._verify(lambda t: (85.0, -2.0, 0, 1, None), require_recovery=False)
+        self.assertTrue(rsw["thermal_ready"], rsw)
+        self.assertTrue(rsw["sw_thermal_slowdown"])
+        self.assertEqual(rsw["transient_sw_slowdown_samples"], 1)
 
         # Class I / Guard stop_reason ALWAYS fail immediately in-flight (< 1.0s)
         cases = {
@@ -629,8 +766,12 @@ class DailyGuardGateV4AlignmentTests(unittest.TestCase):
                                   "guard_thermal_redline_active:GPU_T_LIMIT_LE_0C_ROLLING60_30S"),
             "guard_rolling_core88": ((88.5, 1.0, 0, 0, "GPU_CORE_TEMP_GE_88C_ROLLING60_30S"),
                                      "guard_thermal_redline_active:GPU_CORE_TEMP_GE_88C_ROLLING60_30S"),
+            "guard_rolling_sw": ((85.0, 2.0, 0, 1, "SW_THERMAL_SLOWDOWN_ROLLING60_30S"),
+                                 "guard_thermal_redline_active:SW_THERMAL_SLOWDOWN_ROLLING60_30S"),
+            "guard_hw_stop": ((70.0, 20.0, 1, 0, "HW_THERMAL_SLOWDOWN"),
+                              "guard_thermal_redline_active:HW_THERMAL_SLOWDOWN"),
             "hw": ((70.0, 20.0, 1, 0, None), "guard_thermal_slowdown_active"),
-            "sw": ((70.0, 20.0, 0, 1, None), "guard_thermal_slowdown_active"),
+            "hw_and_sw": ((85.0, -2.0, 1, 1, None), "guard_thermal_slowdown_active"),
         }
         for label, (state, needle) in cases.items():
             with self.subTest(case=label):
@@ -638,6 +779,21 @@ class DailyGuardGateV4AlignmentTests(unittest.TestCase):
                 self.assertFalse(res["thermal_ready"])
                 self.assertIn(needle, res["reason"])
                 self.assertLess(res["waited_s"], 1.0)
+
+        # Cooldown (require_recovery=True) waits gracefully for transient sw=1 to clear -> PASS, or times out at 60s
+        res_sw_cool = self._verify(
+            lambda t: (85.0, -1.0, 0, 1, None) if t < 8.0 else (72.0, 18.0, 0, 0, None),
+            max_wait_s=60.0, require_recovery=True,
+        )
+        self.assertTrue(res_sw_cool["thermal_ready"], res_sw_cool)
+        self.assertGreater(res_sw_cool["transient_sw_slowdown_samples"], 0)
+        res_sw_to = self._verify(
+            lambda t: (72.0, 18.0, 0, 1, None),
+            max_wait_s=60.0, require_recovery=True,
+        )
+        self.assertFalse(res_sw_to["thermal_ready"])
+        self.assertIn("thermal_recovery_timeout", res_sw_to["reason"])
+        self.assertIn("sw_thermal_slowdown=1", res_sw_to["reason"])
 
     def test_pre_and_post_turn_wait_gracefully_up_to_60s_for_cooldown(self):
         # Cools from 86C / TL=-1C to 72C / TL=18C at t=12s -> PASS
@@ -656,12 +812,13 @@ class DailyGuardGateV4AlignmentTests(unittest.TestCase):
         self.assertTrue(tout["reason"].startswith("thermal_recovery_timeout"), tout["reason"])
         self.assertGreaterEqual(tout["waited_s"], 60.0)
 
-    def test_watermark_diff_strictly_same_run_id_only(self):
-        pre = {"run_id": "run-A", "thermal_policy": POLICY_V4,
+    def test_watermark_diff_strictly_same_run_id_v5_and_v4_archive_compat(self):
+        pre = {"run_id": "run-A", "thermal_policy": POLICY_V5,
                "thermal_warn_seq": 2, "warn_tl12_samples": 2, "warn_tl5_samples": 1,
-               "warn_tl0_samples": 0, "warn_core85_samples": 1, "warn_core88_samples": 0,
-               "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0}
-        post_same = {**pre, "thermal_warn_seq": 5, "warn_tl0_samples": 2, "max_tl0_rolling60_s": 2.1}
+               "warn_tl0_samples": 0, "warn_core85_samples": 1, "warn_core88_samples": 0, "warn_sw_samples": 0,
+               "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0, "max_sw_rolling60_s": 0.0}
+        post_same = {**pre, "thermal_warn_seq": 5, "warn_tl0_samples": 2, "warn_sw_samples": 1,
+                     "max_tl0_rolling60_s": 2.1, "max_sw_rolling60_s": 1.095}
         d = dgg.diff_thermal_watermarks(pre, post_same)
         self.assertTrue(d["comparable"])
         self.assertTrue(d["evidence_integrity_ok"])
@@ -670,7 +827,17 @@ class DailyGuardGateV4AlignmentTests(unittest.TestCase):
         self.assertTrue(d["has_warnings"])
         self.assertEqual(d["delta_thermal_warn_seq"], 3)
         self.assertEqual(d["delta_warn_tl0_samples"], 2)
+        self.assertEqual(d["delta_warn_sw_samples"], 1)
+        self.assertAlmostEqual(d["max_sw_rolling60_s"], 1.095, places=3)
+        self.assertIn("SW_THERMAL_SLOWDOWN_WARN", d["warning_codes"])
         self.assertIn("[THERMAL-WARN]", d["message"])
+        self.assertIn("sw=+1", d["message"])
+        # Forged/shrinking max_sw_rolling60_s -> rejected loudly!
+        post_shrink = {**post_same, "max_sw_rolling60_s": 0.5}
+        ds = dgg.diff_thermal_watermarks(post_same, post_shrink)
+        self.assertFalse(ds["comparable"])
+        self.assertFalse(ds["evidence_integrity_ok"])
+        self.assertTrue(any("watermark_regression:max_sw_rolling60_s" in e for e in ds["integrity_errors"]), ds["integrity_errors"])
         # Different run_id -> NEVER diffed or emitted; evidence_integrity_ok=False
         post_other = {**post_same, "run_id": "run-B"}
         dm = dgg.diff_thermal_watermarks(pre, post_other)
@@ -680,12 +847,25 @@ class DailyGuardGateV4AlignmentTests(unittest.TestCase):
         self.assertFalse(dm["has_warnings"])
         self.assertIsNone(dm["message"])
         self.assertTrue(any("run_id_mismatch" in e for e in dm["integrity_errors"]))
+        # Backward compatibility: reading archived v4 (s04..s12) records without v5 sw fields succeeds cleanly
+        pre_v4 = {"run_id": "run-v4", "thermal_policy": POLICY_V4,
+                  "thermal_warn_seq": 0, "warn_tl12_samples": 0, "warn_tl5_samples": 0,
+                  "warn_tl0_samples": 0, "warn_core85_samples": 0, "warn_core88_samples": 0,
+                  "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0}
+        post_v4 = {**pre_v4, "thermal_warn_seq": 3, "warn_tl5_samples": 3}
+        dv4 = dgg.diff_thermal_watermarks(pre_v4, post_v4, expected_policy=POLICY_V4)
+        self.assertTrue(dv4["comparable"], dv4)
+        self.assertTrue(dv4["evidence_integrity_ok"])
+        self.assertEqual(dv4["thermal_policy"], POLICY_V4)
+        self.assertEqual(dv4["delta_warn_tl5_samples"], 3)
+        self.assertIsNone(dv4["max_sw_rolling60_s"])
 
-    def test_verify_guard_thermal_ready_records_actual_policy_and_rejects_v3_or_missing(self):
+    def test_verify_guard_thermal_ready_records_actual_policy_and_rejects_v4_v3_or_missing(self):
         for label, override in (
+            ("v4_policy", {"thermal_policy": POLICY_V4}),
             ("v3_policy", {"thermal_policy": "core_ge85_15s_ge88_tl_le5_15s_tl_le10_45s_v3"}),
             ("missing_policy", {"thermal_policy": _DELETE_KEY}),
-            ("non_string_policy", {"thermal_policy": 4}),
+            ("non_string_policy", {"thermal_policy": 5}),
         ):
             with self.subTest(case=label), tempfile.TemporaryDirectory() as td:
                 g = _write_guard(Path(td), self.RUN_ID)
@@ -694,9 +874,11 @@ class DailyGuardGateV4AlignmentTests(unittest.TestCase):
                 res = dgg.verify_guard_thermal_ready(g, max_wait_s=5.0, require_recovery=True, **ts.kwargs())
                 self.assertFalse(res["thermal_ready"], res)
                 self.assertIn("thermal_policy_mismatch", res["reason"])
-                # Must record ACTUAL published thermal_policy, NEVER silently stamping v4!
-                self.assertNotEqual(res["thermal_policy"], POLICY_V4)
-                if label == "v3_policy":
+                # Must record ACTUAL published thermal_policy, NEVER silently stamping v5!
+                self.assertNotEqual(res["thermal_policy"], POLICY_V5)
+                if label == "v4_policy":
+                    self.assertEqual(res["thermal_policy"], POLICY_V4)
+                elif label == "v3_policy":
                     self.assertEqual(res["thermal_policy"], "core_ge85_15s_ge88_tl_le5_15s_tl_le10_45s_v3")
                 elif label == "missing_policy":
                     self.assertIsNone(res["thermal_policy"])
@@ -704,9 +886,9 @@ class DailyGuardGateV4AlignmentTests(unittest.TestCase):
     def test_pilot_pre_turn_queue_first_and_in_flight_call_sites(self):
         src = (DAILY / "pilot.py").read_text(encoding="utf-8")
         q_pos = src.index("pre_q=daily_guard_gate.verify_vllm_queue_empty_2x(guarded_url(launch_config()))")
-        th_pos = src.index("pre_th=daily_guard_gate.verify_guard_thermal_ready(a.guard,max_wait_s=60.0,require_recovery=True,tolerate_transient_tl_le5=True,expected_policy=daily_guard_gate.THERMAL_POLICY_V4)")
+        th_pos = src.index("pre_th=daily_guard_gate.verify_guard_thermal_ready(a.guard,max_wait_s=60.0,require_recovery=True,tolerate_transient_tl_le5=True,expected_policy=daily_guard_gate.THERMAL_POLICY_V5)")
         self.assertLess(q_pos, th_pos, "pre-turn thermal admission must run strictly after 2x queue-empty")
-        self.assertIn("verify_guard_thermal_ready(guard,require_recovery=False,tolerate_transient_tl_le5=True,expected_policy=daily_guard_gate.THERMAL_POLICY_V4)", src)
+        self.assertIn("verify_guard_thermal_ready(guard,require_recovery=False,tolerate_transient_tl_le5=True,expected_policy=daily_guard_gate.THERMAL_POLICY_V5)", src)
 
 
 class PilotV4ReceiptsAndThermalWarnTests(unittest.TestCase):
@@ -894,9 +1076,11 @@ class PilotV4ReceiptsAndThermalWarnTests(unittest.TestCase):
             raise ConnectionRefusedError("[Errno 111] Connection refused to 127.0.0.1:8003")
 
         pre_wm = {"thermal_warn_seq": 0, "warn_tl12_samples": 0, "warn_tl5_samples": 0, "warn_tl0_samples": 0,
-                  "warn_core85_samples": 0, "warn_core88_samples": 0, "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0}
+                  "warn_core85_samples": 0, "warn_core88_samples": 0, "warn_sw_samples": 0,
+                  "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0, "max_sw_rolling60_s": 0.0}
         post_wm = {"thermal_warn_seq": 10, "warn_tl12_samples": 10, "warn_tl5_samples": 5, "warn_tl0_samples": 1,
-                   "warn_core85_samples": 4, "warn_core88_samples": 0, "max_tl0_rolling60_s": 30.0, "max_core88_rolling60_s": 0.0}
+                   "warn_core85_samples": 4, "warn_core88_samples": 0, "warn_sw_samples": 0,
+                   "max_tl0_rolling60_s": 30.0, "max_core88_rolling60_s": 0.0, "max_sw_rolling60_s": 0.0}
 
         r = self._run_turn(
             home=home, guard=guard, profile="t8_stream_drop_reconnect_refused",
@@ -937,9 +1121,11 @@ class PilotV4ReceiptsAndThermalWarnTests(unittest.TestCase):
         _, guard, home, prev_latest = self._make_profile("latched_warn_all_paths")
 
         wm_t0 = {"thermal_warn_seq": 0, "warn_tl12_samples": 0, "warn_tl5_samples": 0, "warn_tl0_samples": 0,
-                 "warn_core85_samples": 0, "warn_core88_samples": 0, "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0}
+                 "warn_core85_samples": 0, "warn_core88_samples": 0, "warn_sw_samples": 0,
+                 "max_tl0_rolling60_s": 0.0, "max_core88_rolling60_s": 0.0, "max_sw_rolling60_s": 0.0}
         wm_t1 = {"thermal_warn_seq": 4, "warn_tl12_samples": 4, "warn_tl5_samples": 2, "warn_tl0_samples": 1,
-                 "warn_core85_samples": 2, "warn_core88_samples": 0, "max_tl0_rolling60_s": 1.11, "max_core88_rolling60_s": 0.0}
+                 "warn_core85_samples": 2, "warn_core88_samples": 0, "warn_sw_samples": 1,
+                 "max_tl0_rolling60_s": 1.11, "max_core88_rolling60_s": 0.0, "max_sw_rolling60_s": 1.095}
 
         # Path 1a (Turn 1): in-turn excursion (cools before turn end) -> completes, advances latest, emits [THERMAL-WARN]!
         t1 = self._run_turn(
@@ -960,6 +1146,9 @@ class PilotV4ReceiptsAndThermalWarnTests(unittest.TestCase):
         self.assertTrue(tw1["has_warnings"])
         self.assertEqual(tw1["delta_thermal_warn_seq"], 4)
         self.assertEqual(tw1["delta_warn_tl0_samples"], 1)
+        self.assertEqual(tw1["delta_warn_sw_samples"], 1)
+        self.assertIn("SW_THERMAL_SLOWDOWN_WARN", tw1["warning_codes"])
+        self.assertIn("sw=+1", t1["stdout"])
         self.assertEqual(t1["tgg"]["thermal_warnings"], tw1)
 
         # Path 1b (Turn 2, same run_id, NO new excursion): completes, advances latest, MUST NOT repeat Turn 1 warning!
@@ -980,7 +1169,8 @@ class PilotV4ReceiptsAndThermalWarnTests(unittest.TestCase):
 
         # Path 2 (Abnormal exit / exception with NEW excursion): emits [THERMAL-WARN], STILL blocks latest & writes needs-review!
         wm_t3 = {"thermal_warn_seq": 7, "warn_tl12_samples": 7, "warn_tl5_samples": 4, "warn_tl0_samples": 2,
-                 "warn_core85_samples": 5, "warn_core88_samples": 1, "max_tl0_rolling60_s": 2.2, "max_core88_rolling60_s": 1.1}
+                 "warn_core85_samples": 5, "warn_core88_samples": 1, "warn_sw_samples": 1,
+                 "max_tl0_rolling60_s": 2.2, "max_core88_rolling60_s": 1.1, "max_sw_rolling60_s": 1.095}
 
         def _abn_run_from(source, out, text, g, **_kw):
             out.mkdir(parents=True, exist_ok=True)
@@ -1072,8 +1262,10 @@ class PilotV4ReceiptsAndThermalWarnTests(unittest.TestCase):
     def test_audit_repro_1b_missing_or_mistyped_post_watermark_blocks_advance(self):
         cases = (
             ("deleted_field", {"warn_tl0_samples": _DELETE_KEY}, "post:missing_field:warn_tl0_samples"),
+            ("deleted_sw_field", {"max_sw_rolling60_s": _DELETE_KEY}, "post:missing_field:max_sw_rolling60_s"),
             ("mistyped_bool", {"warn_tl0_samples": True}, "post:invalid_type:warn_tl0_samples:bool"),
             ("mistyped_str", {"max_tl0_rolling60_s": "bad"}, "post:invalid_type:max_tl0_rolling60_s:str"),
+            ("mistyped_sw_str", {"max_sw_rolling60_s": "bad"}, "post:invalid_type:max_sw_rolling60_s:str"),
         )
         for label, post_override, expected_err in cases:
             with self.subTest(case=label):
@@ -1103,8 +1295,9 @@ class PilotV4ReceiptsAndThermalWarnTests(unittest.TestCase):
     def test_audit_repro_1c_counter_regression_7_to_3_blocks_advance(self):
         _, guard, home, prev_latest = self._make_profile("audit_repro_1c_regress_7_to_3")
         pre_wm = {"thermal_warn_seq": 7, "warn_tl12_samples": 7, "warn_tl5_samples": 4, "warn_tl0_samples": 2,
-                  "warn_core85_samples": 3, "warn_core88_samples": 0, "max_tl0_rolling60_s": 2.1, "max_core88_rolling60_s": 0.0}
-        post_wm = {**pre_wm, "thermal_warn_seq": 3, "warn_tl12_samples": 3}
+                  "warn_core85_samples": 3, "warn_core88_samples": 0, "warn_sw_samples": 2,
+                  "max_tl0_rolling60_s": 2.1, "max_core88_rolling60_s": 0.0, "max_sw_rolling60_s": 4.5}
+        post_wm = {**pre_wm, "thermal_warn_seq": 3, "warn_tl12_samples": 3, "max_sw_rolling60_s": 1.2}
         r = self._run_turn(
             home=home, guard=guard, profile="audit_repro_1c_regress_7_to_3",
             pre_traj=lambda t: (55.0, 35.0, 0, 0, None),
@@ -1120,6 +1313,7 @@ class PilotV4ReceiptsAndThermalWarnTests(unittest.TestCase):
         self.assertFalse(tw["comparable"])
         self.assertFalse(tw["evidence_integrity_ok"])
         self.assertTrue(any("watermark_regression:thermal_warn_seq:pre=7:post=3" in e for e in tw["integrity_errors"]), tw["integrity_errors"])
+        self.assertTrue(any("watermark_regression:max_sw_rolling60_s:pre=4.5:post=1.2" in e for e in tw["integrity_errors"]), tw["integrity_errors"])
         self.assertEqual(pt["tri_id"]["server_terminal_state"], "completed")
         self.assertTrue(r["eo"]["delivery_complete"])
         self.assertFalse(r["eo"]["advance_allowed"])
