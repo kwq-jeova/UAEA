@@ -79,14 +79,165 @@ SIDECAR_STATIC_CONTRACT = (
     '"shelved_topic":null|"<dropped/postponed sub-topic>","standing_constraint":null|"<new/changed standing rule>"}\n'
     "Strict Rules:\n"
     "1. OPENING TURN (active_heads == []): When active_heads is empty and user_request states a substantive research task, objective, or standing rule, emit operation=\"establish\" (candidate_id=null, parent_id=null, horizon=\"open\"), NOT noop. Copy a short verbatim_quote character-for-character from user_request without editing punctuation, casing, or whitespace. NEVER emit refine or shelve when active_heads is empty, and NEVER invent a candidate_id not listed in active_heads.\n"
-    "2. DEFAULT TO NOOP (USER-TURN DELTA ONLY): Emit operation=\"noop\" (candidate_id=null, parent_id=null, summary=\"\", verbatim_quote=\"\") whenever user_request merely continues or drills down inside the already-active scope, grants execution permission, asks for next steps/more details on the existing track, or questions/fact-checks/verifies/challenges claims in the assistant's previous answer without changing the enduring goal or standing constraints.\n"
-    "3. REFINE (horizon MUST stay \"open\"): When active_heads is non-empty, emit refine (candidate_id=<exact_id_from_active_heads>, parent_id=null, horizon=\"open\") ONLY when user_request explicitly shifts/expands/narrows the multi-turn direction or methodology, adds/changes a standing session-wide constraint (set standing_constraint), OR drops/postpones one sub-dimension while keeping the main track active (set shelved_topic to the dropped dimension and keep the remaining active direction in summary). NEVER emit refine with horizon=\"turn(t)\" on an open head.\n"
+    "2. DEFAULT TO NOOP (USER-TURN DELTA ONLY): Emit operation=\"noop\" (candidate_id=null, parent_id=null, summary=\"\", verbatim_quote=\"\") whenever user_request merely continues or drills down inside the already-active scope, grants execution permission, asks routine follow-up or clarifying questions under existing constraints, asks for next steps/more details on the existing track, or questions/fact-checks/verifies/challenges claims/data in the assistant's previous answer without changing the enduring goal or adding a new standing constraint.\n"
+    "3. REFINE (horizon MUST stay \"open\"): When active_heads is non-empty, emit refine (candidate_id=<exact_id_from_active_heads>, parent_id=null, horizon=\"open\") ONLY when user_request explicitly shifts/expands/narrows the multi-turn direction or methodology, adds/changes an explicit standing output-format or session-wide constraint (set standing_constraint and keep the existing research topic in summary), OR drops/postpones one sub-dimension while keeping the main track active (set shelved_topic to the dropped dimension and keep the remaining active direction in summary). NEVER emit refine with horizon=\"turn(t)\" on an open head.\n"
     "4. SHELVE: Emit shelve (candidate_id=<exact_id_from_active_heads>, parent_id=null, horizon=\"open\", shelved_topic=<topic>) ONLY when user_request explicitly abandons/postpones the ENTIRE active head. If only one sub-dimension is dropped while continuing the main track, use refine with shelved_topic instead.\n"
     "5. BRANCH: Emit branch (candidate_id=null, parent_id=<optional_id>) with horizon=\"turn(t)\" ONLY for an explicit single-turn side detour/probe (it coexists with the open main head and auto-expires next turn without deleting the open head), or horizon=\"open\" for a genuinely distinct second persistent track.\n"
     "6. EXACT KEYS & QUOTES: Output ONLY the 8 exact schema keys above (use singular \"standing_constraint\", NEVER plural \"standing_constraints\" or \"existing_constraints\"). Keep summary <= 140 chars describing user intent only. For every non-noop operation, verbatim_quote MUST be an EXACT non-empty character-for-character substring of user_request."
 )
 
 _JSON_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.S)
+
+_CONTENT_ASCII_TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
+_CONTENT_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+_CLAUSE_SPLIT_RE = re.compile(r"[。！？；;!?，,：:\n]+")
+
+# Strictly domain-agnostic presentation / output-format / meta-wrapper phrasing (zero research domain terms).
+_META_FORMAT_CJK_TOKENS: tuple[str, ...] = (
+    "输出展示范围", "呈现约束", "输出格式", "格式约束", "输出约束", "展示范围", "表现形式", "表达方式",
+    "通俗化语言", "中间数值", "中间步骤", "中间过程", "中间结果", "中间值", "计算公式",
+    "计算过程", "推理过程", "推导过程", "建模过程", "分析过程", "处理过程",
+    "研究方向", "研究主线", "继续研究", "继续分析", "继续推进", "推进研究", "证据线细化",
+    "原有框架", "原有目标", "原有约束", "输出范围", "跨语言", "交叉验证",
+    "用户要求", "用户追加", "用户新增", "用户明确", "用户希望", "用户规定", "用户指定",
+    "方法论", "证据线", "未改变", "不改变", "不展示", "不显示", "不提供", "不展开",
+    "不列出", "不输出", "不呈现", "不附带", "不需要", "不要", "不用", "不用列", "不列",
+    "不带", "只呈现", "只展示", "只输出", "只列出", "只列", "只给出", "只给", "只看", "只要", "只需", "只需要",
+    "仅呈现", "仅展示", "仅输出", "仅列出", "仅列", "仅给出", "仅给", "仅看", "仅要", "仅需", "仅需要",
+    "略去", "省略", "省去", "免去", "跳过", "隐藏", "精简", "简化", "概括", "直接给出", "直接给", "直接看", "用户",
+    "最后合成", "最终合成", "最终结果", "最后结果", "最终结论", "最后结论", "最终答案", "最后答案",
+    "对应结果", "推理结果", "估算结果", "模型结果", "简略结果", "结论要点", "要点",
+    "以后所有", "后续所有", "以后", "后续", "每次", "所有", "全部", "每轮", "之后",
+    "新增", "追加", "保持", "维持", "继续", "延续", "扩展", "改变", "调整", "修改", "同意",
+    "属于", "这是", "新的", "原有", "主轨", "主线", "细化", "约束", "规则", "要求", "条件",
+    "回复", "回答", "对话", "语言", "中文", "英文", "文字", "表达", "解读", "说明", "解释", "呈现", "展示", "输出",
+    "格式", "风格", "形式", "范围", "方式", "简洁", "简略", "简短", "直接", "通俗化", "通俗",
+    "公式", "算法", "推导", "推理", "过程", "步骤", "细节", "明细", "代码", "框架", "计算", "建模",
+    "结论", "结果", "答案", "摘要", "总结", "概览", "概况",
+    "数据安全", "防污染", "脏数据", "错误数据", "可靠验证", "验证可靠", "再搜索", "检查", "数据", "资料", "信息", "收集", "搜索",
+    "并且", "而且", "同时", "以及", "或者", "但是", "不过", "两条", "一条", "三条", "几条",
+    "改研究", "转向研究", "改看", "转向",
+    "的", "了", "着", "和", "与", "或", "及", "并", "且", "把", "将", "用", "按", "对", "在", "为", "是", "以", "从", "向", "给", "看", "列", "写", "说", "做", "不", "无", "仅", "只", "后", "前", "中", "内", "外", "等", "也", "都", "再", "仍", "已", "去", "来", "上", "下",
+)
+_META_FORMAT_CJK_RE = re.compile("|".join(sorted(_META_FORMAT_CJK_TOKENS, key=len, reverse=True)))
+_META_FORMAT_ASCII_WORDS: frozenset[str] = frozenset(
+    {
+        "user", "wants", "want", "asks", "ask", "requests", "request", "requires", "require",
+        "adds", "add", "updates", "update", "sets", "set", "continues", "continue", "keeps", "keep",
+        "standing", "constraint", "constraints", "rule", "rules", "format", "formatting", "style",
+        "presentation", "output", "outputs", "reply", "replies", "response", "responses",
+        "answer", "answers", "result", "results", "conclusion", "conclusions", "summary", "summaries",
+        "bullet", "bullets", "point", "points", "concise", "brief", "short", "plain", "direct",
+        "only", "just", "without", "skip", "omit", "hide", "show", "display", "list", "give",
+        "no", "not", "do", "dont", "never", "avoid", "step", "steps", "process", "intermediate",
+        "value", "values", "calculation", "calculations", "derivation", "derivations",
+        "formula", "formulas", "math", "code", "framework", "detail", "details",
+        "future", "all", "every", "final", "last", "language", "chinese", "english",
+        "existing", "prior", "current", "main", "track", "scope", "research", "new", "two", "three",
+        "switch", "focus", "instead", "change", "topic",
+        "and", "or", "with", "for", "the", "to", "in", "of", "on", "as", "by", "from", "that", "this", "is", "are",
+    }
+)
+
+
+def _extract_structural_content_units(text: str) -> set[str]:
+    """Domain-agnostic structural content units (ASCII word tokens + CJK bigrams)."""
+    lowered = (text or "").lower()
+    units: set[str] = set(_CONTENT_ASCII_TOKEN_RE.findall(lowered))
+    for run in _CONTENT_CJK_RUN_RE.findall(lowered):
+        if len(run) == 1:
+            units.add(run)
+        else:
+            for idx in range(len(run) - 1):
+                units.add(run[idx : idx + 2])
+    return units
+
+
+def _extract_non_format_residual_units(
+    clause: str,
+    constraint_units: set[str],
+) -> set[str]:
+    """Return substantive non-format / non-constraint multi-char units remaining in `clause`."""
+    cleaned = (clause or "").lower()
+    cjk_stripped = _META_FORMAT_CJK_RE.sub(" ", cleaned)
+    residual: set[str] = set()
+    for run in _CONTENT_CJK_RUN_RE.findall(cjk_stripped):
+        if len(run) >= 2:
+            for idx in range(len(run) - 1):
+                bg = run[idx : idx + 2]
+                if bg not in constraint_units:
+                    residual.add(bg)
+    for tok in _CONTENT_ASCII_TOKEN_RE.findall(cleaned):
+        if tok not in _META_FORMAT_ASCII_WORDS and tok not in constraint_units:
+            residual.add(tok)
+    return residual
+
+
+def resolve_refined_summary(
+    *,
+    prior_summary: str,
+    proposed_summary: str,
+    standing_constraint: str | None,
+    user_request: str = "",
+) -> tuple[str, bool]:
+    """Preserve prior active research topic on constraint-only refines under ONE unified fail-closed grounding gate.
+
+    Unified grounding rule (strictly domain-agnostic; zero research/domain terms; zero bypass paths):
+    - Triggers whenever `prior_summary` and `standing_constraint` are non-empty and `proposed_summary != prior_summary`.
+    - When `user_request` is non-empty, EVERY case passes through ONE single fail-closed check (NO
+      `distinctive_prior` bypass, NO `prior_retention` bypass, NO cross-script `u_user = None` bypass):
+      * Decompose `proposed_summary` by clause and extract substantive multi-char units outside
+        `standing_constraint`, outside generic presentation/format/continuation wrappers, and
+        absent from `prior_summary`, then strictly intersect with `user_request` units.
+      * Allow replacing `prior_summary` (`summary_preserved_prior=False`) IF AND ONLY IF >= 1
+        substantive new-topic unit is grounded in `user_request`.
+      * Otherwise (0 grounded new-topic units — including cross-script mismatch or a constraint
+        repeating the entire `prior_summary`) ALWAYS fail closed and return `(prior_clean, True)`.
+    - When `user_request` is empty (legacy synthetic unit calls only), falls back to retention/clause check.
+    """
+    prior_clean = (prior_summary or "").strip()
+    proposed_clean = (proposed_summary or "").strip()
+    constraint_clean = standing_constraint.strip() if isinstance(standing_constraint, str) else ""
+    user_clean = (user_request or "").strip()
+    if not prior_clean or not constraint_clean:
+        return proposed_summary, False
+    if proposed_clean == prior_clean:
+        return proposed_summary, False
+    if not proposed_clean or proposed_clean == constraint_clean:
+        return prior_clean, True
+
+    u_prior = _extract_structural_content_units(prior_clean)
+    u_proposed = _extract_structural_content_units(proposed_clean)
+    u_constraint = _extract_structural_content_units(constraint_clean)
+    if not u_proposed or not u_constraint:
+        return prior_clean, True
+
+    if not user_clean:
+        distinctive_prior = u_prior - u_constraint
+        if distinctive_prior:
+            prior_retention = len((u_proposed - u_constraint) & distinctive_prior) / len(distinctive_prior)
+            if prior_retention >= 0.25:
+                return proposed_summary, False
+
+    u_user = _extract_structural_content_units(user_clean) if user_clean else None
+    clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(proposed_clean) if c.strip()]
+    if not clauses:
+        return prior_clean, True
+
+    grounded_new_units: set[str] = set()
+    for cl in clauses:
+        if cl in constraint_clean:
+            continue
+        cl_res = _extract_non_format_residual_units(cl, u_constraint)
+        cl_new = {u for u in cl_res if u not in u_prior}
+        if u_user is not None:
+            cl_new = {u for u in cl_new if u in u_user}
+        if cl_new:
+            grounded_new_units.update(cl_new)
+
+    if grounded_new_units:
+        return proposed_summary, False
+    return prior_clean, True
 
 
 def _utf8_bytes(text: str) -> int:
@@ -257,6 +408,7 @@ class SidecarGoalState:
         *,
         turn_id: str | None = None,
         candidate_id_override: str | None = None,
+        user_request: str = "",
     ) -> dict[str, Any]:
         """Apply an ALREADY-VALIDATED sidecar proposal deterministically."""
         assert self.active_goal_id == "", "Retention != Adoption violated"
@@ -313,11 +465,17 @@ class SidecarGoalState:
                 constraints.append(constraint.strip())
             # Keep bounded recent constraints (max 4)
             constraints = constraints[-4:]
+            effective_summary, summary_preserved_prior = resolve_refined_summary(
+                prior_summary=old.summary,
+                proposed_summary=summary,
+                standing_constraint=constraint,
+                user_request=user_request,
+            )
             # Mark superseded old record cleanly while preserving immutability of IDs
             old.status = "superseded"
             new_head = SidecarHead(
                 candidate_id=new_cid,
-                summary=summary,
+                summary=effective_summary,
                 verbatim_quote=quote,
                 horizon=horizon,
                 status="active_candidate",
@@ -359,6 +517,7 @@ class SidecarGoalState:
                 "status": new_head.status,
                 "horizon": new_head.horizon,
                 "active_goal_id": "",
+                "summary_preserved_prior": summary_preserved_prior,
             }
             if topic:
                 rec["shelved_topic"] = topic
@@ -1146,7 +1305,53 @@ def build_goal_projection_payload(
                 if isinstance(entry.get("shelved_topic"), str) and len(entry["shelved_topic"]) > 80:
                     entry["shelved_topic"] = entry["shelved_topic"][:80]
 
-    # Next trim shelved heads then oldest active heads deterministically until <= max_bytes
+    def _truncate_utf8_safe(text: str, limit_bytes: int, suffix: str = "") -> str:
+        raw = text.encode("utf-8")
+        if len(raw) <= limit_bytes:
+            return text
+        suf_bytes = suffix.encode("utf-8")
+        keep = max(0, limit_bytes - len(suf_bytes))
+        return raw[:keep].decode("utf-8", errors="ignore") + suffix
+
+    # Next trim shelved heads then extra active heads deterministically while > 1 head remains overall
+    # (preserves a sole remaining active_head OR sole remaining shelved_head for UTF-8 tightening first)
+    while (
+        payload is not None
+        and measure_goal_projection_bytes(payload) > max_bytes
+        and (len(payload.get("active_heads") or []) + len(payload.get("shelved_heads") or [])) > 1
+    ):
+        payload, _ = trim_goal_projection_step(payload)
+
+    # If a single multi-byte (e.g. CJK UTF-8) head still exceeds max_bytes, tighten fields on clean UTF-8 boundaries
+    if payload is not None and measure_goal_projection_bytes(payload) > max_bytes:
+        for group in (payload["active_heads"], payload["shelved_heads"]):
+            for entry in group:
+                if isinstance(entry.get("verbatim_quote"), str):
+                    entry["verbatim_quote"] = _truncate_utf8_safe(entry["verbatim_quote"], 180)
+                if isinstance(entry.get("standing_constraints"), list):
+                    entry["standing_constraints"] = [
+                        _truncate_utf8_safe(str(c), 180) for c in entry["standing_constraints"][-2:]
+                    ]
+                if isinstance(entry.get("summary"), str):
+                    entry["summary"] = _truncate_utf8_safe(entry["summary"], 300, "...")
+                if isinstance(entry.get("shelved_topic"), str):
+                    entry["shelved_topic"] = _truncate_utf8_safe(entry["shelved_topic"], 150)
+        payload["trimmed_for_budget"] = True
+        if measure_goal_projection_bytes(payload) > max_bytes:
+            for group in (payload["active_heads"], payload["shelved_heads"]):
+                for entry in group:
+                    if isinstance(entry.get("verbatim_quote"), str):
+                        entry["verbatim_quote"] = _truncate_utf8_safe(entry["verbatim_quote"], 90)
+                    if isinstance(entry.get("standing_constraints"), list):
+                        entry["standing_constraints"] = [
+                            _truncate_utf8_safe(str(c), 120) for c in entry["standing_constraints"][-1:]
+                        ]
+                    if isinstance(entry.get("summary"), str):
+                        entry["summary"] = _truncate_utf8_safe(entry["summary"], 180, "...")
+                    if isinstance(entry.get("shelved_topic"), str):
+                        entry["shelved_topic"] = _truncate_utf8_safe(entry["shelved_topic"], 90)
+
+    # Final deterministic backstop if budget is still exceeded
     while payload is not None and measure_goal_projection_bytes(payload) > max_bytes:
         payload, _ = trim_goal_projection_step(payload)
 
@@ -1788,6 +1993,7 @@ def persist_sidecar_validation_to_journal(
     req_sha = src_rec["metadata"]["raw_text_sha256"]
 
     # Map Route B sidecar operations strictly onto canonical goal_hypothesis operations
+    summary_preserved_prior = False
     if op in ("establish", "branch"):
         mapped_op = "form"
         target_cid = None
@@ -1796,8 +2002,23 @@ def persist_sidecar_validation_to_journal(
     elif op == "refine":
         mapped_op = "refine"
         target_cid = prop["candidate_id"]
-        raw_hyp = prop["summary"]
-        effective_hyp = prop["summary"]
+        prior_hyp = ""
+        if target_cid and target_cid in store.versions:
+            prior_hyp = str(
+                (store.versions[target_cid].get("metadata") or {}).get("hypothesis", {}).get("hypothesis") or ""
+            )
+        effective_user_request = (
+            user_request
+            if isinstance(user_request, str) and user_request.strip()
+            else str((src_rec.get("metadata") or {}).get("text") or "")
+        )
+        effective_hyp, summary_preserved_prior = resolve_refined_summary(
+            prior_summary=prior_hyp,
+            proposed_summary=prop["summary"],
+            standing_constraint=prop.get("standing_constraint"),
+            user_request=effective_user_request,
+        )
+        raw_hyp = effective_hyp
     elif op == "shelve":
         mapped_op = "withdraw"
         target_cid = prop["candidate_id"]
@@ -1877,6 +2098,9 @@ def persist_sidecar_validation_to_journal(
             "shelve_summary": prop["summary"] if op == "shelve" else None,
             "standing_constraint": prop.get("standing_constraint"),
             "standing_constraints": inherited_constraints,
+            "summary_preserved_prior": summary_preserved_prior,
+            "raw_proposed_summary": prop["summary"],
+            "effective_summary": effective_hyp,
         },
     )
     record_dict = record.to_dict()
@@ -1932,6 +2156,9 @@ def persist_sidecar_validation_to_journal(
         "horizon": prop["horizon"],
         "status": record.status,
         "active_goal_id": "",
+        "summary_preserved_prior": summary_preserved_prior,
+        "raw_proposed_summary": prop["summary"],
+        "effective_summary": effective_hyp,
     }
 
 

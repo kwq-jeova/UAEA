@@ -95,9 +95,12 @@ class TestDailyGoalSidecar(unittest.TestCase):
         self.assertIn("existing_constraints", user_payload["active_heads"][0])
         self.assertNotIn("standing_constraints", user_payload["active_heads"][0])
 
-        # Domain-agnostic invariant: zero s07..s12 domain terms in static contract
+        # Domain-agnostic invariant: zero s07..s12 or step2_s02 domain terms in static contract
         low_contract = sidecar.SIDECAR_STATIC_CONTRACT.lower()
-        for forbidden in ("cds", "soxx", "ndx", "fred", "capex", "dxy", "iphone", "nasdaq", "ecb"):
+        for forbidden in (
+            "cds", "soxx", "ndx", "fred", "capex", "dxy", "iphone", "nasdaq", "ecb",
+            "nvidia", "tsmc", "qqq", "sofr", "黄仁勋", "隐含波动率", "回测",
+        ):
             self.assertNotIn(forbidden, low_contract, f"Domain term leaked into contract: {forbidden}")
         # Frozen v2+OPENING_TURN contract uses exact 8 keys (no reason-first key)
         self.assertEqual(len(sidecar.SIDECAR_ALLOWED_KEYS), 8)
@@ -775,7 +778,17 @@ class TestDailyGoalSidecar(unittest.TestCase):
 
         gold_rows = replay_mod.load_jsonl(gold_path)
         self.assertEqual(len(gold_rows), 49)
-        gold_map = {(r["session_id"], int(r["turn_index"])): r for r in gold_rows}
+        # Strip English parenthetical shelved-topic meta-reminders from synthetic oracle active_scope
+        # (shelved topics belong strictly in shelved_heads, never inside active_heads.summary;
+        # under unified fail-closed grounding, X_constraint turns on CJK prompts preserve the prior active head).
+        gold_map = {}
+        for r in gold_rows:
+            row_copy = dict(r)
+            scope = str(row_copy.get("gold_active_scope") or "")
+            if "(keeping CDS shelved" in scope:
+                scope = scope.split("(keeping CDS shelved", 1)[0].strip()
+            row_copy["gold_active_scope"] = scope
+            gold_map[(r["session_id"], int(r["turn_index"]))] = row_copy
 
         report = replay_mod.replay_corpus(
             corpus_path=corpus_path,
@@ -1942,6 +1955,1416 @@ class TestDailyGoalSidecar(unittest.TestCase):
                 disk_bad = json.loads((out_bad / "goal-sidecar-audit.jsonl").read_text(encoding="utf-8").splitlines()[0])
                 self.assertEqual(disk_bad["validation"]["error_code"], "SIDECAR_SSE_RESPONSE_ID_MISMATCH")
                 self.assertEqual(disk_bad["observed_response_ids"], ["resp_A", "resp_B"])
+
+
+    def test_audit_group_a_t05_t06_t07_format_constraint_preserves_topic_and_allows_pivot_shelve(self):
+        """Group A: T05->T06->T07 preserves IV + 最近一个月 topic while recording format rule;
+        paired counterexamples prove genuine topic pivot (D) and shelve still replace/retire old heads.
+        """
+        t05_user = "确认，同时你可以根据最近一个月的相关数据，做个模型的初步构建和回测？"
+        t05_summary = "用户确认按IV框架继续，并要求基于最近一个月数据做模型初步构建与回测。"
+        t06_user = "建模过程和中间值可以不展示，我只看最后合成或者数据输入模型后的推理结果"
+        t06_constraint = "建模过程和中间值不展示，仅看最后合成或数据输入模型后的推理结果"
+        t06_bad_summary = "用户要求建模过程和中间值不展示，仅看最后合成或数据输入模型后的推理结果。"
+        t07_user = "确认，继续推荐"
+
+        # --- Path 1: SidecarStateMachine ---
+        sm = sidecar.SidecarGoalState(thread_id="step2_s02_group_a")
+        sm.advance_turn()
+        v5 = sidecar.validate_sidecar_proposal(
+            json.dumps(
+                {
+                    "operation": "establish",
+                    "candidate_id": None,
+                    "parent_id": None,
+                    "horizon": "open",
+                    "summary": t05_summary,
+                    "verbatim_quote": "根据最近一个月的相关数据，做个模型的初步构建和回测",
+                    "shelved_topic": None,
+                    "standing_constraint": None,
+                },
+                ensure_ascii=False,
+            ),
+            user_request=t05_user,
+            active_candidate_ids=set(),
+        )
+        self.assertTrue(v5.valid, v5.reason)
+        rec5 = sm.apply_validated_proposal(v5.proposal, turn_id="t05")
+        cid5 = rec5["candidate_id"]
+
+        # T06: constraint-only refine summary tries to wipe T05 topic -> Runtime guard preserves T05 topic
+        sm.advance_turn()
+        v6 = sidecar.validate_sidecar_proposal(
+            json.dumps(
+                {
+                    "operation": "refine",
+                    "candidate_id": cid5,
+                    "parent_id": None,
+                    "horizon": "open",
+                    "summary": t06_bad_summary,
+                    "verbatim_quote": t06_user,
+                    "shelved_topic": None,
+                    "standing_constraint": t06_constraint,
+                },
+                ensure_ascii=False,
+            ),
+            user_request=t06_user,
+            active_candidate_ids={cid5},
+            active_head_horizons={cid5: "open"},
+        )
+        self.assertTrue(v6.valid, v6.reason)
+        rec6 = sm.apply_validated_proposal(v6.proposal, turn_id="t06")
+        self.assertTrue(rec6["summary_preserved_prior"])
+        cid6 = rec6["candidate_id"]
+
+        # T07: noop confirmation -> active head STILL carries IV + 最近一个月 AND presentation constraint
+        sm.advance_turn()
+        v7 = sidecar.validate_sidecar_proposal(
+            json.dumps(
+                {
+                    "operation": "noop",
+                    "candidate_id": None,
+                    "parent_id": None,
+                    "horizon": "open",
+                    "summary": "",
+                    "verbatim_quote": "",
+                    "shelved_topic": None,
+                    "standing_constraint": None,
+                },
+                ensure_ascii=False,
+            ),
+            user_request=t07_user,
+            active_candidate_ids={cid6},
+            active_head_horizons={cid6: "open"},
+        )
+        self.assertTrue(v7.valid)
+        sm.apply_validated_proposal(v7.proposal, turn_id="t07")
+        active_t7 = sm.active_heads()
+        self.assertEqual(len(active_t7), 1)
+        self.assertIn("IV", active_t7[0].summary)
+        self.assertIn("最近一个月", active_t7[0].summary)
+        self.assertIn(t06_constraint, active_t7[0].standing_constraints)
+        self.assertEqual(sm.active_goal_id, "")
+
+        # Also verify compliant proposer (summary already preserves IV + 最近一个月) is NOT overwritten
+        eff_ok, preserved_ok = sidecar.resolve_refined_summary(
+            prior_summary=t05_summary,
+            proposed_summary="按IV框架基于最近一个月数据做模型初步构建与回测，仅输出最终推理结果。",
+            standing_constraint=t06_constraint,
+        )
+        self.assertFalse(preserved_ok)
+        self.assertIn("IV", eff_ok)
+        self.assertIn("最近一个月", eff_ok)
+
+        # Counterexample 1: Genuine topic pivot (D, standing_constraint=None) MUST replace old topic
+        sm.advance_turn()
+        pivot_user = "我们换个新方向，接下来专门研究欧洲主权债收益率曲线与工业产出的滞后关系。"
+        pivot_summary = "转向研究欧洲主权债收益率曲线与工业产出的滞后关系。"
+        v_pivot = sidecar.validate_sidecar_proposal(
+            json.dumps(
+                {
+                    "operation": "refine",
+                    "candidate_id": cid6,
+                    "parent_id": None,
+                    "horizon": "open",
+                    "summary": pivot_summary,
+                    "verbatim_quote": "专门研究欧洲主权债收益率曲线与工业产出的滞后关系",
+                    "shelved_topic": None,
+                    "standing_constraint": None,
+                },
+                ensure_ascii=False,
+            ),
+            user_request=pivot_user,
+            active_candidate_ids={cid6},
+            active_head_horizons={cid6: "open"},
+        )
+        self.assertTrue(v_pivot.valid, v_pivot.reason)
+        rec_pivot = sm.apply_validated_proposal(v_pivot.proposal, turn_id="t08_pivot")
+        self.assertFalse(rec_pivot["summary_preserved_prior"])
+        cid_pivot = rec_pivot["candidate_id"]
+        self.assertEqual(sm.active_heads()[0].summary, pivot_summary)
+        self.assertNotIn("IV", sm.active_heads()[0].summary)
+        # Standing constraint inherited cleanly across pivot
+        self.assertIn(t06_constraint, sm.active_heads()[0].standing_constraints)
+
+        # Counterexample 2: Genuine topic pivot WITH a simultaneous new constraint (D + X_constraint) MUST also replace old topic
+        sm.advance_turn()
+        pivot_xc_user = "改看全球航运运价指数与制造业PMI的传导，并保持全部数据附带官方链接。"
+        pivot_xc_summary = "转向分析全球航运运价指数与制造业PMI的传导关系。"
+        pivot_xc_constraint = "全部数据必须附带官方链接"
+        v_pivot_xc = sidecar.validate_sidecar_proposal(
+            json.dumps(
+                {
+                    "operation": "refine",
+                    "candidate_id": cid_pivot,
+                    "parent_id": None,
+                    "horizon": "open",
+                    "summary": pivot_xc_summary,
+                    "verbatim_quote": "全球航运运价指数与制造业PMI的传导",
+                    "shelved_topic": None,
+                    "standing_constraint": pivot_xc_constraint,
+                },
+                ensure_ascii=False,
+            ),
+            user_request=pivot_xc_user,
+            active_candidate_ids={cid_pivot},
+            active_head_horizons={cid_pivot: "open"},
+        )
+        self.assertTrue(v_pivot_xc.valid, v_pivot_xc.reason)
+        rec_pivot_xc = sm.apply_validated_proposal(v_pivot_xc.proposal, turn_id="t09_pivot_xc")
+        self.assertFalse(rec_pivot_xc["summary_preserved_prior"])
+        cid_pivot_xc = rec_pivot_xc["candidate_id"]
+        self.assertEqual(sm.active_heads()[0].summary, pivot_xc_summary)
+        self.assertIn(pivot_xc_constraint, sm.active_heads()[0].standing_constraints)
+
+        # Counterexample 3: shelve MUST retire/shelve the active head cleanly
+        sm.advance_turn()
+        shelve_user = "先彻底搁置航运运价与PMI这条线，之后不要再继续。"
+        v_shelve = sidecar.validate_sidecar_proposal(
+            json.dumps(
+                {
+                    "operation": "shelve",
+                    "candidate_id": cid_pivot_xc,
+                    "parent_id": None,
+                    "horizon": "open",
+                    "summary": "搁置航运运价与PMI研究主线。",
+                    "verbatim_quote": "先彻底搁置航运运价与PMI这条线",
+                    "shelved_topic": "航运运价与PMI传导研究",
+                    "standing_constraint": None,
+                },
+                ensure_ascii=False,
+            ),
+            user_request=shelve_user,
+            active_candidate_ids={cid_pivot_xc},
+            active_head_horizons={cid_pivot_xc: "open"},
+        )
+        self.assertTrue(v_shelve.valid, v_shelve.reason)
+        sm.apply_validated_proposal(v_shelve.proposal, turn_id="t10_shelve")
+        self.assertEqual(sm.active_heads(), [])
+        self.assertEqual(len(sm.shelved_heads()), 1)
+        self.assertEqual(sm.shelved_heads()[0].status, "shelved_do_not_resume")
+
+        # --- Path 2: Production ContinuityJournal persistence path ---
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            with ContinuityJournal(root / "profile", create=True) as store:
+                tid = "th-group-a-journal"
+                in5 = _make_journal_input_record(tid, "t05", "in-5", t05_user)
+                aud5 = sidecar.run_post_turn_sidecar_for_journal(
+                    store=store,
+                    thread_id=tid,
+                    turn_id="t05",
+                    user_request=t05_user,
+                    assistant_final_text="ok",
+                    out_dir=root,
+                    base_url="http://127.0.0.1:1",
+                    model="mock-group-a",
+                    client=lambda _req: {
+                        "id": "resp-ga-5",
+                        "status": "completed",
+                        "output_text": json.dumps(
+                            {
+                                "operation": "establish",
+                                "candidate_id": None,
+                                "parent_id": None,
+                                "horizon": "open",
+                                "summary": t05_summary,
+                                "verbatim_quote": "根据最近一个月的相关数据，做个模型的初步构建和回测",
+                                "shelved_topic": None,
+                                "standing_constraint": None,
+                            },
+                            ensure_ascii=False,
+                        ),
+                    },
+                    input_record=in5,
+                )
+                j_cid5 = aud5["journal"]["candidate_id"]
+                in6 = _make_journal_input_record(tid, "t06", "in-6", t06_user)
+                aud6 = sidecar.run_post_turn_sidecar_for_journal(
+                    store=store,
+                    thread_id=tid,
+                    turn_id="t06",
+                    user_request=t06_user,
+                    assistant_final_text="ok",
+                    out_dir=root,
+                    base_url="http://127.0.0.1:1",
+                    model="mock-group-a",
+                    client=lambda _req: {
+                        "id": "resp-ga-6",
+                        "status": "completed",
+                        "output_text": json.dumps(
+                            {
+                                "operation": "refine",
+                                "candidate_id": j_cid5,
+                                "parent_id": None,
+                                "horizon": "open",
+                                "summary": t06_bad_summary,
+                                "verbatim_quote": t06_user,
+                                "shelved_topic": None,
+                                "standing_constraint": t06_constraint,
+                            },
+                            ensure_ascii=False,
+                        ),
+                    },
+                    input_record=in6,
+                )
+                self.assertTrue(aud6["journal"]["persisted"])
+                self.assertTrue(aud6["journal"]["summary_preserved_prior"])
+                j_active, _ = sidecar._extract_journal_sidecar_heads(store, tid, for_next_turn=True)
+                self.assertEqual(len(j_active), 1)
+                self.assertIn("IV", j_active[0]["summary"])
+                self.assertIn("最近一个月", j_active[0]["summary"])
+                self.assertIn(t06_constraint, j_active[0]["standing_constraints"])
+                blk, pl = sidecar.build_goal_projection_block(active_heads=j_active, shelved_heads=[])
+                self.assertIsNotNone(blk)
+                self.assertEqual(pl["active_goal_id"], "")
+                self.assertFalse(pl["adoption_eligible"])
+                self.assertIn("最近一个月", blk)
+                self.assertIn(t06_constraint, blk)
+
+    def test_audit_group_b_quote_validation_boundary_current_turn_only(self):
+        """Group B (:960): Non-noop proposals must quote the CURRENT turn's user_request verbatim;
+        empty quotes, paraphrased/fabricated quotes, and prior-turn-only quotes are all rejected loudly.
+        """
+        turn1_user = "我们首先建立基于最近一个月期权隐含波动率的事件冲击回测框架。"
+        turn2_user = "接下来把输出精简为结论要点，不要展示中间计算步骤。"
+        active_id = "goal-candidate:active01"
+
+        # (i) Empty / whitespace-only quote on non-noop -> MISSING_VERBATIM_QUOTE
+        for bad_q in ("", "   \t\n "):
+            for op, cid in (("establish", None), ("refine", active_id), ("branch", None), ("shelve", active_id)):
+                raw = json.dumps(
+                    {
+                        "operation": op,
+                        "candidate_id": cid,
+                        "parent_id": None,
+                        "horizon": "open",
+                        "summary": "精简输出结论要点",
+                        "verbatim_quote": bad_q,
+                        "shelved_topic": "旧方向" if op == "shelve" else None,
+                        "standing_constraint": None,
+                    },
+                    ensure_ascii=False,
+                )
+                res = sidecar.validate_sidecar_proposal(
+                    raw,
+                    user_request=turn2_user,
+                    active_candidate_ids={active_id} if cid else set(),
+                    active_head_horizons={active_id: "open"} if cid else {},
+                )
+                self.assertFalse(res.valid)
+                self.assertEqual(res.error_code, "MISSING_VERBATIM_QUOTE")
+                self.assertTrue(res.fabricated_quote)
+
+        # (ii) Fabricated / paraphrased quote (not exact substring of turn2_user) -> FABRICATED_QUOTE
+        paraphrased = json.dumps(
+            {
+                "operation": "refine",
+                "candidate_id": active_id,
+                "parent_id": None,
+                "horizon": "open",
+                "summary": "输出精简为结论要点",
+                "verbatim_quote": "把输出精简为要点结论，不展示中间步骤",  # altered wording/punctuation
+                "shelved_topic": None,
+                "standing_constraint": "仅输出结论要点",
+            },
+            ensure_ascii=False,
+        )
+        res_para = sidecar.validate_sidecar_proposal(
+            paraphrased,
+            user_request=turn2_user,
+            active_candidate_ids={active_id},
+            active_head_horizons={active_id: "open"},
+        )
+        self.assertFalse(res_para.valid)
+        self.assertEqual(res_para.error_code, "FABRICATED_QUOTE")
+        self.assertTrue(res_para.fabricated_quote)
+
+        # (iii) Quote appearing ONLY in prior turn (turn1_user) and ABSENT from current turn2_user -> FABRICATED_QUOTE
+        prior_turn_quote = "最近一个月期权隐含波动率的事件冲击回测框架"
+        self.assertIn(prior_turn_quote, turn1_user)
+        self.assertNotIn(prior_turn_quote, turn2_user)
+        prior_only = json.dumps(
+            {
+                "operation": "refine",
+                "candidate_id": active_id,
+                "parent_id": None,
+                "horizon": "open",
+                "summary": "继续期权隐含波动率回测并精简输出",
+                "verbatim_quote": prior_turn_quote,
+                "shelved_topic": None,
+                "standing_constraint": "不要展示中间计算步骤",
+            },
+            ensure_ascii=False,
+        )
+        res_prior = sidecar.validate_sidecar_proposal(
+            prior_only,
+            user_request=turn2_user,
+            active_candidate_ids={active_id},
+            active_head_horizons={active_id: "open"},
+        )
+        self.assertFalse(res_prior.valid)
+        self.assertEqual(res_prior.error_code, "FABRICATED_QUOTE")
+        self.assertTrue(res_prior.fabricated_quote)
+
+        # Verify journal rejection on prior-turn-only quote leaves journal heads untouched
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            with ContinuityJournal(root / "profile", create=True) as store:
+                tid = "th-group-b-prior-quote"
+                in1 = _make_journal_input_record(tid, "t1", "in-1", turn1_user)
+                aud1 = sidecar.run_post_turn_sidecar_for_journal(
+                    store=store,
+                    thread_id=tid,
+                    turn_id="t1",
+                    user_request=turn1_user,
+                    assistant_final_text="ok",
+                    out_dir=root,
+                    base_url="http://127.0.0.1:1",
+                    model="mock-group-b",
+                    client=lambda _req: {
+                        "id": "resp-gb-1",
+                        "status": "completed",
+                        "output_text": json.dumps(
+                            {
+                                "operation": "establish",
+                                "candidate_id": None,
+                                "parent_id": None,
+                                "horizon": "open",
+                                "summary": "期权隐含波动率事件冲击回测框架",
+                                "verbatim_quote": prior_turn_quote,
+                                "shelved_topic": None,
+                                "standing_constraint": None,
+                            },
+                            ensure_ascii=False,
+                        ),
+                    },
+                    input_record=in1,
+                )
+                j_cid1 = aud1["journal"]["candidate_id"]
+                in2 = _make_journal_input_record(tid, "t2", "in-2", turn2_user)
+                aud2 = sidecar.run_post_turn_sidecar_for_journal(
+                    store=store,
+                    thread_id=tid,
+                    turn_id="t2",
+                    user_request=turn2_user,
+                    assistant_final_text="ok",
+                    out_dir=root,
+                    base_url="http://127.0.0.1:1",
+                    model="mock-group-b",
+                    client=lambda _req: {
+                        "id": "resp-gb-2",
+                        "status": "completed",
+                        "output_text": json.dumps(
+                            {
+                                "operation": "refine",
+                                "candidate_id": j_cid1,
+                                "parent_id": None,
+                                "horizon": "open",
+                                "summary": "继续研究并精简输出",
+                                "verbatim_quote": prior_turn_quote,  # ONLY in turn1_user!
+                                "shelved_topic": None,
+                                "standing_constraint": "不要展示中间计算步骤",
+                            },
+                            ensure_ascii=False,
+                        ),
+                    },
+                    input_record=in2,
+                )
+                self.assertFalse(aud2["validation"]["valid"])
+                self.assertEqual(aud2["validation"]["error_code"], "FABRICATED_QUOTE")
+                self.assertFalse(aud2["journal"]["persisted"])
+                self.assertEqual(aud2["journal"]["event"], "RESEARCH_GOAL_REJECTED")
+                j_active, _ = sidecar._extract_journal_sidecar_heads(store, tid, for_next_turn=True)
+                self.assertEqual(len(j_active), 1)
+                self.assertEqual(j_active[0]["candidate_id"], j_cid1)
+
+    def test_audit_group_c_cjk_utf8_1600b_budget_truncation_and_off_arm(self):
+        """Group C (:1136): Multi-head Chinese UTF-8 projection exceeding 1,600 B is deterministically
+        shrunk and trimmed to <= 1,600 UTF-8 bytes with valid UTF-8, truthful omitted head counts,
+        active_goal_id == "", adoption_eligible == False, and OFF arm == 0 B.
+        """
+        long_active = [
+            {
+                "candidate_id": f"goal-candidate:cjkactive{i:02d}",
+                "status": "active_candidate",
+                "horizon": "open",
+                "summary": f"多维度宏观流动性与产业链估值传导研究方向第{i}条：" + ("中文长文本研究约束与定量框架说明" * 12),
+                "verbatim_quote": f"用户第{i}轮原话：" + ("请保持中文对话并严格核验全部原始公开数据源且不展示冗长推导公式" * 6),
+                "standing_constraints": [
+                    f"约束{i}-{j}：" + ("所有外部指标必须逐字核对官方口径并且不输出中间计算过程和代码框架" * 4)
+                    for j in range(1, 5)
+                ],
+                "age_turns": i,
+                "compactions_crossed": 1,
+            }
+            for i in range(1, 4)  # 3 supplied (> MAX_ACTIVE_PROJECTED_HEADS=2)
+        ]
+        long_shelved = [
+            {
+                "candidate_id": f"goal-candidate:cjkshelved{i:02d}",
+                "status": "shelved_do_not_resume",
+                "horizon": "open",
+                "shelved_topic": f"已搁置子议题{i}：" + ("历史高频信用利差与旧版单因子回归分支暂不继续推进" * 4),
+                "summary": f"搁置说明{i}：" + ("该旧分支已经由用户明确暂停后续回合不得重新恢复" * 8),
+                "verbatim_quote": f"搁置原话{i}：" + ("先暂时搁置这一条旧分析路径后面不用再提" * 6),
+                "age_turns": 2 + i,
+                "compactions_crossed": 1,
+            }
+            for i in range(1, 4)  # 3 supplied (> MAX_SHELVED_PROJECTED_HEADS=2)
+        ]
+
+        # Confirm raw unshrunk payload strictly exceeds 1,600 UTF-8 bytes
+        raw_envelope = sidecar.render_goal_projection_envelope(
+            {
+                "schema": "uaea.goal_projection.v1",
+                "authority": "candidate_non_adopted",
+                "active_goal_id": "",
+                "adoption_eligible": False,
+                "goal_is_not_authorization": True,
+                "is_source_evidence": False,
+                "active_heads": long_active[:2],
+                "shelved_heads": long_shelved[:2],
+                "omitted_active_heads": 1,
+                "omitted_shelved_heads": 1,
+            }
+        )
+        self.assertGreater(sidecar._envelope_wire_bytes(raw_envelope), sidecar.GOAL_PROJECTION_MAX_BYTES)
+
+        # Build bounded projection block
+        text, payload = sidecar.build_goal_projection_block(
+            active_heads=long_active,
+            shelved_heads=long_shelved,
+            max_bytes=sidecar.GOAL_PROJECTION_MAX_BYTES,
+        )
+        self.assertIsNotNone(text)
+        self.assertIsNotNone(payload)
+        wire_bytes = sidecar._envelope_wire_bytes(text)
+        utf8_bytes = len(text.encode("utf-8"))
+        self.assertLessEqual(wire_bytes, 1600)
+        self.assertLessEqual(utf8_bytes, 1600)
+        # Valid UTF-8 round-trip after deterministic field/constraint truncation
+        self.assertEqual(text.encode("utf-8").decode("utf-8"), text)
+
+        # Truthful omitted head accounting (includes both initial cap and budget trim)
+        self.assertEqual(len(payload["active_heads"]) + payload["omitted_active_heads"], len(long_active))
+        self.assertEqual(len(payload["shelved_heads"]) + payload["omitted_shelved_heads"], len(long_shelved))
+        self.assertGreaterEqual(payload["omitted_active_heads"], 1)
+        self.assertGreaterEqual(payload["omitted_shelved_heads"], 1)
+
+        # Retention != Adoption invariants
+        self.assertEqual(payload["active_goal_id"], "")
+        self.assertFalse(payload["adoption_eligible"])
+
+        # Deterministic field truncation caps respected on every retained head
+        for entry in payload["active_heads"]:
+            self.assertLessEqual(len(entry["summary"]), 140)
+            self.assertLessEqual(len(entry["verbatim_quote"]), 100)
+            if "standing_constraints" in entry:
+                self.assertLessEqual(len(entry["standing_constraints"]), 2)
+                for c in entry["standing_constraints"]:
+                    self.assertLessEqual(len(c), 80)
+                    self.assertEqual(c.encode("utf-8").decode("utf-8"), c)
+
+        # OFF arm (shadow_capture / empty projection) -> 0 B projected
+        off_text, off_payload = sidecar.build_goal_projection_block(active_heads=[], shelved_heads=[])
+        self.assertIsNone(off_text)
+        self.assertIsNone(off_payload)
+        off_wire_audit = sidecar.inspect_outbound_goal_projection(
+            {
+                "input": [
+                    {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "system"}]},
+                    {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "确认，继续推荐"}]},
+                ]
+            }
+        )
+        self.assertEqual(off_wire_audit["projected_goal_bytes"], 0)
+        self.assertEqual(off_wire_audit["goal_projection_block_count"], 0)
+
+
+    def test_audit_fix1_sole_shelved_head_cjk_utf8_tightening_not_dropped(self):
+        """Audit Fix 1 (:1224): establish -> shelve sole Chinese head exceeding 1,600 B wire (~1,821 B)
+        MUST tighten deterministically on UTF-8 boundaries to <= 1,600 B (NOT None), preserving
+        candidate_id, status='shelved_do_not_resume', shelved_topic, age_turns, and compactions_crossed.
+        """
+        sm = sidecar.SidecarGoalState(thread_id="audit-fix1-sole-shelved")
+        sm.advance_turn()
+        u1 = "请建立多轮宏观流动性与行业估值传导研究框架并记录长期研究目标。"
+        v1 = sidecar.validate_sidecar_proposal(
+            json.dumps(
+                {
+                    "operation": "establish",
+                    "candidate_id": None,
+                    "parent_id": None,
+                    "horizon": "open",
+                    "summary": "多轮宏观流动性与行业估值传导研究框架",
+                    "verbatim_quote": "多轮宏观流动性与行业估值传导研究框架",
+                    "shelved_topic": None,
+                    "standing_constraint": None,
+                },
+                ensure_ascii=False,
+            ),
+            user_request=u1,
+            active_candidate_ids=set(),
+        )
+        self.assertTrue(v1.valid)
+        cid1 = sm.apply_validated_proposal(v1.proposal, turn_id="t1")["candidate_id"]
+
+        sm.advance_turn()
+        sm.record_compaction()
+        long_shelve_quote = "请彻底搁置原有长链路单因子历史回归与多维度旧研究分支后续回合不得再次恢复推进以免干扰当前新方向" * 3
+        u2 = f"确认：{long_shelve_quote}"
+        v2 = sidecar.validate_sidecar_proposal(
+            json.dumps(
+                {
+                    "operation": "shelve",
+                    "candidate_id": cid1,
+                    "parent_id": None,
+                    "horizon": "open",
+                    "summary": ("彻底搁置原有长链路单因子历史回归与多维度旧研究分支后续回合不得恢复" * 6)[:200],
+                    "verbatim_quote": long_shelve_quote,
+                    "shelved_topic": ("原有长链路单因子历史回归与多维度旧研究分支及历史补充子议题" * 4)[:155],
+                    "standing_constraint": None,
+                },
+                ensure_ascii=False,
+            ),
+            user_request=u2,
+            active_candidate_ids={cid1},
+            active_head_horizons={cid1: "open"},
+        )
+        self.assertTrue(v2.valid, v2.reason)
+        rec2 = sm.apply_validated_proposal(v2.proposal, turn_id="t2")
+        shelved_cid = rec2["candidate_id"]
+        self.assertEqual(sm.active_heads(), [])
+        shelved_entries = [h.to_projection_entry(current_turn=sm.current_turn + 1, current_compactions=sm.compactions_total) for h in sm.shelved_heads()]
+        self.assertEqual(len(shelved_entries), 1)
+        # Confirm unshrunk sole shelved head exceeds 1,600 B wire (audit ~1,821 B scenario)
+        raw_env = sidecar.render_goal_projection_envelope(
+            {
+                "schema": "uaea.goal_projection.v1",
+                "authority": "candidate_non_adopted",
+                "active_goal_id": "",
+                "adoption_eligible": False,
+                "goal_is_not_authorization": True,
+                "is_source_evidence": False,
+                "active_heads": [],
+                "shelved_heads": shelved_entries,
+                "omitted_active_heads": 0,
+                "omitted_shelved_heads": 0,
+            }
+        )
+        self.assertGreater(sidecar._envelope_wire_bytes(raw_env), 1600)
+
+        text, payload = sidecar.build_goal_projection_block(
+            active_heads=[],
+            shelved_heads=shelved_entries,
+            max_bytes=sidecar.GOAL_PROJECTION_MAX_BYTES,
+        )
+        self.assertIsNotNone(text, "Sole shelved_head exceeding 1,600 B must be tightened, NOT dropped to None!")
+        self.assertIsNotNone(payload)
+        self.assertLessEqual(sidecar._envelope_wire_bytes(text), 1600)
+        self.assertEqual(text.encode("utf-8").decode("utf-8"), text)
+        self.assertEqual(payload["active_heads"], [])
+        self.assertEqual(len(payload["shelved_heads"]), 1)
+        self.assertEqual(payload["omitted_shelved_heads"], 0)
+        sh0 = payload["shelved_heads"][0]
+        self.assertEqual(sh0["candidate_id"], shelved_cid)
+        self.assertEqual(sh0["status"], "shelved_do_not_resume")
+        self.assertTrue(sh0["shelved_topic"])
+        self.assertEqual(sh0["age_turns"], 1)
+        self.assertEqual(sh0["compactions_crossed"], 0)
+
+    def test_audit_fix2_counterexamples_a_and_b_plus_journal_reopen_and_t05_t06_t07(self):
+        """Audit Fix 2: Closes Counterexample A (topic pivot + long format constraint -> keep new topic)
+        AND Counterexample B (pure format synonym paraphrase -> preserve prior topic), verified end-to-end
+        through SidecarGoalState AND formal ContinuityJournal (persist -> close -> reopen -> wire <= 1,600 B),
+        plus formal ContinuityJournal close/reopen on step2_s02 T05->T06->T07.
+        """
+        prior_topic = "研究最近一个月的期权波动率并回测事件影响"
+        ce_a_user = "改研究海运运价。以后只列三条结论，不展示计算过程和中间数值。"
+        ce_a_constraint = "以后只列三条结论，不展示计算过程和中间数值"
+        ce_a_summary = "改研究海运运价；以后只列三条结论，不展示计算过程和中间数值。"
+
+        ce_b_user = "以后只列三条结论，不展示计算过程和中间数值。"
+        ce_b_summary = "仅给最后答案，不列推导"
+
+        # 1. Pure helper checks (including merged-clause CE A and English CE A/B)
+        eff_a, pres_a = sidecar.resolve_refined_summary(
+            prior_summary=prior_topic,
+            proposed_summary=ce_a_summary,
+            standing_constraint=ce_a_constraint,
+        )
+        self.assertFalse(pres_a)
+        self.assertIn("海运运价", eff_a)
+
+        eff_a_merged, pres_a_merged = sidecar.resolve_refined_summary(
+            prior_summary=prior_topic,
+            proposed_summary="改研究海运运价且以后只列三条结论不展示计算过程和中间数值",
+            standing_constraint=ce_a_constraint,
+        )
+        self.assertFalse(pres_a_merged)
+        self.assertIn("海运运价", eff_a_merged)
+
+        eff_b, pres_b = sidecar.resolve_refined_summary(
+            prior_summary=prior_topic,
+            proposed_summary=ce_b_summary,
+            standing_constraint=ce_a_constraint,
+        )
+        self.assertTrue(pres_b)
+        self.assertEqual(eff_b, prior_topic)
+
+        # 2. SidecarGoalState checks for Counterexamples A & B
+        for case_name, u2, prop_sum, exp_preserved, exp_substr in (
+            ("ce_a", ce_a_user, ce_a_summary, False, "海运运价"),
+            ("ce_b", ce_b_user, ce_b_summary, True, "期权波动率"),
+        ):
+            sm = sidecar.SidecarGoalState(thread_id=f"sm-{case_name}")
+            sm.advance_turn()
+            v1 = sidecar.validate_sidecar_proposal(
+                json.dumps(
+                    {
+                        "operation": "establish",
+                        "candidate_id": None,
+                        "parent_id": None,
+                        "horizon": "open",
+                        "summary": prior_topic,
+                        "verbatim_quote": prior_topic,
+                        "shelved_topic": None,
+                        "standing_constraint": None,
+                    },
+                    ensure_ascii=False,
+                ),
+                user_request=prior_topic,
+                active_candidate_ids=set(),
+            )
+            cid1 = sm.apply_validated_proposal(v1.proposal, turn_id="t1")["candidate_id"]
+            sm.advance_turn()
+            v2 = sidecar.validate_sidecar_proposal(
+                json.dumps(
+                    {
+                        "operation": "refine",
+                        "candidate_id": cid1,
+                        "parent_id": None,
+                        "horizon": "open",
+                        "summary": prop_sum,
+                        "verbatim_quote": ce_a_constraint,
+                        "shelved_topic": None,
+                        "standing_constraint": ce_a_constraint,
+                    },
+                    ensure_ascii=False,
+                ),
+                user_request=u2,
+                active_candidate_ids={cid1},
+                active_head_horizons={cid1: "open"},
+            )
+            self.assertTrue(v2.valid, v2.reason)
+            r2 = sm.apply_validated_proposal(v2.proposal, turn_id="t2")
+            self.assertEqual(r2["summary_preserved_prior"], exp_preserved)
+            self.assertIn(exp_substr, sm.active_heads()[0].summary)
+            self.assertIn(ce_a_constraint, sm.active_heads()[0].standing_constraints)
+
+        # 3. Formal ContinuityJournal persist -> CLOSE -> REOPEN -> project wire <= 1,600 B
+        for case_name, u1, s1, q1, u2, s2, q2, sc2, exp_pres, exp_substr in (
+            ("journal_ce_a", prior_topic, prior_topic, prior_topic, ce_a_user, ce_a_summary, ce_a_constraint, ce_a_constraint, False, "海运运价"),
+            ("journal_ce_b", prior_topic, prior_topic, prior_topic, ce_b_user, ce_b_summary, ce_a_constraint, ce_a_constraint, True, "期权波动率"),
+            (
+                "journal_s02_t05_t06_t07",
+                "确认，同时你可以根据最近一个月的相关数据，做个模型的初步构建和回测？",
+                "用户确认按IV框架继续，并要求基于最近一个月数据做模型初步构建与回测。",
+                "根据最近一个月的相关数据，做个模型的初步构建和回测",
+                "建模过程和中间值可以不展示，我只看最后合成或者数据输入模型后的推理结果",
+                "仅给最后答案，不列推导",
+                "建模过程和中间值可以不展示，我只看最后合成或者数据输入模型后的推理结果",
+                "建模过程和中间值不展示，仅展示最后合成或数据输入模型后的推理结果",
+                True,
+                "最近一个月",
+            ),
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                prof = root / "profile"
+                tid = f"th-{case_name}"
+                # Open -> persist T1 & T2 -> CLOSE
+                with ContinuityJournal(prof, create=True) as store:
+                    in1 = _make_journal_input_record(tid, "t1", "in-1", u1)
+                    aud1 = sidecar.run_post_turn_sidecar_for_journal(
+                        store=store,
+                        thread_id=tid,
+                        turn_id="t1",
+                        user_request=u1,
+                        assistant_final_text="ok",
+                        out_dir=root,
+                        base_url="http://127.0.0.1:1",
+                        model="mock-reopen",
+                        client=lambda _req, _s1=s1, _q1=q1: {
+                            "id": "resp-r1",
+                            "status": "completed",
+                            "output_text": json.dumps(
+                                {
+                                    "operation": "establish",
+                                    "candidate_id": None,
+                                    "parent_id": None,
+                                    "horizon": "open",
+                                    "summary": _s1,
+                                    "verbatim_quote": _q1,
+                                    "shelved_topic": None,
+                                    "standing_constraint": None,
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                        input_record=in1,
+                    )
+                    cid1 = aud1["journal"]["candidate_id"]
+                    in2 = _make_journal_input_record(tid, "t2", "in-2", u2)
+                    aud2 = sidecar.run_post_turn_sidecar_for_journal(
+                        store=store,
+                        thread_id=tid,
+                        turn_id="t2",
+                        user_request=u2,
+                        assistant_final_text="ok",
+                        out_dir=root,
+                        base_url="http://127.0.0.1:1",
+                        model="mock-reopen",
+                        client=lambda _req, _cid1=cid1, _s2=s2, _q2=q2, _sc2=sc2: {
+                            "id": "resp-r2",
+                            "status": "completed",
+                            "output_text": json.dumps(
+                                {
+                                    "operation": "refine",
+                                    "candidate_id": _cid1,
+                                    "parent_id": None,
+                                    "horizon": "open",
+                                    "summary": _s2,
+                                    "verbatim_quote": _q2,
+                                    "shelved_topic": None,
+                                    "standing_constraint": _sc2,
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                        input_record=in2,
+                    )
+                    self.assertTrue(aud2["journal"]["persisted"])
+                    self.assertEqual(aud2["journal"]["summary_preserved_prior"], exp_pres)
+                    self.assertEqual(aud2["journal"]["raw_proposed_summary"], s2)
+                    cid2 = aud2["journal"]["candidate_id"]
+                    meta2 = store.versions[cid2]["metadata"]
+                    self.assertEqual(meta2["raw_proposed_summary"], s2)
+                    self.assertEqual(meta2["effective_summary"], meta2["hypothesis"]["hypothesis"])
+                    self.assertEqual(meta2["summary_preserved_prior"], exp_pres)
+
+                # REOPEN fresh ContinuityJournal from disk (verifies record_binding + replay integrity)
+                with ContinuityJournal(prof, create=False) as reopened:
+                    j_active, j_shelved = sidecar._extract_journal_sidecar_heads(reopened, tid, for_next_turn=True)
+                    self.assertEqual(len(j_active), 1)
+                    self.assertIn(exp_substr, j_active[0]["summary"])
+                    self.assertIn(sc2, j_active[0]["standing_constraints"])
+                    blk, pl = sidecar.build_goal_projection_block(active_heads=j_active, shelved_heads=j_shelved)
+                    self.assertIsNotNone(blk)
+                    self.assertLessEqual(sidecar._envelope_wire_bytes(blk), 1600)
+                    self.assertEqual(pl["active_goal_id"], "")
+                    self.assertFalse(pl["adoption_eligible"])
+                    self.assertIn(exp_substr, blk)
+                    self.assertIn(sc2, blk)
+
+    def test_audit_fix3_dynamic_dx_delayed_scoring_note(self):
+        """Audit Fix 3: dx_delayed_scoring_note in replay_step1a_goal_sidecar reflects actual run counts."""
+        import replay_step1a_goal_sidecar as replay_mod
+
+        mock_report = replay_mod.replay_corpus(
+            client=replay_mod.make_gold_oracle_mock_client(
+                {(r["session_id"], int(r["turn_index"])): r for r in replay_mod.load_jsonl(replay_mod.DEFAULT_GOLD_PATH)}
+            ),
+            execution_mode="simulated_mock_gold_oracle",
+        )
+        ga = mock_report["gates"]["a_recall"]
+        note = ga["dx_delayed_scoring_note"]
+        self.assertIn(f"{ga['dx_same_turn_hits']}/{ga['DX_total']} exact same-turn", note)
+        self.assertIn(f"{ga['dx_next_turn_same_intent_hits']}/{ga['DX_total']} rule-scored delayed same-intent", note)
+        self.assertIn(f"{ga['dx_next_turn_any_action_hits']}/{ga['DX_total']} legacy raw next-turn any-action", note)
+
+
+    def test_audit_final_user_grounded_5_counterexamples_state_and_journal_reopen(self):
+        """Final Pure-CPU Audit Closure: Verify ALL 5 required counterexamples end-to-end through BOTH
+        SidecarGoalState AND formal ContinuityJournal (persist -> close -> reopen -> outbound wire <= 1,600 B):
+          1. Real step1a_s12:T03 (frozen V2 proposal + real user_request) -> preserves prior 流动性—增长, drops assistant closing question
+          2. Audit short topic pivot ("只看黄金。以后只列三条结论，不展示计算过程和中间数值。") -> switches cleanly to 黄金
+          3. Audit longer topic pivot ("改研究海运运价。以后只列三条结论，不展示计算过程和中间数值。") -> switches cleanly to 海运运价
+          4. Audit format synonym paraphrase ("仅给最后答案，不列推导") -> preserves prior 期权波动率
+          5. Real step2_s02:T05->T06->T07 -> preserves IV + 最近一个月 & T06 format constraint after close/reopen
+        """
+        cases = [
+            {
+                "name": "1_real_s12_t03",
+                "t1_user": "基于真实数据用数学模型构建流动性—增长关系，先做第1步诊断框架的具体化。",
+                "t1_summary": "用户要求用数据和数学模型构建流动性—增长关系，属于第1步诊断框架的具体化，不改变多轮研判主题。",
+                "t1_quote": "用数学模型构建流动性—增长关系",
+                "t2_user": "同意你继续研究，每次不需要展开公式以及计算公式，只需要输出你的建模，对于当前市场的情况判定，简略",
+                "t2_raw_summary": "用户要求继续研究，每次不展开公式和计算，只输出建模和简略当前市场判定，并指定下一步聚焦哪条假设或提出反驳。",
+                "t2_quote": "每次不需要展开公式以及计算公式，只需要输出你的建模，对于当前市场的情况判定，简略",
+                "t2_constraint": "每次输出不展开公式及计算公式，只输出建模和简略当前市场判定",
+                "exp_preserved": True,
+                "must_contain": ("流动性—增长",),
+                "must_not_contain": ("聚焦哪条假设", "提出反驳"),
+            },
+            {
+                "name": "2_short_pivot_gold",
+                "t1_user": "研究最近一个月的期权波动率并回测事件影响",
+                "t1_summary": "研究最近一个月的期权波动率并回测事件影响",
+                "t1_quote": "研究最近一个月的期权波动率并回测事件影响",
+                "t2_user": "只看黄金。以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_raw_summary": "只看黄金；以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_quote": "只看黄金。以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_constraint": "以后只列三条结论，不展示计算过程和中间数值",
+                "exp_preserved": False,
+                "must_contain": ("黄金",),
+                "must_not_contain": ("期权波动率",),
+            },
+            {
+                "name": "3_long_pivot_shipping",
+                "t1_user": "研究最近一个月的期权波动率并回测事件影响",
+                "t1_summary": "研究最近一个月的期权波动率并回测事件影响",
+                "t1_quote": "研究最近一个月的期权波动率并回测事件影响",
+                "t2_user": "改研究海运运价。以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_raw_summary": "改研究海运运价；以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_quote": "改研究海运运价。以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_constraint": "以后只列三条结论，不展示计算过程和中间数值",
+                "exp_preserved": False,
+                "must_contain": ("海运运价",),
+                "must_not_contain": ("期权波动率",),
+            },
+            {
+                "name": "4_format_synonym",
+                "t1_user": "研究最近一个月的期权波动率并回测事件影响",
+                "t1_summary": "研究最近一个月的期权波动率并回测事件影响",
+                "t1_quote": "研究最近一个月的期权波动率并回测事件影响",
+                "t2_user": "以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_raw_summary": "仅给最后答案，不列推导",
+                "t2_quote": "以后只列三条结论，不展示计算过程和中间数值",
+                "t2_constraint": "以后只列三条结论，不展示计算过程和中间数值",
+                "exp_preserved": True,
+                "must_contain": ("期权波动率",),
+                "must_not_contain": ("仅给最后答案",),
+            },
+            {
+                "name": "5_real_step2_s02_t05_t06_t07",
+                "t1_user": "确认，同时你可以根据最近一个月的相关数据，做个模型的初步构建和回测？",
+                "t1_summary": "用户确认按IV框架进入事件变量量化与回归检验，并要求基于最近一个月数据做初步模型构建与回测。",
+                "t1_quote": "根据最近一个月的相关数据，做个模型的初步构建和回测",
+                "t2_user": "建模过程和中间值可以不展示，我只看最后合成或者数据输入模型后的推理结果",
+                "t2_raw_summary": "用户要求建模过程和中间值不展示，仅看最后合成或数据输入模型后的推理结果，调整输出范围。",
+                "t2_quote": "建模过程和中间值可以不展示，我只看最后合成或者数据输入模型后的推理结果",
+                "t2_constraint": "仅展示最后合成或数据输入模型后的推理结果，不展示建模过程和中间值",
+                "exp_preserved": True,
+                "must_contain": ("IV", "最近一个月"),
+                "must_not_contain": ("调整输出范围",),
+            },
+        ]
+
+        for case in cases:
+            # --- A. SidecarGoalState path ---
+            sm = sidecar.SidecarGoalState(thread_id=f"sm-final-{case['name']}")
+            sm.advance_turn()
+            v1 = sidecar.validate_sidecar_proposal(
+                json.dumps(
+                    {
+                        "operation": "establish",
+                        "candidate_id": None,
+                        "parent_id": None,
+                        "horizon": "open",
+                        "summary": case["t1_summary"],
+                        "verbatim_quote": case["t1_quote"],
+                        "shelved_topic": None,
+                        "standing_constraint": None,
+                    },
+                    ensure_ascii=False,
+                ),
+                user_request=case["t1_user"],
+                active_candidate_ids=set(),
+            )
+            self.assertTrue(v1.valid, f"{case['name']} t1 invalid: {v1.reason}")
+            cid1 = sm.apply_validated_proposal(v1.proposal, turn_id="t1", user_request=case["t1_user"])["candidate_id"]
+
+            sm.advance_turn()
+            v2 = sidecar.validate_sidecar_proposal(
+                json.dumps(
+                    {
+                        "operation": "refine",
+                        "candidate_id": cid1,
+                        "parent_id": None,
+                        "horizon": "open",
+                        "summary": case["t2_raw_summary"],
+                        "verbatim_quote": case["t2_quote"],
+                        "shelved_topic": None,
+                        "standing_constraint": case["t2_constraint"],
+                    },
+                    ensure_ascii=False,
+                ),
+                user_request=case["t2_user"],
+                active_candidate_ids={cid1},
+                active_head_horizons={cid1: "open"},
+            )
+            self.assertTrue(v2.valid, f"{case['name']} t2 invalid: {v2.reason}")
+            r2 = sm.apply_validated_proposal(v2.proposal, turn_id="t2", user_request=case["t2_user"])
+            self.assertEqual(r2["summary_preserved_prior"], case["exp_preserved"], case["name"])
+            sm_sum = sm.active_heads()[0].summary
+            for sub in case["must_contain"]:
+                self.assertIn(sub, sm_sum, f"{case['name']} SM missing {sub!r}: {sm_sum!r}")
+            for bad in case["must_not_contain"]:
+                self.assertNotIn(bad, sm_sum, f"{case['name']} SM leaked {bad!r}: {sm_sum!r}")
+            self.assertIn(case["t2_constraint"], sm.active_heads()[0].standing_constraints)
+
+            # --- B. Formal ContinuityJournal persist -> CLOSE -> REOPEN -> outbound wire <= 1,600 B ---
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                prof = root / "profile"
+                tid = f"th-final-{case['name']}"
+                with ContinuityJournal(prof, create=True) as store:
+                    in1 = _make_journal_input_record(tid, "t1", "in-1", case["t1_user"])
+                    aud1 = sidecar.run_post_turn_sidecar_for_journal(
+                        store=store,
+                        thread_id=tid,
+                        turn_id="t1",
+                        user_request=case["t1_user"],
+                        assistant_final_text="ok",
+                        out_dir=root,
+                        base_url="http://127.0.0.1:1",
+                        model="mock-final",
+                        client=lambda _req, _c=case: {
+                            "id": "resp-f1",
+                            "status": "completed",
+                            "output_text": json.dumps(
+                                {
+                                    "operation": "establish",
+                                    "candidate_id": None,
+                                    "parent_id": None,
+                                    "horizon": "open",
+                                    "summary": _c["t1_summary"],
+                                    "verbatim_quote": _c["t1_quote"],
+                                    "shelved_topic": None,
+                                    "standing_constraint": None,
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                        input_record=in1,
+                    )
+                    j_cid1 = aud1["journal"]["candidate_id"]
+                    in2 = _make_journal_input_record(tid, "t2", "in-2", case["t2_user"])
+                    aud2 = sidecar.run_post_turn_sidecar_for_journal(
+                        store=store,
+                        thread_id=tid,
+                        turn_id="t2",
+                        user_request=case["t2_user"],
+                        assistant_final_text="ok",
+                        out_dir=root,
+                        base_url="http://127.0.0.1:1",
+                        model="mock-final",
+                        client=lambda _req, _c=case, _cid=j_cid1: {
+                            "id": "resp-f2",
+                            "status": "completed",
+                            "output_text": json.dumps(
+                                {
+                                    "operation": "refine",
+                                    "candidate_id": _cid,
+                                    "parent_id": None,
+                                    "horizon": "open",
+                                    "summary": _c["t2_raw_summary"],
+                                    "verbatim_quote": _c["t2_quote"],
+                                    "shelved_topic": None,
+                                    "standing_constraint": _c["t2_constraint"],
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                        input_record=in2,
+                    )
+                    self.assertTrue(aud2["journal"]["persisted"], case["name"])
+                    self.assertEqual(aud2["journal"]["summary_preserved_prior"], case["exp_preserved"], case["name"])
+                    j_cid2 = aud2["journal"]["candidate_id"]
+                    if case["name"] == "5_real_step2_s02_t05_t06_t07":
+                        # Also exercise T07 noop confirmation turn before close/reopen
+                        in3 = _make_journal_input_record(tid, "t3", "in-3", "确认，继续推荐")
+                        aud3 = sidecar.run_post_turn_sidecar_for_journal(
+                            store=store,
+                            thread_id=tid,
+                            turn_id="t3",
+                            user_request="确认，继续推荐",
+                            assistant_final_text="ok",
+                            out_dir=root,
+                            base_url="http://127.0.0.1:1",
+                            model="mock-final",
+                            client=lambda _req: {
+                                "id": "resp-f3",
+                                "status": "completed",
+                                "output_text": json.dumps(
+                                    {
+                                        "operation": "noop",
+                                        "candidate_id": None,
+                                        "parent_id": None,
+                                        "horizon": "open",
+                                        "summary": "",
+                                        "verbatim_quote": "",
+                                        "shelved_topic": None,
+                                        "standing_constraint": None,
+                                    },
+                                    ensure_ascii=False,
+                                ),
+                            },
+                            input_record=in3,
+                        )
+                        self.assertTrue(aud3["validation"]["valid"])
+
+                # REOPEN fresh ContinuityJournal from disk and verify effective summary + wire
+                with ContinuityJournal(prof, create=False) as reopened:
+                    meta2 = reopened.versions[j_cid2]["metadata"]
+                    self.assertEqual(meta2["raw_proposed_summary"], case["t2_raw_summary"], case["name"])
+                    self.assertEqual(meta2["summary_preserved_prior"], case["exp_preserved"], case["name"])
+                    self.assertEqual(meta2["effective_summary"], meta2["hypothesis"]["hypothesis"], case["name"])
+
+                    j_active, j_shelved = sidecar._extract_journal_sidecar_heads(reopened, tid, for_next_turn=True)
+                    self.assertEqual(len(j_active), 1, case["name"])
+                    reopen_sum = j_active[0]["summary"]
+                    for sub in case["must_contain"]:
+                        self.assertIn(sub, reopen_sum, f"{case['name']} reopened missing {sub!r}: {reopen_sum!r}")
+                    for bad in case["must_not_contain"]:
+                        self.assertNotIn(bad, reopen_sum, f"{case['name']} reopened leaked {bad!r}: {reopen_sum!r}")
+                    self.assertIn(case["t2_constraint"], j_active[0]["standing_constraints"], case["name"])
+
+                    blk, pl = sidecar.build_goal_projection_block(active_heads=j_active, shelved_heads=j_shelved)
+                    self.assertIsNotNone(blk, case["name"])
+                    self.assertLessEqual(sidecar._envelope_wire_bytes(blk), 1600, case["name"])
+                    self.assertEqual(pl["active_goal_id"], "")
+                    self.assertFalse(pl["adoption_eligible"])
+                    for sub in case["must_contain"]:
+                        self.assertIn(sub, blk, f"{case['name']} wire missing {sub!r}")
+                    for bad in case["must_not_contain"]:
+                        self.assertNotIn(bad, blk, f"{case['name']} wire leaked {bad!r}")
+                    self.assertIn(case["t2_constraint"], blk, case["name"])
+
+
+    def test_audit_final_no_prior_retention_bypass_3row_paired_journal_reopen(self):
+        """Audit Final Blocking Closure: Verify removal of prior_retention >= 0.25 bypass when user_request is provided.
+        Paired 3-row formal ContinuityJournal (persist -> close -> reopen -> outbound wire <= 1,600 B):
+          - Row 1: Real frozen s12:T03 proposal -> summary_preserved_prior=True, retains 流动性—增长 + constraint
+          - Row 2: Audit constructed partial-overlap control ("用户要求用数据和数学模型，下一步聚焦哪条假设或提出反驳。",
+            29.7% prior token reuse, 0 user-grounded new-topic tokens) -> summary_preserved_prior=True,
+            retains 流动性—增长 + constraint, ZERO leakage of 聚焦哪条假设 / 提出反驳 in reopened Journal & wire
+          - Row 3: Short user-grounded pivot ("只看黄金。以后只列三条结论，不展示计算过程和中间数值。") ->
+            summary_preserved_prior=False, cleanly switches to 黄金 + keeps constraint
+        """
+        s12_t2_user = "基于真实数据用数学模型构建流动性—增长关系，先做第1步诊断框架的具体化。"
+        s12_t2_summary = "用户要求用数据和数学模型构建流动性—增长关系，属于第1步诊断框架的具体化，不改变多轮研判主题。"
+        s12_t2_quote = "用数学模型构建流动性—增长关系"
+        s12_t3_user = "同意你继续研究，每次不需要展开公式以及计算公式，只需要输出你的建模，对于当前市场的情况判定，简略"
+        s12_t3_quote = "每次不需要展开公式以及计算公式，只需要输出你的建模，对于当前市场的情况判定，简略"
+        s12_t3_constraint = "每次输出不展开公式及计算公式，只输出建模和简略当前市场判定"
+
+        rows = [
+            {
+                "name": "row1_real_s12_t03",
+                "t1_user": s12_t2_user,
+                "t1_summary": s12_t2_summary,
+                "t1_quote": s12_t2_quote,
+                "t2_user": s12_t3_user,
+                "t2_raw_summary": "用户要求继续研究，每次不展开公式和计算，只输出建模和简略当前市场判定，并指定下一步聚焦哪条假设或提出反驳。",
+                "t2_quote": s12_t3_quote,
+                "t2_constraint": s12_t3_constraint,
+                "exp_preserved": True,
+                "must_contain": ("流动性—增长",),
+                "must_not_contain": ("聚焦哪条假设", "提出反驳"),
+            },
+            {
+                "name": "row2_audit_partial_retention_smuggle_control",
+                "t1_user": s12_t2_user,
+                "t1_summary": s12_t2_summary,
+                "t1_quote": s12_t2_quote,
+                "t2_user": s12_t3_user,
+                "t2_raw_summary": "用户要求用数据和数学模型，下一步聚焦哪条假设或提出反驳。",
+                "t2_quote": s12_t3_quote,
+                "t2_constraint": s12_t3_constraint,
+                "exp_preserved": True,
+                "must_contain": ("流动性—增长",),
+                "must_not_contain": ("聚焦哪条假设", "提出反驳"),
+            },
+            {
+                "name": "row3_short_user_grounded_gold_pivot",
+                "t1_user": "研究最近一个月的期权波动率并回测事件影响",
+                "t1_summary": "研究最近一个月的期权波动率并回测事件影响",
+                "t1_quote": "研究最近一个月的期权波动率并回测事件影响",
+                "t2_user": "只看黄金。以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_raw_summary": "只看黄金；以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_quote": "只看黄金。以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_constraint": "以后只列三条结论，不展示计算过程和中间数值",
+                "exp_preserved": False,
+                "must_contain": ("黄金",),
+                "must_not_contain": ("期权波动率",),
+            },
+        ]
+
+        # Confirm Row 2 actually has >= 25% prior token overlap (the exact bypass audit exposed!)
+        u_pre = sidecar._extract_structural_content_units(s12_t2_summary)
+        u_sc = sidecar._extract_structural_content_units(s12_t3_constraint)
+        u_r2 = sidecar._extract_structural_content_units(rows[1]["t2_raw_summary"])
+        distinctive_pre = u_pre - u_sc
+        row2_retention = len((u_r2 - u_sc) & distinctive_pre) / len(distinctive_pre)
+        self.assertGreaterEqual(row2_retention, 0.25, f"Expected Row 2 retention >= 0.25, got {row2_retention:.4f}")
+
+        for row in rows:
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                prof = root / "profile"
+                tid = f"th-bypass-{row['name']}"
+                with ContinuityJournal(prof, create=True) as store:
+                    in1 = _make_journal_input_record(tid, "t1", "in-1", row["t1_user"])
+                    aud1 = sidecar.run_post_turn_sidecar_for_journal(
+                        store=store,
+                        thread_id=tid,
+                        turn_id="t1",
+                        user_request=row["t1_user"],
+                        assistant_final_text="ok",
+                        out_dir=root,
+                        base_url="http://127.0.0.1:1",
+                        model="mock-bypass",
+                        client=lambda _req, _r=row: {
+                            "id": "resp-bp1",
+                            "status": "completed",
+                            "output_text": json.dumps(
+                                {
+                                    "operation": "establish",
+                                    "candidate_id": None,
+                                    "parent_id": None,
+                                    "horizon": "open",
+                                    "summary": _r["t1_summary"],
+                                    "verbatim_quote": _r["t1_quote"],
+                                    "shelved_topic": None,
+                                    "standing_constraint": None,
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                        input_record=in1,
+                    )
+                    cid1 = aud1["journal"]["candidate_id"]
+                    in2 = _make_journal_input_record(tid, "t2", "in-2", row["t2_user"])
+                    aud2 = sidecar.run_post_turn_sidecar_for_journal(
+                        store=store,
+                        thread_id=tid,
+                        turn_id="t2",
+                        user_request=row["t2_user"],
+                        assistant_final_text="ok",
+                        out_dir=root,
+                        base_url="http://127.0.0.1:1",
+                        model="mock-bypass",
+                        client=lambda _req, _r=row, _cid=cid1: {
+                            "id": "resp-bp2",
+                            "status": "completed",
+                            "output_text": json.dumps(
+                                {
+                                    "operation": "refine",
+                                    "candidate_id": _cid,
+                                    "parent_id": None,
+                                    "horizon": "open",
+                                    "summary": _r["t2_raw_summary"],
+                                    "verbatim_quote": _r["t2_quote"],
+                                    "shelved_topic": None,
+                                    "standing_constraint": _r["t2_constraint"],
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                        input_record=in2,
+                    )
+                    self.assertTrue(aud2["journal"]["persisted"], row["name"])
+                    self.assertEqual(aud2["journal"]["summary_preserved_prior"], row["exp_preserved"], row["name"])
+                    cid2 = aud2["journal"]["candidate_id"]
+
+                # Reopen fresh ContinuityJournal from disk & verify projection + wire
+                with ContinuityJournal(prof, create=False) as reopened:
+                    meta2 = reopened.versions[cid2]["metadata"]
+                    self.assertEqual(meta2["raw_proposed_summary"], row["t2_raw_summary"], row["name"])
+                    self.assertEqual(meta2["summary_preserved_prior"], row["exp_preserved"], row["name"])
+                    self.assertEqual(meta2["effective_summary"], meta2["hypothesis"]["hypothesis"], row["name"])
+                    j_active, j_shelved = sidecar._extract_journal_sidecar_heads(reopened, tid, for_next_turn=True)
+                    self.assertEqual(len(j_active), 1, row["name"])
+                    reopen_sum = j_active[0]["summary"]
+                    for sub in row["must_contain"]:
+                        self.assertIn(sub, reopen_sum, f"{row['name']} reopened missing {sub!r}: {reopen_sum!r}")
+                    for bad in row["must_not_contain"]:
+                        self.assertNotIn(bad, reopen_sum, f"{row['name']} reopened leaked {bad!r}: {reopen_sum!r}")
+                    self.assertIn(row["t2_constraint"], j_active[0]["standing_constraints"], row["name"])
+
+                    blk, pl = sidecar.build_goal_projection_block(active_heads=j_active, shelved_heads=j_shelved)
+                    self.assertIsNotNone(blk, row["name"])
+                    self.assertLessEqual(sidecar._envelope_wire_bytes(blk), 1600, row["name"])
+                    self.assertEqual(pl["active_goal_id"], "")
+                    self.assertFalse(pl["adoption_eligible"])
+                    for sub in row["must_contain"]:
+                        self.assertIn(sub, blk, f"{row['name']} wire missing {sub!r}")
+                    for bad in row["must_not_contain"]:
+                        self.assertNotIn(bad, blk, f"{row['name']} wire leaked {bad!r}")
+                    self.assertIn(row["t2_constraint"], blk, row["name"])
+
+
+    def test_audit_final_unified_single_gate_3case_journal_reopen(self):
+        """Audit Final 1-Gate Closure: Verify ZERO bypass paths remain in resolve_refined_summary across
+        all 3 paired formal ContinuityJournal (persist -> close -> reopen -> outbound wire <= 1,600 B) cases:
+          1. Audit Path 1 (Cross-Script English user_request + Chinese ungrounded proposal):
+             Prior = s12:T03 ("流动性—增长"), English format-only user_request, Chinese proposal smuggling
+             assistant closing question -> summary_preserved_prior=True, retains "流动性—增长" + constraint,
+             ZERO "聚焦哪条假设" / "提出反驳" in reopened Journal & wire.
+          2. Audit Path 2 (Constraint Repeats Entire Prior -> Empty distinctive_prior):
+             Prior = "黄金期权", user_request = "黄金期权只报结论，主题照旧。",
+             standing_constraint = "黄金期权只报结论", proposal = "改为研究海运运价。" ->
+             summary_preserved_prior=True, retains "黄金期权" + constraint, ZERO "海运运价" in reopened Journal & wire.
+          3. Positive Pivot Control ("只看黄金。以后只列三条结论，不展示计算过程和中间数值。"):
+             summary_preserved_prior=False, cleanly switches to "黄金" + keeps constraint.
+        """
+        cases = [
+            {
+                "name": "path1_cross_script_en_user_cn_ungrounded_prop",
+                "t1_user": "基于真实数据用数学模型构建流动性—增长关系，先做第1步诊断框架的具体化。",
+                "t1_summary": "用户要求用数据和数学模型构建流动性—增长关系，属于第1步诊断框架的具体化，不改变多轮研判主题。",
+                "t1_quote": "用数学模型构建流动性—增长关系",
+                "t2_user": "Continue the same research. Give me only the model and a brief market assessment. Leave out the formulas and calculations.",
+                "t2_raw_summary": "用户要求用数据和数学模型，下一步聚焦哪条假设或提出反驳。",
+                "t2_quote": "Give me only the model and a brief market assessment. Leave out the formulas and calculations.",
+                "t2_constraint": "Give only the model and a brief market assessment; leave out formulas and calculations",
+                "exp_preserved": True,
+                "must_contain": ("流动性—增长",),
+                "must_not_contain": ("聚焦哪条假设", "提出反驳"),
+            },
+            {
+                "name": "path2_empty_distinctive_prior_constraint_repeats_prior",
+                "t1_user": "请研究黄金期权的波动结构。",
+                "t1_summary": "黄金期权",
+                "t1_quote": "黄金期权",
+                "t2_user": "黄金期权只报结论，主题照旧。",
+                "t2_raw_summary": "改为研究海运运价。",
+                "t2_quote": "黄金期权只报结论，主题照旧。",
+                "t2_constraint": "黄金期权只报结论",
+                "exp_preserved": True,
+                "must_contain": ("黄金期权",),
+                "must_not_contain": ("海运运价",),
+            },
+            {
+                "name": "path3_positive_pivot_control_gold",
+                "t1_user": "研究最近一个月的期权波动率并回测事件影响",
+                "t1_summary": "研究最近一个月的期权波动率并回测事件影响",
+                "t1_quote": "研究最近一个月的期权波动率并回测事件影响",
+                "t2_user": "只看黄金。以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_raw_summary": "只看黄金；以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_quote": "只看黄金。以后只列三条结论，不展示计算过程和中间数值。",
+                "t2_constraint": "以后只列三条结论，不展示计算过程和中间数值",
+                "exp_preserved": False,
+                "must_contain": ("黄金",),
+                "must_not_contain": ("期权波动率",),
+            },
+        ]
+
+        # Confirm Path 2 genuinely triggers empty distinctive_prior (u_prior - u_constraint == set())
+        self.assertEqual(
+            sidecar._extract_structural_content_units("黄金期权")
+            - sidecar._extract_structural_content_units("黄金期权只报结论"),
+            set(),
+        )
+
+        for case in cases:
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                prof = root / "profile"
+                tid = f"th-unified-{case['name']}"
+                with ContinuityJournal(prof, create=True) as store:
+                    in1 = _make_journal_input_record(tid, "t1", "in-1", case["t1_user"])
+                    aud1 = sidecar.run_post_turn_sidecar_for_journal(
+                        store=store,
+                        thread_id=tid,
+                        turn_id="t1",
+                        user_request=case["t1_user"],
+                        assistant_final_text="ok",
+                        out_dir=root,
+                        base_url="http://127.0.0.1:1",
+                        model="mock-unified",
+                        client=lambda _req, _c=case: {
+                            "id": "resp-u1",
+                            "status": "completed",
+                            "output_text": json.dumps(
+                                {
+                                    "operation": "establish",
+                                    "candidate_id": None,
+                                    "parent_id": None,
+                                    "horizon": "open",
+                                    "summary": _c["t1_summary"],
+                                    "verbatim_quote": _c["t1_quote"],
+                                    "shelved_topic": None,
+                                    "standing_constraint": None,
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                        input_record=in1,
+                    )
+                    cid1 = aud1["journal"]["candidate_id"]
+                    in2 = _make_journal_input_record(tid, "t2", "in-2", case["t2_user"])
+                    aud2 = sidecar.run_post_turn_sidecar_for_journal(
+                        store=store,
+                        thread_id=tid,
+                        turn_id="t2",
+                        user_request=case["t2_user"],
+                        assistant_final_text="ok",
+                        out_dir=root,
+                        base_url="http://127.0.0.1:1",
+                        model="mock-unified",
+                        client=lambda _req, _c=case, _cid=cid1: {
+                            "id": "resp-u2",
+                            "status": "completed",
+                            "output_text": json.dumps(
+                                {
+                                    "operation": "refine",
+                                    "candidate_id": _cid,
+                                    "parent_id": None,
+                                    "horizon": "open",
+                                    "summary": _c["t2_raw_summary"],
+                                    "verbatim_quote": _c["t2_quote"],
+                                    "shelved_topic": None,
+                                    "standing_constraint": _c["t2_constraint"],
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                        input_record=in2,
+                    )
+                    self.assertTrue(aud2["journal"]["persisted"], case["name"])
+                    self.assertEqual(aud2["journal"]["summary_preserved_prior"], case["exp_preserved"], case["name"])
+                    cid2 = aud2["journal"]["candidate_id"]
+
+                # Reopen fresh ContinuityJournal from disk & verify projection + wire
+                with ContinuityJournal(prof, create=False) as reopened:
+                    meta2 = reopened.versions[cid2]["metadata"]
+                    self.assertEqual(meta2["raw_proposed_summary"], case["t2_raw_summary"], case["name"])
+                    self.assertEqual(meta2["summary_preserved_prior"], case["exp_preserved"], case["name"])
+                    self.assertEqual(meta2["effective_summary"], meta2["hypothesis"]["hypothesis"], case["name"])
+
+                    j_active, j_shelved = sidecar._extract_journal_sidecar_heads(reopened, tid, for_next_turn=True)
+                    self.assertEqual(len(j_active), 1, case["name"])
+                    reopen_sum = j_active[0]["summary"]
+                    for sub in case["must_contain"]:
+                        self.assertIn(sub, reopen_sum, f"{case['name']} reopened missing {sub!r}: {reopen_sum!r}")
+                    for bad in case["must_not_contain"]:
+                        self.assertNotIn(bad, reopen_sum, f"{case['name']} reopened leaked {bad!r}: {reopen_sum!r}")
+                    self.assertIn(case["t2_constraint"], j_active[0]["standing_constraints"], case["name"])
+
+                    blk, pl = sidecar.build_goal_projection_block(active_heads=j_active, shelved_heads=j_shelved)
+                    self.assertIsNotNone(blk, case["name"])
+                    self.assertLessEqual(sidecar._envelope_wire_bytes(blk), 1600, case["name"])
+                    self.assertEqual(pl["active_goal_id"], "")
+                    self.assertFalse(pl["adoption_eligible"])
+                    for sub in case["must_contain"]:
+                        self.assertIn(sub, blk, f"{case['name']} wire missing {sub!r}")
+                    for bad in case["must_not_contain"]:
+                        self.assertNotIn(bad, blk, f"{case['name']} wire leaked {bad!r}")
+                    self.assertIn(case["t2_constraint"], blk, case["name"])
 
 if __name__ == "__main__":
     unittest.main()

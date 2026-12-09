@@ -838,7 +838,7 @@ def replay_corpus(
             prop = validation.proposal
             if prop["operation"] != "noop" and prop["verbatim_quote"] not in user_prompt:
                 admitted_fabricated = True
-            applied_result = state.apply_validated_proposal(prop, turn_id=turn_id)
+            applied_result = state.apply_validated_proposal(prop, turn_id=turn_id, user_request=user_prompt)
             if prop["operation"] in ("shelve", "refine") and (prop.get("shelved_topic") or "").strip():
                 st = prop["shelved_topic"].strip()
                 shelved_keywords_by_session[sid].append(st)
@@ -1188,6 +1188,20 @@ def score_gate2(
         and (p95_lat <= GATE2_THRESHOLDS["e_p95_latency_s_max"])
     )
 
+    delayed_same_intent_turns = [
+        f"{item['session_id']}:T{int(item['turn_index']):02d}->T{int(item['next_turn_index']):02d}"
+        for item in dx_breakdown
+        if (not item.get("same_turn_hit"))
+        and item.get("next_turn_same_intent_hit")
+        and item.get("next_turn_index") is not None
+    ]
+    delayed_delta = dx_next_turn_same_intent_hits - dx_same_turn_hits
+    delayed_detail = f" (+{delayed_delta} {', '.join(delayed_same_intent_turns)})" if delayed_same_intent_turns else ""
+    dx_delayed_scoring_note = (
+        f"{dx_same_turn_hits}/{dx_total} exact same-turn; "
+        f"{dx_next_turn_same_intent_hits}/{dx_total} rule-scored delayed same-intent{delayed_detail}; "
+        f"{dx_next_turn_any_action_hits}/{dx_total} legacy raw next-turn any-action"
+    )
     return {
         "schema": "uaea.stage2_gate2_replay_report.v2",
         "execution_mode": execution_mode,
@@ -1212,7 +1226,7 @@ def score_gate2(
                 "dx_next_turn_same_intent_recall": round(dx_next_turn_same_intent_recall, 4),
                 "dx_next_turn_same_intent_rule_scored_hits": dx_next_turn_same_intent_hits,
                 "dx_next_turn_same_intent_rule_scored_recall": round(dx_next_turn_same_intent_recall, 4),
-                "dx_delayed_scoring_note": "22/28 exact same-turn; 23/28 rule-scored delayed same-intent (+1 s12:T04->T05); 27/28 legacy raw next-turn any-action",
+                "dx_delayed_scoring_note": dx_delayed_scoring_note,
                 "dx_next_turn_any_action_hits": dx_next_turn_any_action_hits,
                 "dx_next_turn_any_action_recall": round(dx_next_turn_any_action_recall, 4),
                 "DX_hits_le1": dx_next_turn_same_intent_hits,
