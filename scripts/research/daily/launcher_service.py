@@ -136,7 +136,8 @@ class Service:
         if not all(type(p) is int and 1 <= p <= 65535 for p in self.ports):
             raise ValueError("服务端口配置不完整")
         self.launch = self.root / "launch"
-        self.start_lock = self.launch / ".daily-launcher-service.lock"
+        self.runtime_logs = self.root / "runs" / "launcher-logs"
+        self.start_lock = self.runtime_logs / ".daily-launcher-service.lock"
 
     def status(self):
         workers = controllers(self.proc, self.records, self.controller)
@@ -149,7 +150,8 @@ class Service:
         if not runs:
             if sockets[self.port] or lock_held(self.launch / "service.lock"):
                 return result("blocked", "端口或服务锁已占用，无法确认属于当前 Guard")
-            if startup_pending(self.start_lock):
+            # A launcher started before the path change can still own the old lock.
+            if startup_pending(self.start_lock) or startup_pending(self.launch / self.start_lock.name):
                 return result("starting", "受保护启动器正在运行，等待 Guard")
             return result("stopped", "服务已停止，无活动 Guard")
         run, = runs
@@ -191,12 +193,13 @@ class Service:
         # runs Windows Guard. Browsing/closing PowerShell does not own this process.
         if not (self.bundle / "start.sh").is_file():
             return result("blocked", "找不到已安装的受保护模型启动入口")
+        self.runtime_logs.mkdir(parents=True, exist_ok=True)
         with self.start_lock.open("a+b") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return result("blocked", "已有启动请求，等待 Guard")
-            with tempfile.NamedTemporaryFile(dir=self.launch, prefix="daily-launcher-", suffix=".log", delete=False) as log:
+            with tempfile.NamedTemporaryFile(dir=self.runtime_logs, prefix="daily-launcher-", suffix=".log", delete=False) as log:
                 subprocess.Popen(["bash", "-c", 'bash "$1"; exit $?', "uaea-launch", str(self.bundle / "start.sh")],
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
                                  pass_fds=(lock.fileno(),))

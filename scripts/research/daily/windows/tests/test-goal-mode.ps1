@@ -57,6 +57,45 @@ if __name__ == "__main__":
     Check ($LASTEXITCODE -eq 0 -and ((($result -replace '^DRY_RUN_CMD: ','') | ConvertFrom-Json) -join '|').EndsWith('|--profile|example|--goal-projection-mode|off|--goal-sidecar-thinking')) 'shell accepts off and explicit thinking independently'
     $result=wsl.exe @distArgs --exec bash "$linux/start_runtime.sh" 'example' --goal-projection-mode typo
     Check ($LASTEXITCODE -eq 2 -and @(Get-Content (Join-Path $dir 'calls.jsonl')).Count -eq 6) 'invalid mode rejected before pilot execution'
+    # Exercise the real menu's common launch gate, including the target name
+    # returned by the branch flow. The Guard, catalog and final dispatch are fixtures.
+    function Get-MenuModelState { @{state='ready'} }
+    function Get-SessionList { @{sessions=@(@{name=$script:selectedName;hidden=$false})} }
+    function Read-SessionMenu { $script:menuKeys.Dequeue() }
+    function Read-MenuKey { $script:choiceKeys.Dequeue() }
+    function Read-NewName { $script:targetName }
+    function Confirm-ServiceReady { $true }
+    function Show-ExitOptions { 'Exit' }
+    function Invoke-UaeaJson($Tool,$CommandArgs) {
+        if ($Tool -ne 'session_manager') { throw 'unexpected service access' }
+        switch ($CommandArgs[0]) {
+            'new' { @{profile_identity='new-id'} }
+            'resume-plan' { @{mode=$script:plan; profile_identity='resume-id'; source='/fixture/sealed'} }
+            default { throw 'unexpected command' }
+        }
+    }
+    function Invoke-Daily($Name,$Source,$Identity) {
+        $script:sent += "$Name|$Source|$Identity|$script:goalMode"
+    }
+    function Check-Gate($Action,$Selected,$Target,$Plan,$Initial,$Key,$Expected) {
+        $script:selectedName=$Selected; $script:targetName=$Target; $script:plan=$Plan
+        $script:goalMode=$Initial; $script:sent=@()
+        $script:menuKeys=[Collections.Generic.Queue[string]]::new()
+        $script:menuKeys.Enqueue($Action)
+        $script:menuKeys.Enqueue('Escape')
+        $script:choiceKeys=[Collections.Generic.Queue[string]]::new()
+        if ($Key) { $script:choiceKeys.Enqueue($Key) }
+        $screen=(Show-Launcher $false 6>&1 | Out-String -Width 256)
+        Check ($screen.Contains('未启用 --goal-sidecar') -eq [bool]$Key -and $script:choiceKeys.Count -eq 0 -and ($script:sent -join ';') -ceq $Expected) "entry gate $Action $Selected / $Target $Key -> $Expected"
+    }
+    Check-Gate 'N' 'ordinary' 'step2_s04' '' 'baseline' 'D2' 'step2_s04||new-id|shadow_capture'
+    Check-Gate 'Enter' 'STEP2A_s04' '' 'resume' 'baseline' 'NumPad3' 'STEP2A_s04||resume-id|guarded_projection'
+    Check-Gate 'Enter' 'ordinary' 'step2_branch' 'branch' 'baseline' 'B' 'step2_branch|/fixture/sealed|new-id|baseline'
+    Check-Gate 'Enter' 'step2_s04' '' 'resume' 'baseline' 'Escape' ''
+    Check-Gate 'Enter' 'step2_s04' '' 'resume' 'baseline' 'Enter' ''
+    Check-Gate 'Enter' 'daily_step2' '' 'resume' 'baseline' '' 'daily_step2||resume-id|baseline'
+    Check-Gate 'Enter' 'step2_s04' '' 'resume' 'shadow_capture' '' 'step2_s04||resume-id|shadow_capture'
+
 } finally {
     $target=[IO.Path]::GetFullPath($dir)
     if ([IO.Path]::GetDirectoryName($target).TrimEnd('\') -eq $tempRoot.TrimEnd('\') -and [IO.Path]::GetFileName($target) -match '^uaea goal fixture [0-9a-f]{32}$') {

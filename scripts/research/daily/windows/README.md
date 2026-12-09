@@ -39,6 +39,8 @@ uaea
 | 2 | Step 2 OFF · 后台记录 | `--goal-sidecar --goal-projection-mode shadow_capture` |
 | 3 | Step 2 ON · 后台记录并开启受控尾部投影 | `--goal-sidecar --goal-projection-mode guarded_projection` |
 
+当目标会话名以 `step2` 开头（忽略大小写），且仍选着默认 baseline，新建、续接或开分支在进入 Daily 前都会提示。按 **2** 开启 OFF 影子记录，按 **3** 开启 ON；选择在当前启动器窗口内沿用。**B** 仅确认本次按 baseline 进入，**Esc / Enter** 取消进入。
+
 两个 Step 2 档均使用非思考旁路。做对照时请用独立会话，例如 `step2_s01`。正式 `step1a_*` 和带 `.step1a-shadow-lock` 的真实会话锁定 `shadow_capture`。若向这类会话请求 ON，Host 会在终端说明拒绝并继续使用锁定模式，该会话不能计作 ON。启动器保留 Host 原始输出和退出码提示，不会自动换档重试。
 
 ## 继续对话

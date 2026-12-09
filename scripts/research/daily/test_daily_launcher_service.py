@@ -59,6 +59,17 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.svc.status()["state"], "stopped")
         self.assertFalse(self.svc.start_lock.exists())
 
+    def test_existing_legacy_launcher_lock_is_honoured_read_only(self):
+        old = self.svc.launch / ".daily-launcher-service.lock"
+        old.write_bytes(b"old")
+        with old.open("rb") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            self.assertEqual(self.svc.status()["state"], "starting")
+            self.assertEqual(self.svc.start()["state"], "blocked")
+        self.assertEqual(self.svc.status()["state"], "stopped")
+        self.assertEqual(old.read_bytes(), b"old")
+        self.assertFalse(self.svc.runtime_logs.exists())
+
     def test_unknown_or_conflicting_listener_cannot_be_acted_on(self):
         for port in self.svc.ports:
             with self.subTest(port=port), patch.object(api.subprocess, "Popen") as start:
@@ -184,6 +195,9 @@ class ServiceTest(unittest.TestCase):
 
     def test_background_start_holds_lock_and_only_invokes_supplied_bundle(self):
         (self.svc.bundle / "start.sh").write_text('echo "cpu fixture"; sleep .35\n')
+        old_log = self.svc.launch / "daily-launcher-old.log"
+        old_log.write_text("archived")
+        before = set(self.svc.launch.iterdir())
         # Retain a handle to reap the short CPU child in this test process.
         with patch.object(api.subprocess, "Popen", wraps=api.subprocess.Popen) as spawn:
             original = spawn._mock_wraps
@@ -198,7 +212,13 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(self.svc.start()["state"], "blocked")
             self.assertEqual(created[0].wait(timeout=3), 0)
             self.assertEqual(spawn.call_count, 1)
-        self.assertEqual(Path(first["log"]).read_text().strip(), "cpu fixture")
+        log = Path(first["log"])
+        directory = self.root / "runs" / "launcher-logs"
+        self.assertEqual(log.parent, directory)
+        self.assertEqual(set(directory.iterdir()), {log, directory / ".daily-launcher-service.lock"})
+        self.assertEqual(set(self.svc.launch.iterdir()), before)
+        self.assertEqual(old_log.read_text(), "archived")
+        self.assertEqual(log.read_text().strip(), "cpu fixture")
         self.assertEqual(self.svc.status()["state"], "stopped")
 
 

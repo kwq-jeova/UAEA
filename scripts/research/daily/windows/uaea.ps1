@@ -270,6 +270,21 @@ function Confirm-ServiceReady {
     return $false
 }
 
+function Confirm-Step2GoalMode([string]$Name) {
+    if ($Name -inotmatch '^step2' -or $script:goalMode -ne 'baseline') { return $true }
+    Write-Host "会话 $Name 当前使用 baseline，未启用 --goal-sidecar，无法取得旁路记录。" -ForegroundColor Yellow
+    Write-Host '[2] Step 2 OFF（shadow_capture）   [3] Step 2 ON（guarded_projection）'
+    Write-Host '[B] 确认本次仍用 baseline          [Esc / Enter] 取消并返回列表'
+    while ($true) {
+        switch (Read-MenuKey) {
+            { $_ -in @('D2','NumPad2') } { $script:goalMode='shadow_capture'; return $true }
+            { $_ -in @('D3','NumPad3') } { $script:goalMode='guarded_projection'; return $true }
+            'B' { return $true }
+            { $_ -in @('Escape','Enter') } { return $false }
+        }
+    }
+}
+
 function Invoke-Daily([string]$Name, [string]$Source, [string]$Identity) {
     if (!$Identity) { throw '缺少本次选中目录的身份，无法启动。请刷新会话列表。' }
     $argv = @(Get-WslPrefix) + @('bash', "$DailyDir/start_runtime.sh", $Name)
@@ -884,6 +899,10 @@ function Show-Launcher([bool]$Removed) {
                     'V' { Show-Storage $data; Wait-Menu }
                 }
                 if ($launch) {
+                    if (!(Confirm-Step2GoalMode $launch.Name)) {
+                        Set-MenuNotice $view '已取消进入 Daily。'
+                        continue
+                    }
                     Invoke-Daily $launch.Name $launch.Source $launch.Identity
                     Write-Host '已离开 Daily 对话。'
                     if ((Show-ExitOptions) -eq 'Exit') { return }
