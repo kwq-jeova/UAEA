@@ -135,3 +135,77 @@ foreach ($k in @('DownArrow','Enter','DownArrow','Escape')) { $choiceKeys.Enqueu
 Select-LaunchMode
 Select-LaunchMode
 Check ($script:savedChoice -eq 'b1-a' -and $script:LaunchMode -eq 'b1-a' -and $script:goalMode -eq 'guarded_projection') 'arrows confirm cache mode, Escape cancels, Goal choice stays independent'
+
+# CJK display-cell width vs wrap-safety ceiling, Show-Storage & Format-SessionLine alignment.
+Check ((Get-DisplayCellWidth '·') -eq 1 -and (Get-MenuWidthBound '·') -eq 2 -and (Get-DisplayCellWidth '日常') -eq 4 -and (Get-DisplayCellWidth '已移除') -eq 6) 'width helpers distinguish 1-cell punctuation from 2-cell CJK while keeping wrap ceiling'
+$storageOut = (Show-Storage @{sessions=@(
+    @{name='alpha'; bytes=2048; hidden=$false},
+    @{name='beta';  bytes=1024; hidden=$true}
+)} 6>&1 | Out-String -Width 256) -split "\r?\n"
+$alphaLine = $storageOut | Where-Object { $_.Contains('alpha') } | Select-Object -First 1
+$betaLine  = $storageOut | Where-Object { $_.Contains('beta') } | Select-Object -First 1
+$alphaCol = Get-DisplayCellWidth ($alphaLine.Substring(0, $alphaLine.IndexOf('alpha')))
+$betaCol  = Get-DisplayCellWidth ($betaLine.Substring(0, $betaLine.IndexOf('beta')))
+Check ($alphaCol -eq $betaCol) "Show-Storage aligns active and removed session columns ($alphaCol == $betaCol)"
+
+$lineActive = Format-SessionLine @{last_activity=1730000000; turns=5; bytes=2048; active=$true; status='ok'; name='s1'} $false
+$lineIdle   = Format-SessionLine @{last_activity=1730000000; turns=5; bytes=2048; active=$false; status='空'; name='s2'} $false
+$col1 = Get-DisplayCellWidth ($lineActive.Substring(0, $lineActive.IndexOf('s1')))
+$col2 = Get-DisplayCellWidth ($lineIdle.Substring(0, $lineIdle.IndexOf('s2')))
+Check ($col1 -eq $col2) "Format-SessionLine aligns variable-width CJK status cells ($col1 == $col2)"
+
+# Wide-screen footer hints expose direct shortcuts and degrade safely down to 17 cells.
+foreach ($w in @(17,32,49,50,64,80,104)) {
+    $hBase = Get-PickerHint $false $w $false
+    $hUpd  = Get-PickerHint $false $w $true
+    $hRem  = Get-PickerHint $true  $w $false
+    Check ($hBase.Contains('F1') -and (Get-MenuWidthBound $hBase) -le $w -and $hUpd.Contains('F1') -and (Get-MenuWidthBound $hUpd) -le $w -and $hRem.Contains('F1') -and (Get-MenuWidthBound $hRem) -le $w) "footer hints fit $w cells"
+}
+Check ((Get-PickerHint $false 96 $false).Contains('M Goal') -and (Get-PickerHint $false 96 $true).Contains('U 更新')) 'wide footer exposes direct shortcuts and update key'
+
+# Write-MenuSegments respects frame width and preserves contiguous semantic spans.
+$segFrame = @{Top=[Console]::CursorTop; Width=24; Rows=@{}}
+$segOut = (Write-MenuSegments $segFrame 0 @(@{Text='UAEA 日常会话 1/2'; Color='White'}, @{Text='  '; Color=$null}, @{Text='[Goal Step 2 ON]'; Color='Magenta'}) 6>&1 | Out-String)
+Check ($segOut.Contains('UAEA 日常会话 1/2') -and $segFrame.Rows[0].End -le 24) 'Write-MenuSegments clips cleanly within frame width'
+
+# Invalid session name validation does not trigger an extra WSL list refresh.
+Check ((Test-SessionName 'step2_s06') -and !(Test-SessionName ' bad name!') -and !(Test-SessionName '-dash')) 'Test-SessionName validates rules'
+$script:listCalls = 0
+function Get-SessionList { $script:listCalls++; @{sessions=@()} }
+function Get-ModelState { @{state='ready'; detail='ok'} }
+$script:nameAnswers = [Collections.Generic.Queue[string]]::new()
+$script:nameAnswers.Enqueue('!invalid!')
+$script:nameAnswers.Enqueue('')
+function Read-Host { $script:nameAnswers.Dequeue() }
+foreach ($k in @('N','Escape')) { $keys.Enqueue($k) }
+$badNameOut = (Show-Launcher $false 6>&1 | Out-String)
+Check ($script:listCalls -eq 1 -and $badNameOut.Contains('请重新输入或回车取消')) 'invalid N session name re-prompts cleanly without redundant WSL refresh'
+
+# Parallel Get-LauncherSnapshot starts both list & status jobs BEFORE receiving either.
+# Re-dot-source in a clean child scope to test unmocked default Get-SessionList/Get-ModelState.
+$parallelCheck = & {
+    . $Launcher -Distro fixture -DailyDir '/fixture/daily'
+    $script:order = @()
+    function Start-UaeaJson($Tool, $CommandArgs, $RunMode=$script:LaunchMode) {
+        $script:order += "start:$Tool"
+        return @{Tool=$Tool}
+    }
+    function Receive-UaeaJson($Job) {
+        $script:order += "recv:$($Job.Tool)"
+        if ($Job.Tool -eq 'session_manager') { return @{sessions=@(@{name='p1';hidden=$false})} }
+        return @{state='ready'; detail='ok'}
+    }
+    $snap = Get-LauncherSnapshot
+    return (($script:order -join ',') -eq 'start:session_manager,start:launcher_service,recv:session_manager,recv:launcher_service') -and ($snap.Data.sessions.Count -eq 1) -and ($snap.Service.state -eq 'ready')
+}
+Check $parallelCheck 'Get-LauncherSnapshot launches session list and service status in parallel'
+
+# Full error inspection key E displays untruncated backend notice.
+$script:listCalls = 0
+$longErr = 'BACKEND_LONG_ERROR_' + ('X' * 140) + '_TAIL_MARKER'
+function Get-SessionList { $script:listCalls++; throw $longErr }
+function Get-ModelState { @{state='ready'; detail='ok'} }
+function Read-MenuKey { 'Enter' }
+foreach ($k in @('E','Escape')) { $keys.Enqueue($k) }
+$errOut = (Show-Launcher $false 6>&1 | Out-String -Width 400)
+Check ($errOut.Contains('完整状态 / 错误信息') -and $errOut.Contains('TAIL_MARKER') -and $script:listCalls -eq 1) 'key E opens full untruncated error view without extra WSL refresh'

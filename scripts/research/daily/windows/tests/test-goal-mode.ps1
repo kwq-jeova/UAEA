@@ -52,7 +52,7 @@ if __name__ == "__main__":
     $script:nextKey='D3'; Select-GoalMode
     Write-Fixture 'reject' ''
     $shown=(Invoke-Daily 'step1a_example' '' 'test-id' 6>&1 | Out-String -Width 256)
-    Check ($shown.Contains('Host fixture: step1a shadow lock rejected guarded_projection') -and $shown.Contains('退出码 7') -and $shown.Contains('step2_s01') -and @(Get-Content (Join-Path $dir 'calls.jsonl')).Count -eq 6) 'Host refusal and hint survive, one launch only'
+    Check ($shown.Contains('启动 Daily | 目标会话: step1a_example | Goal: Step 2 ON') -and $shown.Contains('Host fixture: step1a shadow lock rejected guarded_projection') -and $shown.Contains('退出码 7') -and $shown.Contains('step2_s01') -and @(Get-Content (Join-Path $dir 'calls.jsonl')).Count -eq 6) 'Host refusal, pre-launch banner and hint survive, one launch only'
     $result=wsl.exe @distArgs --exec bash "$linux/start_runtime.sh" 'example' --dry-run --goal-sidecar-thinking --goal-projection-mode off
     Check ($LASTEXITCODE -eq 0 -and ((($result -replace '^DRY_RUN_CMD: ','') | ConvertFrom-Json) -join '|').EndsWith('|--profile|example|--goal-projection-mode|off|--goal-sidecar-thinking')) 'shell accepts off and explicit thinking independently'
     $result=wsl.exe @distArgs --exec bash "$linux/start_runtime.sh" 'example' --goal-projection-mode typo
@@ -64,12 +64,12 @@ if __name__ == "__main__":
     function Read-SessionMenu { $script:menuKeys.Dequeue() }
     function Read-MenuKey { $script:choiceKeys.Dequeue() }
     function Read-NewName { $script:targetName }
-    function Confirm-ServiceReady { $true }
+    function Confirm-ServiceReady { $script:serviceChecks++; $true }
     function Show-ExitOptions { 'Exit' }
     function Invoke-UaeaJson($Tool,$CommandArgs) {
         if ($Tool -ne 'session_manager') { throw 'unexpected service access' }
         switch ($CommandArgs[0]) {
-            'new' { @{profile_identity='new-id'} }
+            'new' { $script:newCalls++; @{profile_identity='new-id'} }
             'resume-plan' { @{mode=$script:plan; profile_identity='resume-id'; source='/fixture/sealed'} }
             default { throw 'unexpected command' }
         }
@@ -77,24 +77,26 @@ if __name__ == "__main__":
     function Invoke-Daily($Name,$Source,$Identity) {
         $script:sent += "$Name|$Source|$Identity|$script:goalMode"
     }
-    function Check-Gate($Action,$Selected,$Target,$Plan,$Initial,$Key,$Expected) {
+    function Check-Gate($Action,$Selected,$Target,$Plan,$Initial,$Key,$Expected,$ExpectedNew=0,$ExpectedReady=1) {
         $script:selectedName=$Selected; $script:targetName=$Target; $script:plan=$Plan
-        $script:goalMode=$Initial; $script:sent=@()
+        $script:goalMode=$Initial; $script:sent=@(); $script:newCalls=0; $script:serviceChecks=0
         $script:menuKeys=[Collections.Generic.Queue[string]]::new()
         $script:menuKeys.Enqueue($Action)
         $script:menuKeys.Enqueue('Escape')
         $script:choiceKeys=[Collections.Generic.Queue[string]]::new()
         if ($Key) { $script:choiceKeys.Enqueue($Key) }
         $screen=(Show-Launcher $false 6>&1 | Out-String -Width 256)
-        Check ($screen.Contains('未启用 --goal-sidecar') -eq [bool]$Key -and $script:choiceKeys.Count -eq 0 -and ($script:sent -join ';') -ceq $Expected) "entry gate $Action $Selected / $Target $Key -> $Expected"
+        Check ($screen.Contains('未启用 --goal-sidecar') -eq [bool]$Key -and $script:choiceKeys.Count -eq 0 -and ($script:sent -join ';') -ceq $Expected -and $script:newCalls -eq $ExpectedNew -and $script:serviceChecks -eq $ExpectedReady) "entry gate $Action $Selected / $Target $Key -> $Expected (new=$script:newCalls ready=$script:serviceChecks)"
     }
-    Check-Gate 'N' 'ordinary' 'step2_s04' '' 'baseline' 'D2' 'step2_s04||new-id|shadow_capture'
-    Check-Gate 'Enter' 'STEP2A_s04' '' 'resume' 'baseline' 'NumPad3' 'STEP2A_s04||resume-id|guarded_projection'
-    Check-Gate 'Enter' 'ordinary' 'step2_branch' 'branch' 'baseline' 'B' 'step2_branch|/fixture/sealed|new-id|baseline'
-    Check-Gate 'Enter' 'step2_s04' '' 'resume' 'baseline' 'Escape' ''
-    Check-Gate 'Enter' 'step2_s04' '' 'resume' 'baseline' 'Enter' ''
-    Check-Gate 'Enter' 'daily_step2' '' 'resume' 'baseline' '' 'daily_step2||resume-id|baseline'
-    Check-Gate 'Enter' 'step2_s04' '' 'resume' 'shadow_capture' '' 'step2_s04||resume-id|shadow_capture'
+    Check-Gate 'N' 'ordinary' 'step2_s04' '' 'baseline' 'D2' 'step2_s04||new-id|shadow_capture' 1 1
+    Check-Gate 'N' 'ordinary' 'step2_cancel' '' 'baseline' 'Escape' '' 0 0
+    Check-Gate 'Enter' 'STEP2A_s04' '' 'resume' 'baseline' 'NumPad3' 'STEP2A_s04||resume-id|guarded_projection' 0 1
+    Check-Gate 'Enter' 'ordinary' 'step2_branch' 'branch' 'baseline' 'B' 'step2_branch|/fixture/sealed|new-id|baseline' 1 1
+    Check-Gate 'Enter' 'ordinary' 'step2_branch_cancel' 'branch' 'baseline' 'Escape' '' 0 0
+    Check-Gate 'Enter' 'step2_s04' '' 'resume' 'baseline' 'Escape' '' 0 0
+    Check-Gate 'Enter' 'step2_s04' '' 'resume' 'baseline' 'Enter' '' 0 0
+    Check-Gate 'Enter' 'daily_step2' '' 'resume' 'baseline' '' 'daily_step2||resume-id|baseline' 0 1
+    Check-Gate 'Enter' 'step2_s04' '' 'resume' 'shadow_capture' '' 'step2_s04||resume-id|shadow_capture' 0 1
 
 } finally {
     $target=[IO.Path]::GetFullPath($dir)
