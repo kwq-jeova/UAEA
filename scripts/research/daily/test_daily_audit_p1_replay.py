@@ -619,7 +619,8 @@ class Group2CompactionAndLifecycleReplayTests(unittest.TestCase):
             self.assertEqual(store.candidate_meta[cid_aged]["horizon_source"], "explicit_open")
             self.assertEqual(store.candidate_meta[cid_legacy]["horizon_source"], "default_legacy_open")
 
-            # Advance 4 turns -> cid_turn is expired_turn, cid_aged & cid_legacy are unconfirmed_aged
+            # Advance 4 turns -> cid_turn is expired_turn; under Guardrail 2 open_survives_compaction_and_noop_v2,
+            # explicit_open and default_legacy_open stay active_candidate (all 3 horizon_source values verified).
             for idx in range(4):
                 _append_turn(store, "thr-snap", f"t-{idx+2}", f"in-t-{idx+2}")
 
@@ -627,13 +628,11 @@ class Group2CompactionAndLifecycleReplayTests(unittest.TestCase):
             by_id = {c["candidate_id"]: c for c in pending["pre_compaction_heads"]}
             self.assertEqual(by_id[cid_turn]["status"], "expired_turn")
             self.assertEqual(by_id[cid_turn]["horizon_source"], "explicit_turn")
-            self.assertEqual(by_id[cid_aged]["status"], "unconfirmed_aged")
+            self.assertEqual(by_id[cid_aged]["status"], "active_candidate")
             self.assertEqual(by_id[cid_aged]["horizon_source"], "explicit_open")
-            self.assertEqual(by_id[cid_legacy]["status"], "unconfirmed_aged")
+            self.assertEqual(by_id[cid_legacy]["status"], "active_candidate")
             self.assertEqual(by_id[cid_legacy]["horizon_source"], "default_legacy_open")
-            # None of the expired/aged heads may ever be misclassified as active_candidate!
-            for cid in (cid_turn, cid_aged, cid_legacy):
-                self.assertNotEqual(by_id[cid]["status"], "active_candidate")
+            self.assertNotEqual(by_id[cid_turn]["status"], "active_candidate")
             store.close()
 
     def test_real_3b8c9f94_outbound_request_if_present_extracts_exact_3550_bytes(self):

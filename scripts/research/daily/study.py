@@ -238,7 +238,8 @@ class Capture(daily_host.Original):
        prior_entry_outcome=self.prior_entry_outcome,
        native_fallback=self.out/"app-server-events.jsonl")
    if self.goal_lock_mode=="shadow_capture":
-    if goal_telemetry.get("projection_mode")!="shadow_capture" or goal_telemetry.get("effective_wire_arm")!="off":
+    if (goal_telemetry.get("projection_mode")!="shadow_capture" or goal_telemetry.get("effective_wire_arm")!="off"
+        or goal_telemetry.get("sidecar_effective_wire_arm","off")!="off"):
      raise StopRequested("STEP1A_SHADOW_LOCK_VIOLATION")
     goal_telemetry["step1a_shadow_locked"]=True
    _sc_on=bool(getattr(self,"goal_sidecar_enabled",False))
@@ -382,6 +383,7 @@ class Capture(daily_host.Original):
    txt="\n".join(c.get("text","")for i in q.get("input",[])for c in i.get("content",[])if isinstance(c,dict))
    cur=json.loads(re.findall(r"<external_uaea.current_user_request>(.*?)</external_uaea.current_user_request>",txt,re.S)[-1])
    q["metadata"]={"cpu_input":cur["input_id"],"cpu_text":cur["text"],"phase":self.phase,"attempt":self.count,"mode":CPU_MODE}
+  self.last_goal_exposure=None
   cf3_meta={"schema":"uaea.cf3_projection.v1","applied":False,"reason":"compact_request" if compact else "disabled"}
   if not compact:
    compact_wire_tool_receipts(q)
@@ -391,28 +393,58 @@ class Capture(daily_host.Original):
     _surviving_host={k:v for k,v in host.items() if k not in recovery_omitted_keys}
     _host_ext_indices={_i for _i,_it in enumerate(q.get("input",[])) if id(_it) in host_injected_external_obj_ids}
     _goal_proj_payload=None
-    _lifecycle_wire_arm=(goal_telemetry or {}).get("effective_wire_arm","off")
+    _lifecycle_wire_arm=(goal_telemetry or {}).get("sidecar_effective_wire_arm",(goal_telemetry or {}).get("effective_wire_arm","off"))
     _approved_active_ids={
         h["candidate_id"] for h in ((goal_telemetry or {}).get("projected_heads") or [])
         if isinstance(h,dict) and isinstance(h.get("candidate_id"),str)
     }
-    if (getattr(self,"goal_sidecar_enabled",False)
+    _approved_shelved_ids={
+        h["candidate_id"] for h in ((goal_telemetry or {}).get("projected_shelved_heads") or [])
+        if isinstance(h,dict) and isinstance(h.get("candidate_id"),str)
+    }
+    _approved_constraint_ids={c for c in ((goal_telemetry or {}).get("projected_session_constraint_ids") or []) if isinstance(c,str)}
+    # Stage (a): 3-term mechanical exposure condition on the canonical pre-Goal base request
+    # (operational exposure condition, NOT proof of a memory deficit).
+    _pre_goal_input_bytes=len(json.dumps(q.get("input") or [],ensure_ascii=False,separators=(",",":")).encode("utf-8"))
+    _gctot=int((goal_telemetry or {}).get("compactions_total") or 0)
+    _gmax_age=int((goal_telemetry or {}).get("max_eligible_item_age_turns") or 0)
+    _exp_reasons=[]
+    if _gctot>=1:_exp_reasons.append("compactions_total>=1")
+    if _gmax_age>=2:_exp_reasons.append("max_eligible_item_age_turns>=2")
+    if _pre_goal_input_bytes>=100_000:_exp_reasons.append("pre_goal_input_bytes>=100000")
+    _lifecycle_ok=bool(getattr(self,"goal_sidecar_enabled",False)
         and self.goal_policy is not None
         and self.goal_store is not None
         and self.goal_policy.mode=="guarded_projection"
         and self.goal_lock_mode!="shadow_capture"
         and _lifecycle_wire_arm=="on"
-        and bool(_approved_active_ids)):
-     _goal_proj_payload=daily_goal_sidecar.build_goal_projection_from_journal(
+        and bool(_approved_active_ids or _approved_shelved_ids or _approved_constraint_ids))
+    goal_exposure={"exposure_condition":bool(_exp_reasons),"exposure_gate_triggered":bool(_lifecycle_ok and _exp_reasons),
+        "exposure_gate_reasons":list(_exp_reasons) if _lifecycle_ok else ["lifecycle_not_projectable"],
+        "pre_goal_input_bytes":_pre_goal_input_bytes,"compactions_total":_gctot,
+        "max_eligible_item_age_turns":_gmax_age,"lifecycle_wire_arm":_lifecycle_wire_arm,"attempt":self.count}
+    if _lifecycle_ok and not _exp_reasons:
+     goal_exposure["exposure_gate_reasons"]=["suppressed_zero_exposure"]
+    goal_pre_budget=None
+    if _lifecycle_ok and _exp_reasons:
+     _gstate=daily_goal_sidecar.extract_journal_goal_state(
          self.goal_store,runtime_ctx["thread_id"],
-         max_bytes=daily_goal_sidecar.GOAL_PROJECTION_MAX_BYTES,
          current_turn=(goal_telemetry or {}).get("turn_index"),
          current_compactions=(goal_telemetry or {}).get("compactions_total"),
          for_next_turn=False,
          allowed_active_candidate_ids=_approved_active_ids,
+         allowed_shelved_candidate_ids=_approved_shelved_ids,
+         allowed_constraint_ids=_approved_constraint_ids,
          native_fallback=self.out/"app-server-events.jsonl",
-         verify_sources=True,
-         require_active=True)
+         verify_sources=True)
+     # Stage (b): pre-budget candidates (whole items; budget applied once inside CF3).
+     goal_pre_budget={"active_ids":[h["candidate_id"] for h in _gstate["active_heads"]],
+         "shelved_ids":[h["candidate_id"] for h in _gstate["shelved_heads"]],
+         "constraint_ids":[c["constraint_id"] for c in _gstate["session_standing_constraints"]]}
+     if _gstate["active_heads"] or _gstate["shelved_heads"] or _gstate["session_standing_constraints"]:
+      _goal_proj_payload={"active_heads":_gstate["active_heads"],"shelved_heads":_gstate["shelved_heads"],
+          "session_standing_constraints":[{"constraint_id":c["constraint_id"],"text":c["text"]} for c in _gstate["session_standing_constraints"]]}
+    self.last_goal_exposure=(goal_exposure,goal_pre_budget,_approved_active_ids,_approved_shelved_ids,_approved_constraint_ids)
     q,cf3_meta=daily_cf3_projection.project_request_cf3(
         q,host_blocks=_surviving_host,session_skill_root=_sess_skills,active_skills_sources=_active_skills,
         native_index=getattr(self,"_native_context",None),
@@ -444,12 +476,57 @@ class Capture(daily_host.Original):
   _wire_goal_bytes=int(outbound_goal_audit["projected_goal_bytes"])
   if int(outbound_goal_audit["developer_goal_projection_bytes"])>0:
    raise StopRequested("WIRE_CONDITION_INVALID_FINAL:DEVELOPER_GOAL_PROJECTION_FORBIDDEN")
-  if goal_telemetry is not None and goal_telemetry.get("effective_wire_arm")!="on" and _wire_goal_blocks>0:
+  _expected_wire_arm=(goal_telemetry.get("sidecar_effective_wire_arm",goal_telemetry.get("effective_wire_arm"))
+      if (goal_telemetry is not None and getattr(self,"goal_sidecar_enabled",False))
+      else (goal_telemetry.get("effective_wire_arm") if goal_telemetry is not None else None))
+  if goal_telemetry is not None and _expected_wire_arm!="on" and _wire_goal_blocks>0:
    raise StopRequested("WIRE_CONDITION_INVALID_FINAL:GOAL_PROJECTION_LEAK_ON_OFF_ARM")
+  _gexp=getattr(self,"last_goal_exposure",None) if not compact else None
   if goal_telemetry is not None and getattr(self,"goal_sidecar_enabled",False):
+   _exp_triggered=bool(not compact and _gexp is not None and _gexp[0].get("exposure_gate_triggered") is True)
+   if (not _exp_triggered) and (_wire_goal_blocks>0 or _wire_goal_bytes>0):
+    raise StopRequested("WIRE_CONDITION_INVALID_FINAL:GOAL_PROJECTION_LEAK_WHEN_EXPOSURE_GATE_FALSE")
+   if _wire_goal_blocks>0 and (
+       outbound_goal_audit.get("parse_errors")
+       or int(outbound_goal_audit.get("unidentified_active_count") or 0)>0
+       or int(outbound_goal_audit.get("unidentified_shelved_count") or 0)>0
+       or int(outbound_goal_audit.get("unidentified_constraint_count") or 0)>0
+   ):
+    raise StopRequested("WIRE_CONDITION_INVALID_FINAL:UNIDENTIFIED_OR_MALFORMED_GOAL_PROJECTION_ITEM")
    _approved_check={h["candidate_id"] for h in (goal_telemetry.get("projected_heads") or []) if isinstance(h,dict) and isinstance(h.get("candidate_id"),str)}
    if not set(outbound_goal_audit["projected_active_candidate_ids"]).issubset(_approved_check):
     raise StopRequested("WIRE_CONDITION_INVALID_FINAL:UNAPPROVED_GOAL_CANDIDATE_ON_WIRE")
+   _approved_shelved_check={h["candidate_id"] for h in (goal_telemetry.get("projected_shelved_heads") or []) if isinstance(h,dict) and isinstance(h.get("candidate_id"),str)}
+   if not set(outbound_goal_audit["projected_shelved_candidate_ids"]).issubset(_approved_shelved_check):
+    raise StopRequested("WIRE_CONDITION_INVALID_FINAL:UNAPPROVED_SHELVED_GOAL_ON_WIRE")
+   _approved_constraint_check={c for c in (goal_telemetry.get("projected_session_constraint_ids") or []) if isinstance(c,str)}
+   if not set(outbound_goal_audit.get("projected_constraint_ids") or []).issubset(_approved_constraint_check):
+    raise StopRequested("WIRE_CONDITION_INVALID_FINAL:UNAPPROVED_SESSION_CONSTRAINT_ON_WIRE")
+  if goal_telemetry is not None and getattr(self,"goal_sidecar_enabled",False):
+   if _gexp is None:
+    _pre_compact_bytes=len(json.dumps(q.get("input") or [],ensure_ascii=False,separators=(",",":")).encode("utf-8"))
+    _gexp=({"exposure_condition":False,"exposure_gate_triggered":False,
+            "exposure_gate_reasons":["native_compaction_request" if compact else "cf3_disabled"],
+            "pre_goal_input_bytes":_pre_compact_bytes,"compactions_total":int(goal_telemetry.get("compactions_total") or 0),
+            "max_eligible_item_age_turns":int(goal_telemetry.get("max_eligible_item_age_turns") or 0),
+            "lifecycle_wire_arm":goal_telemetry.get("sidecar_effective_wire_arm","off"),"attempt":self.count},None,set(),set(),set())
+   _g_items=[q["input"][_i] for _i in (outbound_goal_audit.get("host_goal_item_indices") or []) if 0<=_i<len(q.get("input",[]))]
+   _g_receipt=(cf3_meta or {}).get("goal_projection_receipt") or {}
+   _stage_c={"effective_wire_arm":"on" if _wire_goal_blocks>0 else "off","projected_goal_bytes":_wire_goal_bytes,
+       "goal_projection_block_count":_wire_goal_blocks,
+       "projected_goal_block_sha256":(hashlib.sha256(json.dumps(_g_items,ensure_ascii=False).encode("utf-8")).hexdigest() if _g_items else None),
+       "projected_active_ids":list(outbound_goal_audit["projected_active_candidate_ids"]),
+       "projected_shelved_ids":list(outbound_goal_audit["projected_shelved_candidate_ids"]),
+       "projected_constraint_ids":list(outbound_goal_audit.get("projected_constraint_ids") or []),
+       "omitted_active_ids":list(_g_receipt.get("omitted_active_ids") or []),
+       "omitted_shelved_ids":list(_g_receipt.get("omitted_shelved_ids") or []),
+       "omitted_constraint_ids":list(_g_receipt.get("omitted_constraint_ids") or []),
+       "omission_reasons":list(_g_receipt.get("omission_reasons") or [])}
+   if _gexp[0].get("exposure_gate_triggered") and _wire_goal_blocks==0 and not _stage_c["omission_reasons"]:
+    _stage_c["omission_reasons"]=[{"id":None,"class":"block","reason":"no_eligible_items_after_extraction"}]
+   _goal_exposure_record={"stage_a_exposure":_gexp[0],"stage_b_pre_budget_candidates":_gexp[1],"stage_c_post_cf3_outbound":_stage_c}
+   proof["goal_exposure_proof"]=_goal_exposure_record
+   append(self.out/"goal-projection-exposure.jsonl",{"attempt":self.count,**_goal_exposure_record})
   proof["pre_final_body_sha256"]=proof.get("body_sha256")
   proof["body_sha256"]=final_goal_check["body_sha256"]
   proof["final_outbound_sha256"]=final_goal_check["body_sha256"]
@@ -766,6 +843,34 @@ def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=No
    if resolved_prior_outcome is None and not fresh and (source/"entry-outcome.json").is_file():
     try:resolved_prior_outcome=json.loads((source/"entry-outcome.json").read_text())
     except (OSError,ValueError):resolved_prior_outcome={"classification":"unknown","advance_allowed":False}
+   # Host-verified same-thread stage_answer resume: compute `host_stage_resume_verified` EXCLUSIVELY
+   # from disk verification of the actual selected sealed checkpoint (entry-outcome.json +
+   # resume-manifest.json + result.json), unconditionally overwriting any caller-supplied flag or
+   # state_recoverable forgery. The flag lives only in memory; entry-outcome.json stays untouched.
+   if isinstance(resolved_prior_outcome,dict):
+    resolved_prior_outcome={k:v for k,v in resolved_prior_outcome.items() if k!="host_stage_resume_verified"}
+    resolved_prior_outcome["host_stage_resume_verified"]=False
+    if (resolved_prior_outcome.get("classification")=="stage_answer"
+        and not fresh
+        and (source/"entry-outcome.json").is_file()
+        and (source/"resume-manifest.json").is_file()):
+     try:
+      _disk_eo=json.loads((source/"entry-outcome.json").read_text())
+      _srm=json.loads((source/"resume-manifest.json").read_text())
+     except (OSError,ValueError):
+      _disk_eo={};_srm={}
+     _orig_turn=original.get("turn") if isinstance(original,dict) else None
+     _eo_turn=_disk_eo.get("turn_id") or _disk_eo.get("turn")
+     _turn_ok=(_eo_turn is None or _orig_turn is None or _eo_turn==_orig_turn)
+     if (isinstance(_disk_eo,dict) and isinstance(_srm,dict)
+         and _disk_eo.get("classification")=="stage_answer"
+         and _disk_eo.get("state_recoverable") is True
+         and resolved_prior_outcome.get("state_recoverable") is True
+         and _srm.get("resume_eligible") is True
+         and _srm.get("stop_reason")=="stage_answer"
+         and _srm.get("thread")==thread and app.thread_id==thread
+         and _turn_ok):
+      resolved_prior_outcome={**resolved_prior_outcome,"host_stage_resume_verified":True}
    active_goal_policy=GOAL_PROJECTION_POLICY
    if active_goal_policy is None and GOAL_PROJECTION_MODE is not None:
     active_goal_policy=GuardedProjectionPolicy(mode=GOAL_PROJECTION_MODE)
@@ -831,7 +936,21 @@ def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=No
     "new_calls":[e["params"]["item"]for e in tail if e.get("method")=="item/completed"and e["params"]["item"].get("type")=="dynamicToolCall"],"provider_requests":app._history_bridge.count,"arm":ARM,"phase":PHASE}
    if delivery.get("reason") in (daily_delivery_check.STAGE,daily_delivery_check.REASON,daily_delivery_check.DEGENERATE,daily_delivery_check.PREAMBLE,daily_delivery_check.OUTAGE):result["reason"]=delivery["reason"]
    if completed:POLICY.evaluate(completed=True)
-   if (completed and GOAL_SIDECAR_ENABLED and active_goal_policy is not None
+   # Independent capture eligibility: completed OR stage_answer with a registered raw user_request
+   # verified directly in this turn's native app-server userMessage event (fail-closed on faults).
+   _stage_user_verified=any(
+       m.get("method")=="item/completed"
+       and (m.get("params") or {}).get("threadId")==thread
+       and (m.get("params") or {}).get("turnId")==target_turn
+       and ((m.get("params") or {}).get("item") or {}).get("type")=="userMessage"
+       and "".join(
+           c.get("text","") for c in (((m.get("params") or {}).get("item") or {}).get("content") or [])
+           if isinstance(c,dict) and isinstance(c.get("text"),str)
+       )==text
+       for m in tail
+   )
+   sidecar_capture_eligible=bool(completed or (reason=="stage_answer" and target_turn and isinstance(text,str) and text.strip() and _stage_user_verified))
+   if (sidecar_capture_eligible and GOAL_SIDECAR_ENABLED and active_goal_policy is not None
        and active_goal_policy.mode in ("shadow_capture","guarded_projection")):
     _sc_cfg={"model":"daily-cpu-fixture"} if CPU else launch_config()
     _sc_url="http://127.0.0.1:18437" if CPU else guarded_url(_sc_cfg)

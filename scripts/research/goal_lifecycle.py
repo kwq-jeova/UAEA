@@ -88,18 +88,269 @@ class GuardedProjectionPolicy:
         }
 
 
+STAGE_ANSWER_CLASSIFICATION = "stage_answer"
+HOST_STAGE_RESUME_VERIFIED_KEY = "host_stage_resume_verified"
+
+
 def prior_turn_incomplete_reason(prior_entry_outcome: dict[str, Any] | None) -> str | None:
-    """Return explicit fail-closed reason if previous turn ended in non-complete state."""
+    """Return explicit fail-closed reason if previous turn ended in non-complete state.
+
+    `stage_answer` is exempt ONLY when the Host call chain actually resumed that very
+    same-thread `stage_answer` checkpoint (Host-set `host_stage_resume_verified is True`,
+    never read from `entry-outcome.json`) AND the record is `state_recoverable`. An
+    abandoned `stage_answer` (resume from an older checkpoint) never carries the flag.
+    All other incomplete classifications stay fail-closed.
+    """
     if not prior_entry_outcome:
         return None
     if not isinstance(prior_entry_outcome, dict):
         return "prior_turn_incomplete:invalid_outcome_record"
     cls = str(prior_entry_outcome.get("classification") or "unknown")
+    if (
+        cls == STAGE_ANSWER_CLASSIFICATION
+        and prior_entry_outcome.get(HOST_STAGE_RESUME_VERIFIED_KEY) is True
+        and prior_entry_outcome.get("state_recoverable") is True
+    ):
+        return None
     advance = prior_entry_outcome.get("advance_allowed")
     delivered = prior_entry_outcome.get("delivery_complete")
     if advance is False or delivered is False or cls in INCOMPLETE_OUTCOME_CLASSIFICATIONS:
         return f"prior_turn_incomplete:{cls}"
     return None
+
+
+SIDECAR_CHANNEL = "route_b_post_turn_sidecar"
+CONSTRAINT_CLAUSE_SPLIT_RE = re.compile(r"[；;。\n]+")
+EXCLUDED_LIFECYCLE_STATUSES = frozenset({
+    "source_unverified", "withdrawn", "artifact_excluded", "expired_turn", "superseded", "reopened_cleared",
+})
+
+
+def classify_candidate_lifecycle(
+    *,
+    record_status: Any,
+    operator_status: Any,
+    horizon: str,
+    current_turn: int,
+    last_reaffirmed_turn: int,
+    sidecar_operation: Any = None,
+    is_head: bool = True,
+    sources_verified: bool = True,
+    reopened: bool = False,
+) -> tuple[str, list[str]]:
+    """Single canonical lifecycle precedence shared by ALL lifecycle entrypoints.
+
+    Step A (exclude first): source verification failure -> explicit withdrawn (operator
+    withdraw, or withdrawn record that is not a sidecar shelve) -> artifact (unconditional,
+    including creation turn) -> expired turn(t) -> superseded -> reopened shelve.
+    Step B (route eligible): sidecar shelve -> `shelved`; operator pause -> `paused`;
+    otherwise `active_candidate`. `open` never self-silences on compactions or `noop`s.
+    """
+    if not sources_verified:
+        return "source_unverified", ["source_verification_failed_fail_closed"]
+    shelve_record = sidecar_operation == "shelve"
+    if operator_status == "withdrawn" or (record_status == "withdrawn" and not shelve_record):
+        return "withdrawn", ["status_withdrawn"]
+    if horizon == "artifact":
+        return "artifact_excluded", ["horizon_artifact_excluded"]
+    if horizon == "turn" and int(current_turn) > int(last_reaffirmed_turn):
+        return "expired_turn", ["horizon_turn_expired"]
+    if not is_head:
+        return "superseded", ["superseded_by_newer_version"]
+    if shelve_record and reopened:
+        return "reopened_cleared", ["shelved_topic_reopened_by_user"]
+    if shelve_record:
+        return "shelved", ["shelved_do_not_resume"]
+    if operator_status == "paused":
+        return "paused", ["status_paused_non_active"]
+    return "active_candidate", []
+
+
+def _record_sources_verified(store: Any, rec: dict[str, Any], *, native_fallback: Any = None) -> bool:
+    meta = rec.get("metadata") or {}
+    primary = meta.get("input_id")
+    if not isinstance(primary, str) or not primary:
+        return False
+    for iid in dict.fromkeys([primary] + list(meta.get("asserted_support_input_ids") or [])):
+        if store.source_status(iid, native_fallback=native_fallback) != "original_native_prefix_verified":
+            return False
+    return True
+
+
+def reopened_shelve_targets(
+    store: Any,
+    thread_id: str,
+    *,
+    verify_sources: bool = False,
+    native_fallback: Any = None,
+) -> dict[str, int]:
+    """Map shelved target id -> journal version index of the latest Host-validated reopen record.
+
+    When `verify_sources=True`, any `source_unverified` reopen record is excluded so an unverified
+    reopen record can NEVER suppress a verified original shelved reminder.
+    """
+    out: dict[str, int] = {}
+    for idx, rec in enumerate(store.visible(thread_id)):
+        if verify_sources and not _record_sources_verified(store, rec, native_fallback=native_fallback):
+            continue
+        for ro in (rec.get("metadata") or {}).get("reopened_shelved") or []:
+            tgt = ro.get("target_candidate_id") if isinstance(ro, dict) else None
+            if isinstance(tgt, str) and tgt:
+                out[tgt] = max(out.get(tgt, -1), idx)
+    return out
+
+
+def reopened_shelve_topics(
+    store: Any,
+    thread_id: str,
+    *,
+    verify_sources: bool = False,
+    native_fallback: Any = None,
+) -> dict[str, int]:
+    """Map normalized shelved topic -> journal version index of the latest Host-validated reopen record."""
+    out: dict[str, int] = {}
+    for idx, rec in enumerate(store.visible(thread_id)):
+        if verify_sources and not _record_sources_verified(store, rec, native_fallback=native_fallback):
+            continue
+        for ro in (rec.get("metadata") or {}).get("reopened_shelved") or []:
+            top = ro.get("target_topic") if isinstance(ro, dict) else None
+            if isinstance(top, str) and top.strip():
+                k = top.strip()
+                out[k] = max(out.get(k, -1), idx)
+    return out
+
+
+def split_constraint_clauses(text: Any) -> list[str]:
+    """Split a standing-constraint string at explicit top-level delimiters into whole atomic clauses."""
+    if not isinstance(text, str):
+        return []
+    return [c.strip() for c in CONSTRAINT_CLAUSE_SPLIT_RE.split(text) if c.strip()]
+
+
+def constraint_clause_id(source_candidate_id: str, clause_index: int) -> str:
+    tail = source_candidate_id.split(":", 1)[-1]
+    return f"sc:{tail[:8]}:C{int(clause_index)}"
+
+
+def session_constraint_clauses(
+    store: Any,
+    thread_id: str,
+    *,
+    current_turn: int | None = None,
+    native_fallback: Any = None,
+    verify_sources: bool = False,
+) -> list[dict[str, Any]]:
+    """Session-scoped standing constraints carried by the newest Route B sidecar version.
+
+    Ordered newest-turn-first while preserving intra-turn clause document order. New-contract
+    versions carry explicit `session_constraint_clauses`; legacy versions are interpreted from
+    their inherited `standing_constraints` strings (`legacy_interpretation=True`).
+    """
+    versions = [r for r in store.visible(thread_id)
+                if (r.get("metadata") or {}).get("sidecar_channel") == SIDECAR_CHANNEL]
+    if not versions:
+        return []
+    order = {r["object_id"]: i for i, r in enumerate(versions)}
+    newest_meta = versions[-1].get("metadata") or {}
+    clauses: list[dict[str, Any]] = []
+    if isinstance(newest_meta.get("session_constraint_clauses"), list):
+        for c in newest_meta["session_constraint_clauses"]:
+            if isinstance(c, dict) and isinstance(c.get("text"), str) and c["text"].strip():
+                clauses.append(deepcopy(c))
+    else:
+        for s in list(newest_meta.get("standing_constraints") or []):
+            if not isinstance(s, str) or not s.strip():
+                continue
+            birth = versions[-1]["object_id"]
+            for r in versions:
+                m = r.get("metadata") or {}
+                if s in (m.get("standing_constraints") or []) or m.get("standing_constraint") == s:
+                    birth = r["object_id"]
+                    break
+            for k, ctext in enumerate(split_constraint_clauses(s), 1):
+                clauses.append({
+                    "constraint_id": constraint_clause_id(birth, k),
+                    "text": ctext,
+                    "source_candidate_id": birth,
+                    "clause_index": k,
+                    "legacy_interpretation": True,
+                })
+    t_idx = store.current_turn_index(thread_id) if current_turn is None else int(current_turn)
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for c in clauses:
+        src = c.get("source_candidate_id")
+        if c.get("constraint_id") in seen:
+            continue
+        if verify_sources and (src not in store.versions
+                               or not _record_sources_verified(store, store.versions[src], native_fallback=native_fallback)):
+            continue
+        cm = getattr(store, "candidate_meta", {}).get(src) or {}
+        c["birth_turn"] = int(cm.get("created_turn", t_idx))
+        c["age_turns"] = max(0, t_idx - c["birth_turn"])
+        c["_order"] = order.get(src, -1)
+        seen.add(c.get("constraint_id"))
+        out.append(c)
+    out.sort(key=lambda c: (-c["_order"], int(c.get("clause_index") or 0)))
+    for c in out:
+        c.pop("_order", None)
+    return out
+
+
+def derived_refine_shelved_topics(
+    store: Any,
+    thread_id: str,
+    *,
+    current_turn: int | None = None,
+    native_fallback: Any = None,
+    verify_sources: bool = False,
+) -> list[dict[str, Any]]:
+    """`refine + shelved_topic` sub-topic tombstones (evaluated separately from the active mainline).
+
+    Evaluates the carrying version's Step A exclusions (source verification, operator withdraw,
+    effective horizon `artifact` / expired `turn(t)`) AND later Host-validated reopen records
+    (`reopened_shelved`); newest first, topic-deduplicated.
+    """
+    versions = store.visible(thread_id)
+    reopened = reopened_shelve_targets(
+        store, thread_id, verify_sources=verify_sources, native_fallback=native_fallback)
+    reopened_topics = reopened_shelve_topics(
+        store, thread_id, verify_sources=verify_sources, native_fallback=native_fallback)
+    t_idx = store.current_turn_index(thread_id) if current_turn is None else int(current_turn)
+    out: list[dict[str, Any]] = []
+    seen_topics: set[str] = set()
+    for idx in range(len(versions) - 1, -1, -1):
+        rec = versions[idx]
+        meta = rec.get("metadata") or {}
+        if meta.get("sidecar_operation") != "refine":
+            continue
+        topic = meta.get("shelved_topic")
+        if not isinstance(topic, str) or not topic.strip() or topic.strip() in seen_topics:
+            continue
+        cid = rec["object_id"]
+        sid = f"{cid}:shelved"
+        if reopened.get(sid, -1) > idx or reopened_topics.get(topic.strip(), -1) > idx:
+            seen_topics.add(topic.strip())
+            continue
+        sources_ok = (not verify_sources) or _record_sources_verified(store, rec, native_fallback=native_fallback)
+        cmeta = store.candidate_lifecycle_meta(cid, current_turn=t_idx)
+        eff_status, _ = classify_candidate_lifecycle(
+            record_status=rec.get("status"),
+            operator_status=cmeta["operator_status"],
+            horizon=cmeta["horizon"],
+            current_turn=t_idx,
+            last_reaffirmed_turn=cmeta["last_reaffirmed_turn"],
+            sidecar_operation=None,
+            is_head=True,
+            sources_verified=sources_ok,
+            reopened=False,
+        )
+        if eff_status in EXCLUDED_LIFECYCLE_STATUSES:
+            continue
+        seen_topics.add(topic.strip())
+        out.append({"candidate_id": sid, "source_candidate_id": cid, "shelved_topic": topic.strip(),
+                    "version_index": idx})
+    return out
 
 
 def evaluate_candidates(
@@ -135,11 +386,15 @@ def evaluate_candidates(
 
     raw_heads = store.heads(thread_id)
     chosen = list(reversed(raw_heads))  # latest first; no semantic preference inferred
+    reopened_targets = reopened_shelve_targets(
+        store, thread_id, verify_sources=True, native_fallback=native_fallback)
+    version_order = {r["object_id"]: i for i, r in enumerate(store.visible(thread_id))}
 
     projected_records: list[tuple[dict[str, Any], dict[str, Any]]] = []
     projected_meta: list[dict[str, Any]] = []
     suppressed_meta: list[dict[str, Any]] = []
     paused_notices: list[dict[str, Any]] = []
+    shelved_meta: list[dict[str, Any]] = []
 
     for rec in chosen:
         cid = rec["object_id"]
@@ -159,42 +414,21 @@ def evaluate_candidates(
         }
         sources_verified = all(v == "original_native_prefix_verified" for v in src_statuses.values())
 
-        suppression_reasons: list[str] = []
         paused_flag = False
         needs_reaffirm = False
-
-        # Deterministic L1 -> L2 -> L3 resolution
-        if rec.get("status") == "withdrawn" or op_status == "withdrawn":
-            eff_status = "withdrawn"
-            suppression_reasons.append("status_withdrawn")
-        elif horizon == "artifact":
-            eff_status = "artifact_excluded"
-            suppression_reasons.append("horizon_artifact_excluded")
-        elif horizon == "turn" and turn_idx > last_reaffirmed_turn:
-            eff_status = "expired_turn"
-            suppression_reasons.append("horizon_turn_expired")
-        elif op_status == "paused":
-            eff_status = "paused"
+        eff_status, suppression_reasons = classify_candidate_lifecycle(
+            record_status=rec.get("status"),
+            operator_status=op_status,
+            horizon=horizon,
+            current_turn=turn_idx,
+            last_reaffirmed_turn=last_reaffirmed_turn,
+            sidecar_operation=(rec.get("metadata") or {}).get("sidecar_operation"),
+            is_head=True,
+            sources_verified=sources_verified,
+            reopened=reopened_targets.get(cid, -1) > version_order.get(cid, -1),
+        )
+        if eff_status == "paused":
             paused_flag = True
-            suppression_reasons.append("status_paused_non_active")
-        else:
-            aged_reasons: list[str] = []
-            if horizon == "open":
-                if age_turns > policy.max_unconfirmed_age_turns:
-                    aged_reasons.append(f"unconfirmed_aged_turns:{age_turns}>{policy.max_unconfirmed_age_turns}")
-                if compactions_crossed >= policy.max_unconfirmed_compactions:
-                    aged_reasons.append(
-                        f"unconfirmed_aged_compactions:{compactions_crossed}>={policy.max_unconfirmed_compactions}"
-                    )
-            if aged_reasons:
-                eff_status = "unconfirmed_aged"
-                needs_reaffirm = True
-                suppression_reasons.extend(aged_reasons)
-            else:
-                eff_status = "active_candidate"
-
-        if eff_status == "active_candidate" and not sources_verified:
-            suppression_reasons.append("source_verification_failed_fail_closed")
 
         entry_summary = {
             "candidate_id": cid,
@@ -221,7 +455,12 @@ def evaluate_candidates(
                 "note": "Explicitly paused by operator; DO NOT resume unless operator reopens.",
             })
 
-        if not turn_suppressions and not suppression_reasons and len(projected_records) < 3:
+        if eff_status in ("shelved", "paused"):
+            if not turn_suppressions:
+                shelved_meta.append(entry_summary)
+            all_reasons = list(turn_suppressions) + list(suppression_reasons)
+            suppressed_meta.append({**entry_summary, "suppression_reasons": all_reasons})
+        elif not turn_suppressions and not suppression_reasons and len(projected_records) < 3:
             projected_records.append((rec, entry_summary))
             projected_meta.append(entry_summary)
         else:
@@ -323,19 +562,47 @@ def evaluate_candidates(
         else:
             raise ValueError("Continuity view cannot fit mandatory identity budget")
 
+    derived_shelved: list[dict[str, Any]] = []
+    constraints: list[dict[str, Any]] = []
+    if not turn_suppressions:
+        derived_shelved = derived_refine_shelved_topics(
+            store, thread_id, current_turn=turn_idx, native_fallback=native_fallback, verify_sources=True)
+        constraints = session_constraint_clauses(
+            store, thread_id, current_turn=turn_idx, native_fallback=native_fallback, verify_sources=True)
+    for ds in derived_shelved:
+        try:
+            dmeta = store.candidate_lifecycle_meta(ds["source_candidate_id"], current_turn=turn_idx,
+                                                   current_compactions=comp_idx)
+            ds_age = int(dmeta["age_turns"])
+        except Exception:
+            ds_age = 0
+        shelved_meta.append({"candidate_id": ds["candidate_id"], "status": "shelved", "horizon": "open",
+                             "age_turns": ds_age, "derived_from_refine": ds["source_candidate_id"],
+                             "suppression_reasons": ["shelved_do_not_resume"]})
+    sidecar_projectable = bool(dossier["heads"]) or bool(shelved_meta) or bool(constraints)
     effective_wire_arm = (
         "on"
         if (policy.mode == "guarded_projection" and not turn_suppressions and bool(dossier["heads"]))
         else "off"
     )
+    sidecar_effective_wire_arm = (
+        "on"
+        if (policy.mode == "guarded_projection" and not turn_suppressions and sidecar_projectable)
+        else "off"
+    )
     if not turn_suppressions and policy.mode == "guarded_projection" and not dossier["heads"]:
         turn_suppressions.append("no_eligible_active_candidates")
+    eligible_ages = ([int(m.get("age_turns") or 0) for m in projected_meta]
+                     + [int(m.get("age_turns") or 0) for m in shelved_meta]
+                     + [int(c.get("age_turns") or 0) for c in constraints])
+    max_eligible_item_age_turns = max(eligible_ages) if (eligible_ages and sidecar_effective_wire_arm == "on") else 0
 
     telemetry = {
         "schema": "uaea.goal_projection_telemetry.v1",
         "projection_mode": policy.mode,
         "policy": policy.to_dict(),
         "effective_wire_arm": effective_wire_arm,
+        "sidecar_effective_wire_arm": sidecar_effective_wire_arm,
         "compact": bool(compact),
         "turn_index": turn_idx,
         "compactions_total": comp_idx,
@@ -350,6 +617,12 @@ def evaluate_candidates(
         ),
         "turn_suppression_reasons": list(turn_suppressions),
         "projected_heads": projected_meta,
+        "projected_shelved_heads": shelved_meta if sidecar_effective_wire_arm == "on" else [],
+        "projected_session_constraint_ids": (
+            [c["constraint_id"] for c in constraints] if sidecar_effective_wire_arm == "on" else []
+        ),
+        "max_eligible_item_age_turns": max_eligible_item_age_turns,
+        "lifecycle_contract": "open_survives_compaction_and_noop_v2",
         "suppressed_heads": suppressed_meta,
         "event_counts": store.event_counts(thread_id),
         "invariants": {
@@ -422,12 +695,19 @@ def evaluate_lifecycle(
     policy: GuardedProjectionPolicy | None = None,
     current_turn: int | None = None,
     current_compactions: int | None = None,
+    native_fallback: Any = None,
 ) -> dict[str, dict[str, Any]]:
-    """Formally evaluate L1-L3 lifecycle status for every visible candidate (heads & superseded)."""
+    """Formally evaluate L1-L3 lifecycle status for every visible candidate (heads & superseded).
+
+    Enforces the exact same source verification as `evaluate_candidates()` and strict extraction.
+    """
     pol = policy or GuardedProjectionPolicy(mode="guarded_projection")
     t_idx = store.current_turn_index(thread_id) if current_turn is None else int(current_turn)
     c_idx = store.current_compaction_count(thread_id) if current_compactions is None else int(current_compactions)
     head_ids = {r["object_id"] for r in store.heads(thread_id)}
+    reopened_targets = reopened_shelve_targets(
+        store, thread_id, verify_sources=True, native_fallback=native_fallback)
+    version_order = {r["object_id"]: i for i, r in enumerate(store.visible(thread_id))}
     result: dict[str, dict[str, Any]] = {}
     for rec in store.visible(thread_id):
         cid = rec["object_id"]
@@ -439,24 +719,19 @@ def evaluate_lifecycle(
         comp_crossed = meta["compactions_crossed"]
         last_reaf = meta["last_reaffirmed_turn"]
         is_head = cid in head_ids
+        sources_verified = _record_sources_verified(store, rec, native_fallback=native_fallback)
 
-        if rec.get("status") == "withdrawn" or op_status == "withdrawn":
-            eff_status = "withdrawn"
-        elif not is_head:
-            eff_status = "superseded"
-        elif horizon == "artifact":
-            eff_status = "artifact_excluded"
-        elif horizon == "turn" and t_idx > last_reaf:
-            eff_status = "expired_turn"
-        elif op_status == "paused":
-            eff_status = "paused"
-        elif horizon == "open" and (
-            age_turns > pol.max_unconfirmed_age_turns
-            or comp_crossed >= pol.max_unconfirmed_compactions
-        ):
-            eff_status = "unconfirmed_aged"
-        else:
-            eff_status = "active_candidate"
+        eff_status, _reasons = classify_candidate_lifecycle(
+            record_status=rec.get("status"),
+            operator_status=op_status,
+            horizon=horizon,
+            current_turn=t_idx,
+            last_reaffirmed_turn=last_reaf,
+            sidecar_operation=(rec.get("metadata") or {}).get("sidecar_operation"),
+            is_head=is_head,
+            sources_verified=sources_verified,
+            reopened=reopened_targets.get(cid, -1) > version_order.get(cid, -1),
+        )
 
         result[cid] = {
             "candidate_id": cid,
@@ -464,6 +739,7 @@ def evaluate_lifecycle(
             "horizon": horizon,
             "horizon_source": horizon_source,
             "status": eff_status,
+            "sources_verified": sources_verified,
             "created_turn": meta["created_turn"],
             "last_reaffirmed_turn": last_reaf,
             "age_turns": age_turns,
@@ -598,7 +874,7 @@ def _snapshot_pre_compaction_candidates(
         snap = {**ev, "hypothesis": hyp, "quote": quote}
         if ev["is_head"]:
             pre_heads.append(snap)
-        if ev["status"] in ("paused", "withdrawn", "superseded"):
+        if ev["status"] in ("paused", "withdrawn", "superseded", "shelved"):
             non_active_watch.append(snap)
     return t_idx, c_idx, pre_heads, non_active_watch
 

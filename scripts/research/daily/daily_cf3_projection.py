@@ -969,13 +969,16 @@ def project_request_cf3(
 
     # Prepare optional bounded <uaea.goal_projection> (EXCLUSIVELY role="user" trailing Host cluster; 0 B in developer).
     active_goal_proj: dict[str, Any] | None = None
+    goal_projection_receipt: dict[str, Any] | None = None
     if goal_projection_payload is not None:
         import daily_goal_sidecar as _goal_sidecar
-        active_goal_proj = _goal_sidecar.build_goal_projection_payload(
+        active_goal_proj, goal_projection_receipt = _goal_sidecar.build_goal_projection_payload_with_receipt(
             active_heads=list(goal_projection_payload.get("active_heads") or []),
             shelved_heads=list(goal_projection_payload.get("shelved_heads") or []),
+            session_standing_constraints=goal_projection_payload.get("session_standing_constraints"),
             omitted_active_heads=int(goal_projection_payload.get("omitted_active_heads", 0)),
             omitted_shelved_heads=int(goal_projection_payload.get("omitted_shelved_heads", 0)),
+            omitted_standing_constraints=int(goal_projection_payload.get("omitted_standing_constraints", 0)),
             max_bytes=_goal_sidecar.GOAL_PROJECTION_MAX_BYTES,
         )
     goal_projection_trims: list[str] = []
@@ -1177,6 +1180,8 @@ def project_request_cf3(
             if _gp_trim:
                 goal_projection_trims.append(_gp_trim)
                 budget_trimmed_keys.append(_gp_trim)
+                if goal_projection_receipt is not None:
+                    _goal_sidecar._record_trim_token(goal_projection_receipt, _gp_trim, "cf3_host_recovery_budget")
             items, mutable_keys_emitted, placement, host_obj_ids, goal_proj_obj_ids = _assemble(ordered_static)
             final_host_bytes = measure_host_recovery_wire_bytes(items, host_item_obj_ids=host_obj_ids)
     if host_byte_limit is not None and final_host_bytes > host_byte_limit:
@@ -1236,6 +1241,8 @@ def project_request_cf3(
         "projected_goal_candidate_ids": list(_final_goal_audit["projected_goal_candidate_ids"]),
         "projected_active_goal_candidate_ids": list(_final_goal_audit["projected_active_candidate_ids"]),
         "projected_shelved_goal_candidate_ids": list(_final_goal_audit["projected_shelved_candidate_ids"]),
+        "projected_goal_constraint_ids": list(_final_goal_audit.get("projected_constraint_ids") or []),
+        "goal_projection_receipt": goal_projection_receipt,
         "goal_projection_trims": goal_projection_trims,
         "developer_mutable_goal_bytes": int(_final_goal_audit["developer_goal_projection_bytes"]),
     }

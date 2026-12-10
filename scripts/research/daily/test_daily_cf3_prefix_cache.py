@@ -1528,5 +1528,345 @@ class TestCF3ProductionWiring(unittest.TestCase):
             upstream.shutdown()
             upstream.server_close()
 
+
+class AuditGuardrail5ExposureAndBoundariesTests(unittest.TestCase):
+    """Gate G1-C1..C6 & Guardrail 5: 3-stage exposure proof, 3-class outbound verification, and all 5 boundary paths."""
+
+    def test_g1_c1_to_c6_three_stage_exposure_proof_and_all_five_boundary_paths(self) -> None:
+        import daily_goal_sidecar as sidecar
+        from research.goal_continuity import ContinuityJournal
+        from research.goal_lifecycle import GuardedProjectionPolicy, build_paired_compaction_record
+        from test_daily_goal_lifecycle import _append_turn, _make_native_and_candidate
+
+        def _rt_blocks(tid: str, input_id: str, user_text: str) -> dict[str, dict[str, str]]:
+            blks = _make_runtime_blocks(user_text=user_text)
+            for k in ("uaea.goal_hypotheses", "uaea.semantic_state_projection"):
+                obj = json.loads(blks[k]["value"])
+                obj["thread_id"] = tid
+                blks[k]["value"] = json.dumps(obj, ensure_ascii=False)
+            cur = json.loads(blks["uaea.current_user_request"]["value"])
+            cur["input_id"] = input_id
+            blks["uaea.current_user_request"]["value"] = json.dumps(cur, ensure_ascii=False)
+            return blks
+
+        def _req(user_text: str) -> dict[str, Any]:
+            return _base_request([{"type": "message", "role": "user", "content": [{"type": "input_text", "text": user_text}]}])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tid = "thr-g5-exp"
+
+            # --- Path 1: Mid-turn R1 (zero exposure -> 0 B) -> compaction -> R2 (exposure hit -> projects + 3-stage proof!) ---
+            out1 = root / "p1_midturn"
+            out1.mkdir(parents=True)
+            with ContinuityJournal(out1 / "profile", create=True) as st1:
+                cid1, ev1 = _make_native_and_candidate(
+                    out1, thread_id=tid, turn_id="t1", call_id="c1", input_id="in1",
+                    text="Build liquidity model.", quote="liquidity model", hypothesis="Liquidity model", horizon="open",
+                )
+                st1.append("EVENT", ev1)
+                _append_turn(st1, tid, "t1", "in1")
+
+                cap1 = _make_capture(out1, arm="off", blocks=_rt_blocks(tid, "in1", "R1 prompt"), thread_id=tid)
+                cap1.goal_store = st1
+                cap1.goal_policy = GuardedProjectionPolicy(mode="guarded_projection")
+                cap1.goal_lock_mode = None
+                cap1.goal_sidecar_enabled = True
+                cap1.cf3_enabled = True
+
+                q_r1, _ = cap1._restore(_req("R1 prompt"))
+                p_r1 = json.loads((out1 / "projection-proof-1.json").read_text(encoding="utf-8"))
+                g_r1 = p_r1["goal_exposure_proof"]
+                self.assertFalse(g_r1["stage_a_exposure"]["exposure_condition"])
+                self.assertFalse(g_r1["stage_a_exposure"]["exposure_gate_triggered"])
+                self.assertEqual(g_r1["stage_c_post_cf3_outbound"]["effective_wire_arm"], "off")
+                self.assertEqual(g_r1["stage_c_post_cf3_outbound"]["projected_goal_bytes"], 0)
+                self.assertIsNone(g_r1["stage_c_post_cf3_outbound"]["projected_goal_block_sha256"])
+
+                # Mid-turn compaction occurs -> R2 triggers compactions_total >= 1!
+                pair = build_paired_compaction_record(st1, tid, raw_summary="Compacted mid-turn", turn_index=1)
+                st1.record_compaction(tid, pair)
+                q_r2, _ = cap1._restore(_req("R2 after compaction"))
+                p_r2 = json.loads((out1 / "projection-proof-2.json").read_text(encoding="utf-8"))
+                g_r2 = p_r2["goal_exposure_proof"]
+                self.assertTrue(g_r2["stage_a_exposure"]["exposure_condition"])
+                self.assertTrue(g_r2["stage_a_exposure"]["exposure_gate_triggered"])
+                self.assertIn("compactions_total>=1", g_r2["stage_a_exposure"]["exposure_gate_reasons"])
+                self.assertEqual(g_r2["stage_b_pre_budget_candidates"]["active_ids"], [cid1])
+                self.assertEqual(g_r2["stage_c_post_cf3_outbound"]["effective_wire_arm"], "on")
+                self.assertGreater(g_r2["stage_c_post_cf3_outbound"]["projected_goal_bytes"], 0)
+                self.assertEqual(g_r2["stage_c_post_cf3_outbound"]["projected_active_ids"], [cid1])
+                self.assertEqual(len(g_r2["stage_c_post_cf3_outbound"]["projected_goal_block_sha256"]), 64)
+                # Confirm SHA matches actual Host-owned outbound item in q_r2!
+                g_idx = p_r2["final_outbound_goal_audit"]["host_goal_item_indices"]
+                expected_sha = hashlib.sha256(json.dumps([q_r2["input"][i] for i in g_idx], ensure_ascii=False).encode("utf-8")).hexdigest()
+                self.assertEqual(g_r2["stage_c_post_cf3_outbound"]["projected_goal_block_sha256"], expected_sha)
+                exp_rows = [json.loads(l) for l in (out1 / "goal-projection-exposure.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+                self.assertEqual(len(exp_rows), 2)
+
+            # --- Path 2: Exact 99,999 B vs 100,000 B threshold (zero compactions, age 0) ---
+            out2 = root / "p2_bytes"
+            out2.mkdir(parents=True)
+            with ContinuityJournal(out2 / "profile", create=True) as st2:
+                cid2, ev2 = _make_native_and_candidate(
+                    out2, thread_id=tid, turn_id="t1", call_id="c1", input_id="in1",
+                    text="Analyze threshold.", quote="Analyze threshold", hypothesis="Threshold test", horizon="open",
+                )
+                st2.append("EVENT", ev2)
+                _append_turn(st2, tid, "t1", "in1")
+                cap2 = _make_capture(out2, arm="off", blocks=_rt_blocks(tid, "in1", "Short"), thread_id=tid)
+                cap2.goal_store = st2
+                cap2.goal_policy = GuardedProjectionPolicy(mode="guarded_projection")
+                cap2.goal_lock_mode = None
+                cap2.goal_sidecar_enabled = True
+                cap2.cf3_enabled = True
+
+                # Probe base pre-goal bytes then pad user message to exact 99,999 B and 100,000 B
+                cap2._restore(_req("probe"))
+                p_probe = json.loads((out2 / "projection-proof-1.json").read_text(encoding="utf-8"))
+                base_b = p_probe["goal_exposure_proof"]["stage_a_exposure"]["pre_goal_input_bytes"]
+                pad_99999 = "A" * (99_999 - base_b + len("probe"))
+                pad_100000 = "A" * (100_000 - base_b + len("probe"))
+
+                cap2._restore(_req(pad_99999))
+                p_99 = json.loads((out2 / "projection-proof-2.json").read_text(encoding="utf-8"))
+                self.assertEqual(p_99["goal_exposure_proof"]["stage_a_exposure"]["pre_goal_input_bytes"], 99_999)
+                self.assertFalse(p_99["goal_exposure_proof"]["stage_a_exposure"]["exposure_condition"])
+                self.assertEqual(p_99["goal_exposure_proof"]["stage_c_post_cf3_outbound"]["projected_goal_bytes"], 0)
+
+                cap2._restore(_req(pad_100000))
+                p_100 = json.loads((out2 / "projection-proof-3.json").read_text(encoding="utf-8"))
+                self.assertEqual(p_100["goal_exposure_proof"]["stage_a_exposure"]["pre_goal_input_bytes"], 100_000)
+                self.assertTrue(p_100["goal_exposure_proof"]["stage_a_exposure"]["exposure_gate_triggered"])
+                self.assertIn("pre_goal_input_bytes>=100000", p_100["goal_exposure_proof"]["stage_a_exposure"]["exposure_gate_reasons"])
+                self.assertEqual(p_100["goal_exposure_proof"]["stage_c_post_cf3_outbound"]["effective_wire_arm"], "on")
+                self.assertGreater(p_100["goal_exposure_proof"]["stage_c_post_cf3_outbound"]["projected_goal_bytes"], 0)
+
+            def _append_native_user(native_path: Path, thread_id: str, turn_id: str, text: str) -> tuple[dict, dict]:
+                msg = {"method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "userMessage", "content": [{"type": "text", "text": text}]}}}
+                line = json.dumps({"direction": "incoming", "message": msg}, ensure_ascii=False) + "\n"
+                with native_path.open("a", encoding="utf-8") as f:
+                    f.write(line)
+                raw = native_path.read_bytes()
+                in_id = f"input:{turn_id}"
+                text_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+                in_rec = {
+                    "object_id": in_id,
+                    "object_type": "workflow_request_input",
+                    "owner": "operator",
+                    "status": "registered",
+                    "source_object_ids": [],
+                    "source_event_ids": [f"ev-{turn_id}"],
+                    "metadata": {
+                        "input_id": in_id,
+                        "text": text,
+                        "raw_text_sha256": text_sha,
+                        "provenance": {"thread_id": thread_id, "turn_id": turn_id},
+                        "host_input_origin": {"channel": "registered_user_entry", "input_id": in_id, "raw_text_sha256": text_sha},
+                    },
+                }
+                origin = {"path": str(native_path), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "thread_id": thread_id, "turn_id": turn_id, "text_sha256": text_sha}
+                return in_rec, origin
+
+            # --- Path 3: Zero-active-head (shelved + session constraint only) + exposure True -> projects & verifies all 3 classes ---
+            out3 = root / "p3_zero_active"
+            out3.mkdir(parents=True)
+            with ContinuityJournal(out3 / "profile", create=True) as st3:
+                np3 = out3 / "app-server-events.jsonl"
+                u3a = "研究 Oracle CDS，以后都用中文回答。"
+                in3a, org3a = _append_native_user(np3, tid, "t1a", u3a)
+                v3a = sidecar.validate_sidecar_proposal(
+                    {"operation": "establish", "candidate_id": None, "parent_id": None, "horizon": "open", "summary": "Oracle CDS", "verbatim_quote": "研究 Oracle CDS", "shelved_topic": None, "standing_constraint": "以后都用中文回答"},
+                    user_request=u3a, active_candidate_ids=set(),
+                )
+                r3a = sidecar.persist_sidecar_validation_to_journal(store=st3, thread_id=tid, turn_id="t1a", user_request=u3a, validation=v3a, input_record=in3a, input_origin=org3a)
+                u3b = "先搁置 Oracle CDS 数据。"
+                in3b, org3b = _append_native_user(np3, tid, "t1b", u3b)
+                v3b = sidecar.validate_sidecar_proposal(
+                    {"operation": "shelve", "candidate_id": r3a["candidate_id"], "parent_id": None, "horizon": "open", "summary": "搁置 Oracle CDS", "verbatim_quote": "搁置 Oracle CDS 数据", "shelved_topic": "Oracle CDS 数据", "standing_constraint": None},
+                    user_request=u3b, active_candidate_ids={r3a["candidate_id"]},
+                )
+                r3b = sidecar.persist_sidecar_validation_to_journal(store=st3, thread_id=tid, turn_id="t1b", user_request=u3b, validation=v3b, input_record=in3b, input_origin=org3b)
+                cid3 = r3b["candidate_id"]
+                _append_turn(st3, tid, "t1", "input:t1b")
+                _append_turn(st3, tid, "t2", "in2")
+                _append_turn(st3, tid, "t3", "in3")
+
+                cap3 = _make_capture(out3, arm="off", blocks=_rt_blocks(tid, "in3", "Turn 3"), thread_id=tid)
+                cap3.goal_store = st3
+                cap3.goal_policy = GuardedProjectionPolicy(mode="guarded_projection")
+                cap3.goal_lock_mode = None
+                cap3.goal_sidecar_enabled = True
+                cap3.cf3_enabled = True
+
+                cap3._restore(_req("Turn 3"))
+                p3 = json.loads((out3 / "projection-proof-1.json").read_text(encoding="utf-8"))
+                g3 = p3["goal_exposure_proof"]
+                self.assertTrue(g3["stage_a_exposure"]["exposure_gate_triggered"])
+                self.assertIn("max_eligible_item_age_turns>=2", g3["stage_a_exposure"]["exposure_gate_reasons"])
+                self.assertEqual(g3["stage_c_post_cf3_outbound"]["effective_wire_arm"], "on")
+                self.assertEqual(g3["stage_c_post_cf3_outbound"]["projected_active_ids"], [])
+                self.assertEqual(g3["stage_c_post_cf3_outbound"]["projected_shelved_ids"], [cid3])
+                self.assertEqual(len(g3["stage_c_post_cf3_outbound"]["projected_constraint_ids"]), 1)
+
+            # --- Path 4 & 5: OFF / Shadow (0 B) + Native contextCompaction (0 B) + Exposure True with ALL items omitted (0 B + reasons) ---
+            out4 = root / "p4_off_compact_omit"
+            out4.mkdir(parents=True)
+            with ContinuityJournal(out4 / "profile", create=True) as st4:
+                np4 = out4 / "app-server-events.jsonl"
+                u4a = "建立超长搁置主题分支。"
+                in4a, org4a = _append_native_user(np4, tid, "t1a", u4a)
+                v4a = sidecar.validate_sidecar_proposal(
+                    {"operation": "establish", "candidate_id": None, "parent_id": None, "horizon": "open", "summary": "超长分支", "verbatim_quote": "超长搁置主题分支", "shelved_topic": None, "standing_constraint": None},
+                    user_request=u4a, active_candidate_ids=set(),
+                )
+                r4a = sidecar.persist_sidecar_validation_to_journal(store=st4, thread_id=tid, turn_id="t1a", user_request=u4a, validation=v4a, input_record=in4a, input_origin=org4a)
+                u4b = "搁置超长搁置主题分支。"
+                in4b, org4b = _append_native_user(np4, tid, "t1b", u4b)
+                v4b = sidecar.validate_sidecar_proposal(
+                    {"operation": "shelve", "candidate_id": r4a["candidate_id"], "parent_id": None, "horizon": "open", "summary": "搁置超长主题", "verbatim_quote": "搁置超长搁置主题分支", "shelved_topic": "超长搁置主题" * 16, "standing_constraint": None},  # 288 B > 240 B -> omit whole!
+                    user_request=u4b, active_candidate_ids={r4a["candidate_id"]},
+                )
+                r4b = sidecar.persist_sidecar_validation_to_journal(store=st4, thread_id=tid, turn_id="t1b", user_request=u4b, validation=v4b, input_record=in4b, input_origin=org4b)
+                cid4 = r4b["candidate_id"]
+                _append_turn(st4, tid, "t1", "input:t1b")
+                pair4 = build_paired_compaction_record(st4, tid, raw_summary="Compact 1", turn_index=1)
+                st4.record_compaction(tid, pair4)
+
+                # (4a) Shadow mode -> 0 B
+                (out4 / "shadow").mkdir(parents=True, exist_ok=True)
+                (out4 / "compact").mkdir(parents=True, exist_ok=True)
+                (out4 / "omitted").mkdir(parents=True, exist_ok=True)
+                cap4s = _make_capture(out4 / "shadow", arm="off", blocks=_rt_blocks(tid, "in1", "Shadow"), thread_id=tid)
+                cap4s.goal_store = st4
+                cap4s.goal_policy = GuardedProjectionPolicy(mode="shadow_capture")
+                cap4s.goal_lock_mode = "shadow_capture"
+                cap4s.goal_sidecar_enabled = True
+                cap4s.cf3_enabled = True
+                cap4s._restore(_req("Shadow"))
+                ps = json.loads((out4 / "shadow" / "projection-proof-1.json").read_text(encoding="utf-8"))
+                self.assertEqual(ps["projected_goal_bytes"], 0)
+                self.assertTrue(ps["final_arm_off_verified"])
+
+                # (4b) Native contextCompaction (compact=True) -> 0 B
+                cap4c = _make_capture(out4 / "compact", arm="off", blocks=_rt_blocks(tid, "in1", "Compact"), thread_id=tid)
+                cap4c.goal_store = st4
+                cap4c.goal_policy = GuardedProjectionPolicy(mode="guarded_projection")
+                cap4c.goal_lock_mode = None
+                cap4c.goal_sidecar_enabled = True
+                cap4c.cf3_enabled = True
+                cap4c._restore(_req("Compact"), compact=True)
+                pc = json.loads((out4 / "compact" / "projection-proof-1.json").read_text(encoding="utf-8"))
+                self.assertEqual(pc["projected_goal_bytes"], 0)
+                self.assertIn("native_compaction_request", pc["goal_exposure_proof"]["stage_a_exposure"]["exposure_gate_reasons"])
+                self.assertEqual(pc["goal_exposure_proof"]["stage_c_post_cf3_outbound"]["effective_wire_arm"], "off")
+
+                # (4c) Exposure gate True + sole item > 240 B omitted to None -> effective_wire_arm="off", 0 B, explicit omission reasons!
+                cap4o = _make_capture(out4 / "omitted", arm="off", blocks=_rt_blocks(tid, "in1", "Omitted"), thread_id=tid)
+                cap4o.goal_store = st4
+                cap4o.goal_policy = GuardedProjectionPolicy(mode="guarded_projection")
+                cap4o.goal_lock_mode = None
+                cap4o.goal_sidecar_enabled = True
+                cap4o.cf3_enabled = True
+                cap4o._restore(_req("Omitted"))
+                po = json.loads((out4 / "omitted" / "projection-proof-1.json").read_text(encoding="utf-8"))
+                go = po["goal_exposure_proof"]
+                self.assertTrue(go["stage_a_exposure"]["exposure_gate_triggered"])
+                self.assertEqual(go["stage_c_post_cf3_outbound"]["effective_wire_arm"], "off")
+                self.assertEqual(go["stage_c_post_cf3_outbound"]["projected_goal_bytes"], 0)
+                self.assertEqual(go["stage_c_post_cf3_outbound"]["omitted_shelved_ids"], [cid4])
+                self.assertTrue(any(r["reason"] == "shelved_topic_item_over_240B" for r in go["stage_c_post_cf3_outbound"]["omission_reasons"]))
+
+    def test_audit_ce6_final_outbound_rejects_exposure_false_leak_and_idless_constraint(self) -> None:
+        """Audit Counterexample 6:
+        (a) When exposure_gate_triggered=False, if CF3 leaks a <uaea.goal_projection> block (even with
+            a valid candidate_id + an ID-less constraint), Capture._restore() MUST reject pre-dispatch!
+        (b) When exposure_gate_triggered=True, if CF3 emits an ID-less constraint item, Capture._restore()
+            MUST reject pre-dispatch (every active/shelved/constraint item requires a resolvable approved ID)!
+        """
+        from unittest.mock import patch
+        import daily_goal_sidecar as sidecar
+        from research.goal_continuity import ContinuityJournal
+        from research.goal_lifecycle import GuardedProjectionPolicy, build_paired_compaction_record
+        from test_daily_goal_lifecycle import _append_turn, _make_native_and_candidate
+
+        def _rt_blocks(tid: str, input_id: str, user_text: str) -> dict[str, dict[str, str]]:
+            blks = _make_runtime_blocks(user_text=user_text)
+            for k in ("uaea.goal_hypotheses", "uaea.semantic_state_projection"):
+                obj = json.loads(blks[k]["value"])
+                obj["thread_id"] = tid
+                blks[k]["value"] = json.dumps(obj, ensure_ascii=False)
+            cur = json.loads(blks["uaea.current_user_request"]["value"])
+            cur["input_id"] = input_id
+            blks["uaea.current_user_request"]["value"] = json.dumps(cur, ensure_ascii=False)
+            return blks
+
+        def _req(user_text: str) -> dict[str, Any]:
+            return _base_request([{"type": "message", "role": "user", "content": [{"type": "input_text", "text": user_text}]}])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tid = "thr-ce6"
+            out = root / "ce6_run"
+            out.mkdir(parents=True)
+            with ContinuityJournal(out / "profile", create=True) as st:
+                cid, ev = _make_native_and_candidate(
+                    out, thread_id=tid, turn_id="t1", call_id="c1", input_id="in1",
+                    text="Build liquidity framework.", quote="liquidity framework", hypothesis="Liquidity framework", horizon="open",
+                )
+                st.append("EVENT", ev)
+                _append_turn(st, tid, "t1", "in1")
+
+                real_project = cf3.project_request_cf3
+
+                def _inject_rogue_block(req_arg, *args, **kwargs):
+                    cleaned, meta = real_project(req_arg, *args, **{**kwargs, "goal_projection_payload": None})
+                    rogue_payload = {
+                        "schema": "uaea.goal_projection.v1",
+                        "authority": "candidate_non_adopted",
+                        "active_goal_id": "",
+                        "adoption_eligible": False,
+                        "goal_is_not_authorization": True,
+                        "is_source_evidence": False,
+                        "active_heads": [{"candidate_id": cid, "status": "active_candidate", "horizon": "open", "summary": "Liquidity framework", "verbatim_quote": "liquidity framework", "age_turns": 0, "compactions_crossed": 0}],
+                        "shelved_heads": [],
+                        "session_standing_constraints": [{"text": "ID-LESS-ROGUE-CONSTRAINT"}],
+                    }
+                    g_item = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": sidecar.render_goal_projection_envelope(rogue_payload)}]}
+                    cleaned["input"].insert(-1, g_item)
+                    g_idx = len(cleaned["input"]) - 2
+                    meta["host_owned_item_indices"] = sorted(set(meta.get("host_owned_item_indices") or []) | {g_idx})
+                    meta["goal_projection_item_indices"] = [g_idx]
+                    return cleaned, meta
+
+                # (a) exposure_gate_triggered=False + rogue CF3 Goal block -> MUST raise pre-dispatch!
+                (out / "case_a").mkdir(parents=True, exist_ok=True)
+                cap_a = _make_capture(out / "case_a", arm="off", blocks=_rt_blocks(tid, "in1", "Zero exposure turn"), thread_id=tid)
+                cap_a.goal_store = st
+                cap_a.goal_policy = GuardedProjectionPolicy(mode="guarded_projection")
+                cap_a.goal_lock_mode = None
+                cap_a.goal_sidecar_enabled = True
+                cap_a.cf3_enabled = True
+                with patch.object(cf3, "project_request_cf3", side_effect=_inject_rogue_block):
+                    with self.assertRaises(study.StopRequested) as ctx_a:
+                        cap_a._restore(_req("Zero exposure turn"))
+                self.assertIn("GOAL_PROJECTION_LEAK_WHEN_EXPOSURE_GATE_FALSE", str(ctx_a.exception))
+
+                # (b) exposure_gate_triggered=True + ID-less constraint in CF3 Goal block -> MUST raise pre-dispatch!
+                pair = build_paired_compaction_record(st, tid, raw_summary="Compact 1", turn_index=1)
+                st.record_compaction(tid, pair)
+                (out / "case_b").mkdir(parents=True, exist_ok=True)
+                cap_b = _make_capture(out / "case_b", arm="off", blocks=_rt_blocks(tid, "in1", "Exposed turn"), thread_id=tid)
+                cap_b.goal_store = st
+                cap_b.goal_policy = GuardedProjectionPolicy(mode="guarded_projection")
+                cap_b.goal_lock_mode = None
+                cap_b.goal_sidecar_enabled = True
+                cap_b.cf3_enabled = True
+                with patch.object(cf3, "project_request_cf3", side_effect=_inject_rogue_block):
+                    with self.assertRaises(study.StopRequested) as ctx_b:
+                        cap_b._restore(_req("Exposed turn"))
+                self.assertIn("UNIDENTIFIED_OR_MALFORMED_GOAL_PROJECTION_ITEM", str(ctx_b.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -237,23 +237,21 @@ class GoalLifecycleContractTests(unittest.TestCase):
                 self.assertEqual([h["candidate_id"] for h in dos_r["heads"]], [cid1])
                 self.assertEqual(tel_r["effective_wire_arm"], "on")
 
-                # Silent aging past max_unconfirmed_age_turns=2 (current_turn=4 -> age=3 > 2) -> unconfirmed_aged
+                # Guardrail 2 (open_survives_compaction_and_noop_v2): open head survives aging without self-silencing
                 dos_a, tel_a = store.guarded_view("thr-1", policy=pol, current_turn=4)
-                self.assertEqual(dos_a["heads"], [])
-                self.assertEqual(tel_a["effective_wire_arm"], "off")
-                self.assertEqual(tel_a["suppressed_heads"][0]["status"], "unconfirmed_aged")
-                self.assertTrue(tel_a["suppressed_heads"][0]["needs_operator_reaffirmation"])
+                self.assertEqual([h["candidate_id"] for h in dos_a["heads"]], [cid1])
+                self.assertEqual(tel_a["effective_wire_arm"], "on")
+                self.assertEqual(tel_a["projected_heads"][0]["age_turns"], 3)
                 # Immutable journal version untouched!
                 self.assertEqual(json.dumps(store.versions[cid1], sort_keys=True), orig_version_snapshot)
 
-                # Compaction crossing without reaffirm -> unconfirmed_aged
-                store.record_lifecycle(cid1, "reaffirm", basis="fresh before compact", turn_index=4)
+                # Compaction crossing without reaffirm -> open head STILL survives within-session compaction!
                 pair = build_paired_compaction_record(store, "thr-1", raw_summary="【待完成工作】1. 继续分析", turn_index=4)
                 store.record_compaction("thr-1", pair)
                 dos_c, tel_c = store.guarded_view("thr-1", policy=pol, current_turn=4)
-                self.assertEqual(dos_c["heads"], [])
-                self.assertEqual(tel_c["suppressed_heads"][0]["status"], "unconfirmed_aged")
-                self.assertEqual(tel_c["suppressed_heads"][0]["compactions_crossed"], 1)
+                self.assertEqual([h["candidate_id"] for h in dos_c["heads"]], [cid1])
+                self.assertEqual(tel_c["effective_wire_arm"], "on")
+                self.assertEqual(tel_c["projected_heads"][0]["compactions_crossed"], 1)
 
                 # Withdraw -> terminal withdrawn; pause/reaffirm rejected fail-closed
                 store.record_lifecycle(cid1, "withdraw", basis="operator withdraw", turn_index=5)
@@ -1024,6 +1022,528 @@ class RouterRejectionContinuityTests(unittest.TestCase):
                 with self.subTest(reload_tamper=tamper_name), self.assertRaises(ValueError):
                     with ContinuityJournal(prof_rel):
                         pass
+
+
+class AuditGuardrail1And2LifecycleTests(unittest.TestCase):
+    """Gate G1-B1..B3 & Audit Guardrails 1-2: stage_answer verified resume + 4-entrypoint precedence unity."""
+
+    def test_g1_b1_stage_answer_abandoned_vs_host_verified_resume(self):
+        from research.goal_lifecycle import prior_turn_incomplete_reason
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            with ContinuityJournal(tmp / "profile", create=True) as store:
+                cid, ev = _make_native_and_candidate(tmp, turn_id="t10", call_id="c10", input_id="in10")
+                store.append("EVENT", ev)
+                pol = GuardedProjectionPolicy(mode="guarded_projection")
+
+                # (a) Abandoned stage_answer (no Host resume verification flag, e.g. from old checkpoint) -> fail-closed
+                abandoned = {"classification": "stage_answer", "delivery_complete": False, "advance_allowed": False, "state_recoverable": True}
+                self.assertEqual(prior_turn_incomplete_reason(abandoned), "prior_turn_incomplete:stage_answer")
+                dos_ab, tel_ab = store.guarded_view("thr-1", policy=pol, prior_entry_outcome=abandoned)
+                self.assertEqual(dos_ab["heads"], [])
+                self.assertEqual(tel_ab["effective_wire_arm"], "off")
+                self.assertEqual(tel_ab["sidecar_effective_wire_arm"], "off")
+                self.assertIn("prior_turn_incomplete:stage_answer", tel_ab["turn_suppression_reasons"])
+
+                # (b) Unrecoverable stage_answer even with flag -> still fail-closed
+                unrec = {**abandoned, "host_stage_resume_verified": True, "state_recoverable": False}
+                self.assertEqual(prior_turn_incomplete_reason(unrec), "prior_turn_incomplete:stage_answer")
+
+                # (c) Host-verified same-thread stage_answer resume (entry-outcome.json untouched on disk) -> exempt
+                resumed = {**abandoned, "host_stage_resume_verified": True, "state_recoverable": True}
+                self.assertIsNone(prior_turn_incomplete_reason(resumed))
+                dos_res, tel_res = store.guarded_view("thr-1", policy=pol, prior_entry_outcome=resumed)
+                self.assertEqual([h["candidate_id"] for h in dos_res["heads"]], [cid])
+                self.assertEqual(tel_res["effective_wire_arm"], "on")
+                self.assertEqual(tel_res["sidecar_effective_wire_arm"], "on")
+
+                # (d) Other incomplete outcomes stay fail-closed even if flag forged
+                for bad_cls in ("budget_stop", "resource_stop", "external_web_outage", "execution_failure", "task_incomplete", "external_interrupt"):
+                    bad = {"classification": bad_cls, "delivery_complete": False, "advance_allowed": False, "state_recoverable": True, "host_stage_resume_verified": True}
+                    self.assertEqual(prior_turn_incomplete_reason(bad), f"prior_turn_incomplete:{bad_cls}")
+
+    def test_g1_b2_b3_four_entrypoint_precedence_unity_and_journal_reopen(self):
+        import daily_goal_sidecar as sidecar
+        from research.goal_lifecycle import evaluate_lifecycle
+
+        def _append_native_user(native_path: Path, thread_id: str, turn_id: str, text: str) -> tuple[dict, dict]:
+            msg = {"method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "userMessage", "content": [{"type": "text", "text": text}]}}}
+            line = json.dumps({"direction": "incoming", "message": msg}, ensure_ascii=False) + "\n"
+            with native_path.open("a", encoding="utf-8") as f:
+                f.write(line)
+            raw = native_path.read_bytes()
+            in_id = f"input:{turn_id}"
+            text_sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            in_rec = {
+                "object_id": in_id,
+                "object_type": "workflow_request_input",
+                "owner": "operator",
+                "status": "registered",
+                "source_object_ids": [],
+                "source_event_ids": [f"ev-{turn_id}"],
+                "metadata": {
+                    "input_id": in_id,
+                    "text": text,
+                    "raw_text_sha256": text_sha,
+                    "provenance": {"thread_id": thread_id, "turn_id": turn_id},
+                    "host_input_origin": {"channel": "registered_user_entry", "input_id": in_id, "raw_text_sha256": text_sha},
+                },
+            }
+            origin = {"path": str(native_path), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "thread_id": thread_id, "turn_id": turn_id, "text_sha256": text_sha}
+            return in_rec, origin
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            prof = tmp / "profile"
+            tid = "thr-unity"
+            native_p = tmp / "app-server-events.jsonl"
+            with ContinuityJournal(prof, create=True) as store:
+                # 1. paused + artifact -> artifact_excluded beats paused!
+                cid_pa, ev_pa = _make_native_and_candidate(
+                    tmp, thread_id=tid, turn_id="t1", call_id="c1", input_id="in1",
+                    text="Explain last turn artifact.", quote="last turn artifact", hypothesis="Explain artifact.", horizon="artifact",
+                    native_path=native_p,
+                )
+                store.append("EVENT", ev_pa)
+                store.record_lifecycle(cid_pa, "pause", basis="pause artifact candidate")
+
+                # 2. shelved + expired_turn -> establish turn(t) then shelve with turn(t); at t+1 expired_turn beats shelved!
+                u_se1 = "Single turn detour branch."
+                in_se1, org_se1 = _append_native_user(native_p, tid, "t1-se1", u_se1)
+                v_se1 = sidecar.validate_sidecar_proposal(
+                    {"operation": "branch", "candidate_id": None, "parent_id": None, "horizon": "turn(t)", "summary": "Detour branch", "verbatim_quote": "Single turn detour", "shelved_topic": None, "standing_constraint": None},
+                    user_request=u_se1, active_candidate_ids=set(),
+                )
+                r_se1 = sidecar.persist_sidecar_validation_to_journal(store=store, thread_id=tid, turn_id="t1-se1", user_request=u_se1, validation=v_se1, input_record=in_se1, input_origin=org_se1)
+                u_se2 = "Shelve single turn detour now."
+                in_se2, org_se2 = _append_native_user(native_p, tid, "t1-se2", u_se2)
+                v_se2 = sidecar.validate_sidecar_proposal(
+                    {"operation": "shelve", "candidate_id": r_se1["candidate_id"], "parent_id": None, "horizon": "turn(t)", "summary": "Shelve detour", "verbatim_quote": "Shelve single turn detour", "shelved_topic": "detour topic", "standing_constraint": None},
+                    user_request=u_se2, active_candidate_ids={r_se1["candidate_id"]},
+                )
+                r_se2 = sidecar.persist_sidecar_validation_to_journal(store=store, thread_id=tid, turn_id="t1-se2", user_request=u_se2, validation=v_se2, input_record=in_se2, input_origin=org_se2)
+                cid_se = r_se2["candidate_id"]
+
+                # 3. shelved -> operator withdrawn -> withdrawn beats shelved (0 B tombstone)!
+                u_sw1 = "Legacy sub-branch analysis."
+                in_sw1, org_sw1 = _append_native_user(native_p, tid, "t1-sw1", u_sw1)
+                v_sw1 = sidecar.validate_sidecar_proposal(
+                    {"operation": "establish", "candidate_id": None, "parent_id": None, "horizon": "open", "summary": "Legacy branch", "verbatim_quote": "Legacy sub-branch", "shelved_topic": None, "standing_constraint": None},
+                    user_request=u_sw1, active_candidate_ids=set(),
+                )
+                r_sw1 = sidecar.persist_sidecar_validation_to_journal(store=store, thread_id=tid, turn_id="t1-sw1", user_request=u_sw1, validation=v_sw1, input_record=in_sw1, input_origin=org_sw1)
+                u_sw2 = "Shelve legacy sub-branch."
+                in_sw2, org_sw2 = _append_native_user(native_p, tid, "t1-sw2", u_sw2)
+                v_sw2 = sidecar.validate_sidecar_proposal(
+                    {"operation": "shelve", "candidate_id": r_sw1["candidate_id"], "parent_id": None, "horizon": "open", "summary": "Shelve legacy", "verbatim_quote": "Shelve legacy sub-branch", "shelved_topic": "legacy sub-branch", "standing_constraint": None},
+                    user_request=u_sw2, active_candidate_ids={r_sw1["candidate_id"]},
+                )
+                r_sw2 = sidecar.persist_sidecar_validation_to_journal(store=store, thread_id=tid, turn_id="t1-sw2", user_request=u_sw2, validation=v_sw2, input_record=in_sw2, input_origin=org_sw2)
+                cid_sw = r_sw2["candidate_id"]
+                store.record_lifecycle(cid_sw, "withdraw", basis="operator withdraw shelved item")
+
+                # 4. open head surviving compaction + unlimited noops (non-refresh) + refine with shelved_topic
+                u_op1 = "Build long-term macro liquidity framework."
+                in_op1, org_op1 = _append_native_user(native_p, tid, "t1-op1", u_op1)
+                v_op1 = sidecar.validate_sidecar_proposal(
+                    {"operation": "establish", "candidate_id": None, "parent_id": None, "horizon": "open", "summary": "Macro liquidity framework", "verbatim_quote": "macro liquidity framework", "shelved_topic": None, "standing_constraint": None},
+                    user_request=u_op1, active_candidate_ids=set(),
+                )
+                r_op1 = sidecar.persist_sidecar_validation_to_journal(store=store, thread_id=tid, turn_id="t1-op1", user_request=u_op1, validation=v_op1, input_record=in_op1, input_origin=org_op1)
+                u_op2 = "Continue macro liquidity framework and shelve CDS sub-topic."
+                in_op2, org_op2 = _append_native_user(native_p, tid, "t1-op2", u_op2)
+                v_op2 = sidecar.validate_sidecar_proposal(
+                    {"operation": "refine", "candidate_id": r_op1["candidate_id"], "parent_id": None, "horizon": "open", "summary": "Macro liquidity framework", "verbatim_quote": "shelve CDS sub-topic", "shelved_topic": "CDS sub-topic", "standing_constraint": None},
+                    user_request=u_op2, active_candidate_ids={r_op1["candidate_id"]},
+                )
+                r_op2 = sidecar.persist_sidecar_validation_to_journal(store=store, thread_id=tid, turn_id="t1-op2", user_request=u_op2, validation=v_op2, input_record=in_op2, input_origin=org_op2)
+                cid_open = r_op2["candidate_id"]
+
+                _append_turn(store, tid, "t1", "input:t1-op2")
+                _append_turn(store, tid, "t2", "in-t2")
+                _append_turn(store, tid, "t3", "in-t3")
+                pair = build_paired_compaction_record(store, tid, raw_summary="Summary after turn 3", turn_index=3)
+                store.record_compaction(tid, pair)
+                _append_turn(store, tid, "t4", "in-t4")
+
+            # Reopen fresh Journal from disk and check ALL 3 Journal entrypoints + SidecarGoalState!
+            with ContinuityJournal(prof, create=False) as reopened:
+                pol = GuardedProjectionPolicy(mode="guarded_projection", max_unconfirmed_age_turns=1, max_unconfirmed_compactions=1)
+                dos, tel = reopened.guarded_view(tid, policy=pol, current_turn=4)
+                lc = evaluate_lifecycle(reopened, tid, policy=pol, current_turn=4, current_compactions=1)
+                j_state = sidecar.extract_journal_goal_state(reopened, tid, current_turn=4, current_compactions=1, for_next_turn=False, verify_sources=True)
+                j_act, j_sh = sidecar._extract_journal_sidecar_heads(reopened, tid, current_turn=4, current_compactions=1, for_next_turn=False, verify_sources=True)
+
+                # Step A exclusions strictly match across all Journal entrypoints
+                self.assertEqual(lc[cid_pa]["status"], "artifact_excluded")
+                self.assertEqual(lc[cid_se]["status"], "expired_turn")
+                self.assertEqual(lc[cid_sw]["status"], "withdrawn")
+                self.assertEqual(lc[cid_open]["status"], "active_candidate")
+
+                self.assertEqual([h["candidate_id"] for h in dos["heads"]], [cid_open])
+                self.assertEqual([h["candidate_id"] for h in j_act], [cid_open])
+                self.assertEqual([h["candidate_id"] for h in j_state["active_heads"]], [cid_open])
+                # Only derived refine+shelved_topic survives in shelved_heads (pa/se/sw ALL excluded!)
+                self.assertEqual([h["candidate_id"] for h in j_sh], [f"{cid_open}:shelved"])
+                self.assertEqual([h["candidate_id"] for h in tel["projected_shelved_heads"]], [f"{cid_open}:shelved"])
+                # open survived compaction & turns without refreshing last_reaffirmed_turn
+                self.assertEqual(tel["projected_heads"][0]["compactions_crossed"], 1)
+                self.assertEqual(tel["projected_heads"][0]["age_turns"], 4)
+                self.assertEqual(tel["projected_heads"][0]["last_reaffirmed_turn"], 0)
+
+            # 4th entrypoint: SidecarGoalState obeys identical Step A -> Step B precedence!
+            sm = sidecar.SidecarGoalState(thread_id=tid)
+            sm.advance_turn()
+            sm._heads["pa"] = sidecar.SidecarHead("pa", "art", "q", "artifact(t-1)", "paused", 1, 1, 0, 0, operation="branch")
+            sm._heads["se"] = sidecar.SidecarHead("se", "detour", "q", "turn(t)", "shelved_do_not_resume", 1, 1, 0, 0, shelved_topic="detour", operation="shelve")
+            sm._heads["sw"] = sidecar.SidecarHead("sw", "legacy", "q", "open", "shelved_do_not_resume", 1, 1, 0, 0, shelved_topic="legacy", operation="shelve")
+            sm._heads["op"] = sidecar.SidecarHead("op", "macro", "q", "open", "active_candidate", 1, 1, 0, 0, operation="establish")
+            sm.withdraw("sw")
+            sm.advance_turn()
+            sm.record_compaction()
+            # noop does not refresh last_updated_turn / last_updated_compactions
+            sm.apply_validated_proposal({"operation": "noop", "candidate_id": None, "parent_id": None, "horizon": "open", "summary": "", "verbatim_quote": "", "shelved_topic": None, "standing_constraint": None})
+            self.assertEqual([h.candidate_id for h in sm.active_heads()], ["op"])
+            self.assertEqual(sm.shelved_heads(), [])
+            self.assertEqual(sm._heads["op"].last_updated_turn, 1)
+            self.assertEqual(sm._heads["op"].last_updated_compactions, 0)
+
+    def test_audit_ce4_string_state_recoverable_false_on_completed_checkpoint_rejected(self):
+        """Audit Counterexample 4.1: Resuming from a completed CPU checkpoint while caller passes
+        stage_answer + string state_recoverable='false' MUST NOT coerce to bool True or set
+        host_stage_resume_verified=True; turn MUST remain fail-closed suppressed!
+        """
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            home = root / "cpu-profiles" / "ce4_stage_resume"
+            home.mkdir(parents=True)
+            ws = home / "workspace"
+            ws.mkdir()
+            (ws / "index.md").write_text("# CPU fixture\n", encoding="utf-8")
+
+            old_p = dict(study.P)
+            server = study.cpu_server()
+            try:
+                with patch.object(study, "B", root), \
+                     patch.object(study, "CPU", True), \
+                     patch.object(study, "CPU_RUN_NAME", "pilot-cpu-ce4"), \
+                     patch.object(study, "PHASE", "human-input"), \
+                     patch.object(study, "ARM", "on"), \
+                     patch.object(study, "INPUT_ORIGIN", "cpu_fixture"), \
+                     patch.object(study, "GOAL_PROJECTION_MODE", "guarded_projection"), \
+                     patch.object(study, "GOAL_PROJECTION_POLICY", GuardedProjectionPolicy(mode="guarded_projection")):
+                    study.P["source_root"] = str(ws)
+                    out1 = home / "runs" / "turn-01"
+                    r1 = study.run_from(None, out1, "CPU fixture turn 1: form candidate.", None, mode="form_fixture")
+                    self.assertEqual(r1["classification"], "completed")
+                    study.dump(out1 / "entry-outcome.json", {"classification": "completed", "advance_allowed": True, "delivery_complete": True, "state_recoverable": True})
+
+                    out2 = home / "runs" / "turn-02"
+                    spoofed = {"classification": "stage_answer", "delivery_complete": False, "advance_allowed": False, "state_recoverable": "false"}
+                    study.run_from(out1, out2, "CPU fixture turn 2: spoofed stage_answer.", None, prior_entry_outcome=spoofed)
+                    obs2 = json.loads((out2 / "goal-turn-observability.json").read_text(encoding="utf-8"))
+                    self.assertNotEqual(obs2["prior_entry_outcome"].get("host_stage_resume_verified"), True)
+                    self.assertEqual(obs2["prior_entry_outcome"].get("state_recoverable"), "false")
+                    tel2 = [json.loads(l) for l in (out2 / "goal-projection-telemetry.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+                    self.assertEqual(tel2[0]["effective_wire_arm"], "off")
+                    self.assertIn("prior_turn_incomplete:stage_answer", tel2[0]["turn_suppression_reasons"])
+            finally:
+                study.P.clear()
+                study.P.update(old_p)
+                server.shutdown()
+                server.server_close()
+
+    def test_audit_ce5_derived_shelved_horizon_and_missing_native_source_4_entrypoint_unity(self):
+        """Audit Counterexamples 5.1 & 5.2:
+        (5.1) Applying set_horizon('artifact' or expired 'turn') to a refine+shelved_topic record MUST
+              exclude BOTH the main record AND its derived ':shelved' item across all entrypoints after reopen,
+              while a separate legitimate open+refine keeps its derived ':shelved' intact!
+        (5.2) Removing native source in a temp copy -> evaluate_candidates, evaluate_lifecycle, AND
+              extract_journal_goal_state(verify_sources=True) ALL agree (source_unverified, 0 active, 0 shelved)!
+        """
+        import shutil
+        import daily_goal_sidecar as sidecar
+        from research.goal_lifecycle import evaluate_lifecycle
+
+        def _mk_native(native_path: Path, thread_id: str, turn_id: str, text: str) -> tuple[dict, dict]:
+            msg = {"method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "userMessage", "content": [{"type": "text", "text": text}]}}}
+            with native_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"direction": "incoming", "message": msg}, ensure_ascii=False) + "\n")
+            raw = native_path.read_bytes()
+            in_id = f"input:{turn_id}"
+            tsha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            in_rec = {
+                "object_id": in_id, "object_type": "workflow_request_input", "owner": "operator", "status": "registered",
+                "source_object_ids": [], "source_event_ids": [f"ev-{turn_id}"],
+                "metadata": {"input_id": in_id, "text": text, "raw_text_sha256": tsha,
+                             "provenance": {"thread_id": thread_id, "turn_id": turn_id},
+                             "host_input_origin": {"channel": "registered_user_entry", "input_id": in_id, "raw_text_sha256": tsha}},
+            }
+            org = {"path": str(native_path), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "thread_id": thread_id, "turn_id": turn_id, "text_sha256": tsha}
+            return in_rec, org
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            prof = tmp / "profile"
+            tid = "thr-ce5"
+            native_p = tmp / "app-server-events.jsonl"
+            with ContinuityJournal(prof, create=True) as store:
+                # Track 1 (artifact horizon on refine+shelved_topic -> derived Oracle CDS :shelved MUST be excluded)
+                u1, u2 = "Track 1 SOXX and Oracle CDS.", "Track 1 focus SOXX, shelve Oracle CDS."
+                in1, o1 = _mk_native(native_p, tid, "t1a", u1)
+                r1 = sidecar.persist_sidecar_validation_to_journal(
+                    store=store, thread_id=tid, turn_id="t1a", user_request=u1,
+                    validation=sidecar.validate_sidecar_proposal({"operation": "establish", "candidate_id": None, "parent_id": None, "horizon": "open", "summary": "Track 1 SOXX", "verbatim_quote": "SOXX and Oracle CDS", "shelved_topic": None, "standing_constraint": None}, user_request=u1, active_candidate_ids=set()),
+                    input_record=in1, input_origin=o1,
+                )
+                in2, o2 = _mk_native(native_p, tid, "t1b", u2)
+                r2 = sidecar.persist_sidecar_validation_to_journal(
+                    store=store, thread_id=tid, turn_id="t1b", user_request=u2,
+                    validation=sidecar.validate_sidecar_proposal({"operation": "refine", "candidate_id": r1["candidate_id"], "parent_id": None, "horizon": "open", "summary": "Track 1 focus SOXX", "verbatim_quote": "shelve Oracle CDS", "shelved_topic": "Oracle CDS", "standing_constraint": None}, user_request=u2, active_candidate_ids={r1["candidate_id"]}),
+                    input_record=in2, input_origin=o2,
+                )
+                cid_art = r2["candidate_id"]
+                store.record_lifecycle(cid_art, "set_horizon", basis="demote to artifact", horizon="artifact")
+
+                # Track 2 (expired turn horizon on refine+shelved_topic -> derived DXY :shelved MUST be excluded at turn 2)
+                u3, u4 = "Track 2 NDX and DXY.", "Track 2 focus NDX, shelve DXY."
+                in3, o3 = _mk_native(native_p, tid, "t1c", u3)
+                r3 = sidecar.persist_sidecar_validation_to_journal(
+                    store=store, thread_id=tid, turn_id="t1c", user_request=u3,
+                    validation=sidecar.validate_sidecar_proposal({"operation": "establish", "candidate_id": None, "parent_id": None, "horizon": "open", "summary": "Track 2 NDX", "verbatim_quote": "NDX and DXY", "shelved_topic": None, "standing_constraint": None}, user_request=u3, active_candidate_ids=set()),
+                    input_record=in3, input_origin=o3,
+                )
+                in4, o4 = _mk_native(native_p, tid, "t1d", u4)
+                r4 = sidecar.persist_sidecar_validation_to_journal(
+                    store=store, thread_id=tid, turn_id="t1d", user_request=u4,
+                    validation=sidecar.validate_sidecar_proposal({"operation": "refine", "candidate_id": r3["candidate_id"], "parent_id": None, "horizon": "open", "summary": "Track 2 focus NDX", "verbatim_quote": "shelve DXY", "shelved_topic": "DXY", "standing_constraint": None}, user_request=u4, active_candidate_ids={r3["candidate_id"]}),
+                    input_record=in4, input_origin=o4,
+                )
+                cid_trn = r4["candidate_id"]
+                store.record_lifecycle(cid_trn, "set_horizon", basis="demote to turn", horizon="turn")
+
+                # Track 3 (legitimate open refine+shelved_topic -> derived Gold :shelved MUST survive!)
+                u5, u6 = "Track 3 Macro and Gold.", "Track 3 focus Macro, shelve Gold."
+                in5, o5 = _mk_native(native_p, tid, "t1e", u5)
+                r5 = sidecar.persist_sidecar_validation_to_journal(
+                    store=store, thread_id=tid, turn_id="t1e", user_request=u5,
+                    validation=sidecar.validate_sidecar_proposal({"operation": "establish", "candidate_id": None, "parent_id": None, "horizon": "open", "summary": "Track 3 Macro", "verbatim_quote": "Macro and Gold", "shelved_topic": None, "standing_constraint": None}, user_request=u5, active_candidate_ids=set()),
+                    input_record=in5, input_origin=o5,
+                )
+                in6, o6 = _mk_native(native_p, tid, "t1f", u6)
+                r6 = sidecar.persist_sidecar_validation_to_journal(
+                    store=store, thread_id=tid, turn_id="t1f", user_request=u6,
+                    validation=sidecar.validate_sidecar_proposal({"operation": "refine", "candidate_id": r5["candidate_id"], "parent_id": None, "horizon": "open", "summary": "Track 3 focus Macro", "verbatim_quote": "shelve Gold", "shelved_topic": "Gold", "standing_constraint": None}, user_request=u6, active_candidate_ids={r5["candidate_id"]}),
+                    input_record=in6, input_origin=o6,
+                )
+                cid_ok = r6["candidate_id"]
+
+                _append_turn(store, tid, "t1", "input:t1f")
+                _append_turn(store, tid, "t2", "in-t2")
+
+            # (5.1) Reopen and verify ALL entrypoints exclude cid_art:shelved & cid_trn:shelved while keeping cid_ok:shelved!
+            with ContinuityJournal(prof, create=False) as reopened:
+                pol = GuardedProjectionPolicy(mode="guarded_projection")
+                dos, tel = reopened.guarded_view(tid, policy=pol, current_turn=2)
+                lc = evaluate_lifecycle(reopened, tid, policy=pol, current_turn=2)
+                j_st = sidecar.extract_journal_goal_state(reopened, tid, current_turn=2, for_next_turn=False, verify_sources=True)
+                self.assertEqual(lc[cid_art]["status"], "artifact_excluded")
+                self.assertEqual(lc[cid_trn]["status"], "expired_turn")
+                self.assertEqual(lc[cid_ok]["status"], "active_candidate")
+                self.assertEqual([h["candidate_id"] for h in dos["heads"]], [cid_ok])
+                self.assertEqual([h["candidate_id"] for h in tel["projected_shelved_heads"]], [f"{cid_ok}:shelved"])
+                self.assertEqual([h["candidate_id"] for h in j_st["active_heads"]], [cid_ok])
+                self.assertEqual([h["candidate_id"] for h in j_st["shelved_heads"]], [f"{cid_ok}:shelved"])
+
+            # (5.2) Strip native source in temp copy -> evaluate_candidates, evaluate_lifecycle, AND strict extractor ALL agree!
+            prof_copy = tmp / "profile_no_native"
+            shutil.copytree(prof, prof_copy)
+            native_p.unlink()
+            with ContinuityJournal(prof_copy, create=False) as reopened_missing:
+                pol = GuardedProjectionPolicy(mode="guarded_projection")
+                dos_m, tel_m = reopened_missing.guarded_view(tid, policy=pol, current_turn=2)
+                lc_m = evaluate_lifecycle(reopened_missing, tid, policy=pol, current_turn=2)
+                j_st_m = sidecar.extract_journal_goal_state(reopened_missing, tid, current_turn=2, for_next_turn=False, verify_sources=True)
+                self.assertEqual(lc_m[cid_ok]["status"], "source_unverified")
+                self.assertEqual(dos_m["heads"], [])
+                self.assertEqual(tel_m["projected_heads"], [])
+                self.assertEqual(tel_m["projected_shelved_heads"], [])
+                self.assertEqual(j_st_m["active_heads"], [])
+                self.assertEqual(j_st_m["shelved_heads"], [])
+
+    def test_audit_r3_forged_resume_flag_and_selective_unverified_reopen_source(self):
+        """Audit R3 Counterexamples 3a & 4:
+        (3a) Formal study.run_from() on a disk-completed checkpoint while caller passes BOTH
+             state_recoverable=True AND host_stage_resume_verified=True MUST overwrite to
+             host_stage_resume_verified=False and fail-closed suppress!
+        (4)  Selectively stripping ONLY the reopen turn's native source while keeping the original
+             shelve's native source intact MUST NOT allow the source_unverified reopen record to
+             suppress the verified original shelved reminder across ALL 4 entrypoints + reopen!
+        """
+        import shutil
+        import daily_goal_sidecar as sidecar
+        from research.goal_lifecycle import evaluate_lifecycle
+
+        # --- (3a) Forged host_stage_resume_verified=True + state_recoverable=True on disk-completed checkpoint ---
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            home = root / "cpu-profiles" / "r3_forged_flag"
+            home.mkdir(parents=True)
+            ws = home / "workspace"
+            ws.mkdir()
+            (ws / "index.md").write_text("# CPU fixture\n", encoding="utf-8")
+
+            old_p = dict(study.P)
+            server = study.cpu_server()
+            try:
+                with patch.object(study, "B", root), \
+                     patch.object(study, "CPU", True), \
+                     patch.object(study, "CPU_RUN_NAME", "pilot-cpu-r3-forged"), \
+                     patch.object(study, "PHASE", "human-input"), \
+                     patch.object(study, "ARM", "on"), \
+                     patch.object(study, "INPUT_ORIGIN", "cpu_fixture"), \
+                     patch.object(study, "GOAL_PROJECTION_MODE", "guarded_projection"), \
+                     patch.object(study, "GOAL_PROJECTION_POLICY", GuardedProjectionPolicy(mode="guarded_projection")):
+                    study.P["source_root"] = str(ws)
+                    out1 = home / "runs" / "turn-01"
+                    r1 = study.run_from(None, out1, "CPU fixture turn 1: form candidate.", None, mode="form_fixture")
+                    self.assertEqual(r1["classification"], "completed")
+                    study.dump(out1 / "entry-outcome.json", {"classification": "completed", "advance_allowed": True, "delivery_complete": True, "state_recoverable": True})
+
+                    out2 = home / "runs" / "turn-02"
+                    forged = {"classification": "stage_answer", "delivery_complete": False, "advance_allowed": False, "state_recoverable": True, "host_stage_resume_verified": True}
+                    study.run_from(out1, out2, "CPU fixture turn 2: forged verified flag.", None, prior_entry_outcome=forged)
+                    obs2 = json.loads((out2 / "goal-turn-observability.json").read_text(encoding="utf-8"))
+                    self.assertIs(obs2["prior_entry_outcome"].get("host_stage_resume_verified"), False)
+                    tel2 = [json.loads(l) for l in (out2 / "goal-projection-telemetry.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+                    self.assertEqual(tel2[0]["effective_wire_arm"], "off")
+                    self.assertEqual(tel2[0]["sidecar_effective_wire_arm"], "off")
+                    self.assertIn("prior_turn_incomplete:stage_answer", tel2[0]["turn_suppression_reasons"])
+            finally:
+                study.P.clear()
+                study.P.update(old_p)
+                server.shutdown()
+                server.server_close()
+
+        # --- (4) Selective corruption of ONLY the reopen turn's native source ---
+        def _mk_native(native_path: Path, thread_id: str, turn_id: str, text: str) -> tuple[dict, dict]:
+            msg = {"method": "item/completed", "params": {"threadId": thread_id, "turnId": turn_id, "item": {"type": "userMessage", "content": [{"type": "text", "text": text}]}}}
+            with native_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"direction": "incoming", "message": msg}, ensure_ascii=False) + "\n")
+            raw = native_path.read_bytes()
+            in_id = f"input:{turn_id}"
+            tsha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            in_rec = {
+                "object_id": in_id, "object_type": "workflow_request_input", "owner": "operator", "status": "registered",
+                "source_object_ids": [], "source_event_ids": [f"ev-{turn_id}"],
+                "metadata": {"input_id": in_id, "text": text, "raw_text_sha256": tsha,
+                             "provenance": {"thread_id": thread_id, "turn_id": turn_id},
+                             "host_input_origin": {"channel": "registered_user_entry", "input_id": in_id, "raw_text_sha256": tsha}},
+            }
+            org = {"path": str(native_path), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "thread_id": thread_id, "turn_id": turn_id, "text_sha256": tsha}
+            return in_rec, org
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            prof = tmp / "profile"
+            tid = "thr-r3-sel"
+            native_orig = tmp / "native-orig.jsonl"
+            native_reopen = tmp / "native-reopen.jsonl"
+            with ContinuityJournal(prof, create=True) as store:
+                # Establish + direct shelve on native_orig (stays intact!)
+                u1 = "研究 Oracle CDS 与信用风险。"
+                in1, o1 = _mk_native(native_orig, tid, "t1", u1)
+                r1 = sidecar.persist_sidecar_validation_to_journal(
+                    store=store, thread_id=tid, turn_id="t1", user_request=u1,
+                    validation=sidecar.validate_sidecar_proposal({"operation": "establish", "candidate_id": None, "parent_id": None, "horizon": "open", "summary": "Oracle CDS", "verbatim_quote": "研究 Oracle CDS", "shelved_topic": None, "standing_constraint": None}, user_request=u1, active_candidate_ids=set()),
+                    input_record=in1, input_origin=o1,
+                )
+                u2 = "先搁置 Oracle CDS 数据。"
+                in2, o2 = _mk_native(native_orig, tid, "t2", u2)
+                r2 = sidecar.persist_sidecar_validation_to_journal(
+                    store=store, thread_id=tid, turn_id="t2", user_request=u2,
+                    validation=sidecar.validate_sidecar_proposal({"operation": "shelve", "candidate_id": r1["candidate_id"], "parent_id": None, "horizon": "open", "summary": "搁置 Oracle CDS", "verbatim_quote": "搁置 Oracle CDS 数据", "shelved_topic": "Oracle CDS 数据", "standing_constraint": None}, user_request=u2, active_candidate_ids={r1["candidate_id"]}),
+                    input_record=in2, input_origin=o2,
+                )
+                cid_sh = r2["candidate_id"]
+                # Also establish + refine+shelved_topic on native_orig (stays intact!)
+                u3 = "研究 SOXX 与 DXY 指数。"
+                in3, o3 = _mk_native(native_orig, tid, "t3", u3)
+                r3 = sidecar.persist_sidecar_validation_to_journal(
+                    store=store, thread_id=tid, turn_id="t3", user_request=u3,
+                    validation=sidecar.validate_sidecar_proposal({"operation": "establish", "candidate_id": None, "parent_id": None, "horizon": "open", "summary": "SOXX 与 DXY", "verbatim_quote": "SOXX 与 DXY", "shelved_topic": None, "standing_constraint": None}, user_request=u3, active_candidate_ids=set()),
+                    input_record=in3, input_origin=o3,
+                )
+                u4 = "聚焦 SOXX，搁置 DXY 指数。"
+                in4, o4 = _mk_native(native_orig, tid, "t4", u4)
+                r4 = sidecar.persist_sidecar_validation_to_journal(
+                    store=store, thread_id=tid, turn_id="t4", user_request=u4,
+                    validation=sidecar.validate_sidecar_proposal({"operation": "refine", "candidate_id": r3["candidate_id"], "parent_id": None, "horizon": "open", "summary": "聚焦 SOXX", "verbatim_quote": "搁置 DXY 指数", "shelved_topic": "DXY 指数", "standing_constraint": None}, user_request=u4, active_candidate_ids={r3["candidate_id"]}),
+                    input_record=in4, input_origin=o4,
+                )
+                cid_ref = r4["candidate_id"]
+                # Reopen turn on SEPARATE native_reopen file (will be stripped in temp copy!)
+                u5 = "把 Oracle CDS 重新纳入模型。把 DXY 指数重新纳入模型。"
+                in5, o5 = _mk_native(native_reopen, tid, "t5", u5)
+                r5 = sidecar.persist_sidecar_validation_to_journal(
+                    store=store, thread_id=tid, turn_id="t5", user_request=u5,
+                    validation=sidecar.validate_sidecar_proposal({"operation": "refine", "candidate_id": cid_ref, "parent_id": None, "horizon": "open", "summary": "重新纳入 Oracle CDS 与 DXY 指数", "verbatim_quote": "把 Oracle CDS 重新纳入模型", "shelved_topic": None, "standing_constraint": None}, user_request=u5, active_candidate_ids={cid_ref}),
+                    input_record=in5, input_origin=o5,
+                )
+                cid_ro = r5["candidate_id"]
+                self.assertEqual(len(r5["reopened_shelved"]), 2)
+
+            # Before stripping native_reopen: reopen record is verified -> both shelved cleared
+            with ContinuityJournal(prof, create=False) as re_ok:
+                st_ok = sidecar.extract_journal_goal_state(re_ok, tid, for_next_turn=False, verify_sources=True)
+                self.assertEqual(st_ok["shelved_heads"], [])
+
+            # Strip ONLY native_reopen in temp copy while keeping native_orig 100% intact!
+            prof_copy = tmp / "profile_reopen_stripped"
+            shutil.copytree(prof, prof_copy)
+            native_reopen.unlink()
+            with ContinuityJournal(prof_copy, create=False) as re_corrupt:
+                pol = GuardedProjectionPolicy(mode="guarded_projection")
+                _, tel = re_corrupt.guarded_view(tid, policy=pol)
+                lc = evaluate_lifecycle(re_corrupt, tid, policy=pol)
+                j_st = sidecar.extract_journal_goal_state(re_corrupt, tid, for_next_turn=False, verify_sources=True)
+                _, j_sh = sidecar._extract_journal_sidecar_heads(re_corrupt, tid, for_next_turn=False, verify_sources=True)
+
+                # Reopen record is source_unverified; verified original shelved reminders MUST remain active/approved!
+                self.assertEqual(lc[cid_ro]["status"], "source_unverified")
+                self.assertEqual(lc[cid_sh]["status"], "shelved")
+                self.assertEqual(set(h["candidate_id"] for h in tel["projected_shelved_heads"]), {cid_sh, f"{cid_ref}:shelved"})
+                self.assertEqual(set(h["candidate_id"] for h in j_st["shelved_heads"]), {cid_sh, f"{cid_ref}:shelved"})
+                self.assertEqual(set(h["candidate_id"] for h in j_sh), {cid_sh, f"{cid_ref}:shelved"})
+
+                # Audit R4 Counterexample 2: Next formal post-turn sidecar call on THIS SAME reopened Journal
+                # MUST use strict verify_sources=True so active_heads excludes the source_unverified reopen
+                # record ('重新纳入 Oracle CDS') AND shelved_heads STILL carries the verified Oracle CDS reminder!
+                captured_sidecar_req = {}
+                def _capture_client(req_payload):
+                    captured_sidecar_req["payload"] = req_payload
+                    return {"id": "cap-r4", "status": "completed", "output_text": json.dumps({
+                        "operation": "noop", "candidate_id": None, "parent_id": None, "horizon": "open",
+                        "summary": "", "verbatim_quote": "", "shelved_topic": None, "standing_constraint": None,
+                    })}
+                u6 = "继续核对当前主线。"
+                in6, o6 = _mk_native(native_orig, tid, "t6", u6)
+                sidecar.run_post_turn_sidecar_for_journal(
+                    store=re_corrupt, thread_id=tid, turn_id="t6", user_request=u6,
+                    assistant_final_text="ok", out_dir=tmp / "out_r4_post", base_url="http://127.0.0.1:1",
+                    model="mock", client=_capture_client, input_record=in6, input_origin=o6,
+                )
+                self.assertIn("payload", captured_sidecar_req)
+                sc_user_payload = json.loads(captured_sidecar_req["payload"]["input"][1]["content"][0]["text"])
+                for ah in sc_user_payload["active_heads"]:
+                    self.assertNotIn("重新纳入 Oracle CDS", ah.get("summary", ""))
+                    self.assertNotEqual(ah.get("candidate_id"), cid_ro)
+                self.assertTrue(
+                    any("Oracle CDS" in (sh.get("shelved_topic") or "") for sh in sc_user_payload["shelved_heads"]),
+                    f"Expected verified Oracle CDS in sidecar input shelved_heads, got {sc_user_payload['shelved_heads']}",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
