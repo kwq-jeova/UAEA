@@ -132,6 +132,12 @@ try {
     $unreachWarn = (Write-CliSyncNotice $stUnreach 6>&1 | Out-String)
     Check ($unreachWarn.Contains('无法校验')) 'CLI emits explicit unverified warning when source unreachable'
 
+    # 12. Bounded sync probe timeout -> returns unverified loudly without stalling startup
+    $swTimeout = [Diagnostics.Stopwatch]::StartNew()
+    $stTimeout = Get-LauncherSyncState $installedLauncher $repoWin 150 2000
+    $swTimeout.Stop()
+    Check ($stTimeout.State -eq 'unverified' -and $stTimeout.Reason.Contains('仓库校验超时') -and $swTimeout.ElapsedMilliseconds -lt 1200) "bounded UNC sync timeout returns unverified loudly in $($swTimeout.ElapsedMilliseconds)ms"
+
 } finally {
     $target = [IO.Path]::GetFullPath($fixture)
     if ([IO.Path]::GetDirectoryName($target).TrimEnd('\') -eq $tempRoot.TrimEnd('\') -and [IO.Path]::GetFileName($target) -match '^uaea-sync-fixture-[0-9a-f]{32}$') {

@@ -209,3 +209,58 @@ function Read-MenuKey { 'Enter' }
 foreach ($k in @('E','Escape')) { $keys.Enqueue($k) }
 $errOut = (Show-Launcher $false 6>&1 | Out-String -Width 400)
 Check ($errOut.Contains('完整状态 / 错误信息') -and $errOut.Contains('TAIL_MARKER') -and $script:listCalls -eq 1) 'key E opens full untruncated error view without extra WSL refresh'
+
+# Receive-UaeaJson timeout kills a hung child process cleanly and surfaces an explicit error.
+$timeoutCheck = & {
+    . $Launcher -Distro fixture -DailyDir '/fixture/daily'
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+    $psi.Arguments = '-NoProfile -Command "Start-Sleep -Seconds 30"'
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.RedirectStandardInput = $true
+    $proc = [Diagnostics.Process]::Start($psi)
+    $childPid = $proc.Id
+    $proc.StandardInput.Close()
+    $job = @{Process=$proc; Stdout=$proc.StandardOutput.ReadToEndAsync(); Stderr=$proc.StandardError.ReadToEndAsync(); Tool='session_manager'; Action='list'}
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $msg = ''
+    try {
+        [void](Receive-UaeaJson $job 350)
+    } catch {
+        $msg = $_.Exception.Message
+    }
+    $sw.Stop()
+    Start-Sleep -Milliseconds 100
+    $stillAlive = [bool](Get-Process -Id $childPid -ErrorAction SilentlyContinue)
+    return $msg.Contains('响应超时') -and $msg.Contains('F5 重试') -and !$stillAlive -and ($sw.ElapsedMilliseconds -lt 3000)
+}
+Check $timeoutCheck 'Receive-UaeaJson enforces timeout, kills hung child and surfaces explicit error'
+
+# Get-LauncherSnapshot disposes both child handles cleanly when one fails or times out.
+$disposeCheck = & {
+    . $Launcher -Distro fixture -DailyDir '/fixture/daily'
+    $script:disposed = @()
+    $script:killed = @()
+    function New-FakeProc([string]$Tag, [bool]$Exited) {
+        $obj = New-Object PSObject -Property @{Tag=$Tag; HasExited=$Exited}
+        $obj | Add-Member -MemberType ScriptMethod -Name Kill -Value { $script:killed += $this.Tag; $this.HasExited = $true }
+        $obj | Add-Member -MemberType ScriptMethod -Name Dispose -Value { $script:disposed += $this.Tag }
+        return $obj
+    }
+    function Start-UaeaJson($Tool, $CommandArgs, $RunMode=$script:LaunchMode) {
+        return @{Tool=$Tool; Action=$CommandArgs[0]; Process=(New-FakeProc $Tool $false)}
+    }
+    function Receive-UaeaJson($Job) {
+        if ($Job.Tool -eq 'session_manager') {
+            Stop-UaeaJob $Job
+            throw 'session_manager 响应超时（超过 15 秒，F5 重试）'
+        }
+        Stop-UaeaJob $Job
+        return @{state='ready'; detail='ok'}
+    }
+    $snap = Get-LauncherSnapshot
+    return ($snap.ListError.Contains('响应超时')) -and ($script:disposed -contains 'session_manager') -and ($script:disposed -contains 'launcher_service') -and ($script:killed -contains 'session_manager')
+}
+Check $disposeCheck 'Get-LauncherSnapshot kills and disposes handles cleanly on timeout/failure'

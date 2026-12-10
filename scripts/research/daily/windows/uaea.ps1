@@ -134,7 +134,91 @@ function Test-PowerShellSyntax([string]$Path) {
     return @{Valid=($list.Count -eq 0); Errors=$list}
 }
 
-function Get-LauncherSyncState([string]$ScriptPath = $script:LauncherScriptPath, [string]$OverrideSourceDir = $SyncSourceOverride) {
+function Invoke-RepoSyncProbe([string]$SourceDir, [int]$TimeoutMs = 1500, [int]$TestDelayMs = 0) {
+    $ps = [PowerShell]::Create()
+    [void]$ps.AddScript({
+        param([string]$Dir, [int]$DelayMs)
+        if ($DelayMs -gt 0) { Start-Sleep -Milliseconds $DelayMs }
+        $repoEntry = Join-Path $Dir 'uaea.ps1'
+        if (!(Test-Path -LiteralPath $repoEntry -PathType Leaf)) {
+            return @{Found=$false; RepoEntry=$repoEntry; Error=$null}
+        }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            $repoSha = ([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($repoEntry))) -replace '-', '').ToLowerInvariant()
+            $repoInstaller = Join-Path $Dir 'install-uaea.ps1'
+            $instSha = $null
+            if (Test-Path -LiteralPath $repoInstaller -PathType Leaf) {
+                $instSha = ([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($repoInstaller))) -replace '-', '').ToLowerInvariant()
+            }
+        } finally { $sha.Dispose() }
+        # Resolve short git commit in pure .NET (no subprocess)
+        $commit = $null
+        $cur = $Dir
+        for ($depth = 0; $depth -lt 10 -and $cur; $depth++) {
+            $dotGit = Join-Path $cur '.git'
+            $gitDir = $null
+            if (Test-Path -LiteralPath $dotGit -PathType Container) { $gitDir = $dotGit }
+            elseif (Test-Path -LiteralPath $dotGit -PathType Leaf) {
+                $ptr = [IO.File]::ReadAllText($dotGit).Trim()
+                if ($ptr -match '^gitdir:\s*(.+)$') {
+                    $rawT = $Matches[1].Trim().Replace('/', '\')
+                    $gitDir = if ([IO.Path]::IsPathRooted($rawT)) { $rawT } else { Join-Path $cur $rawT }
+                }
+            }
+            if ($gitDir) {
+                $headPath = Join-Path $gitDir 'HEAD'
+                if (Test-Path -LiteralPath $headPath -PathType Leaf) {
+                    $head = [IO.File]::ReadAllText($headPath).Trim()
+                    $hash = $null
+                    if ($head -match '^ref:\s*(.+)$') {
+                        $refRel = $Matches[1].Trim()
+                        $refFile = Join-Path $gitDir ($refRel.Replace('/', '\'))
+                        if (Test-Path -LiteralPath $refFile -PathType Leaf) {
+                            $hash = [IO.File]::ReadAllText($refFile).Trim()
+                        } else {
+                            $packed = Join-Path $gitDir 'packed-refs'
+                            if (Test-Path -LiteralPath $packed -PathType Leaf) {
+                                foreach ($line in [IO.File]::ReadAllLines($packed)) {
+                                    if ($line -match '^([0-9a-fA-F]{40})\s+(.+)$' -and $Matches[2].Trim() -ceq $refRel) {
+                                        $hash = $Matches[1]; break
+                                    }
+                                }
+                            }
+                        }
+                    } elseif ($head -match '^[0-9a-fA-F]{40}$') {
+                        $hash = $head
+                    }
+                    if ($hash -and $hash -match '^[0-9a-fA-F]{7,40}$') { $commit = $hash.Substring(0, 7).ToLowerInvariant() }
+                }
+                break
+            }
+            $parent = Split-Path -Path $cur -Parent
+            if (!$parent -or $parent -eq $cur) { break }
+            $cur = $parent
+        }
+        return @{Found=$true; RepoEntry=$repoEntry; RepoSha=$repoSha; InstallerSha=$instSha; RepoCommit=$commit; Error=$null}
+    }).AddArgument($SourceDir).AddArgument($TestDelayMs)
+    $async = $ps.BeginInvoke()
+    if (!$async.AsyncWaitHandle.WaitOne($TimeoutMs)) {
+        try { [void]$ps.BeginStop($null, $null) } catch {}
+        return @{TimedOut=$true}
+    }
+    try {
+        $out = $ps.EndInvoke($async)
+        if ($ps.HadErrors -and $ps.Streams.Error.Count -gt 0) {
+            return @{TimedOut=$false; Found=$false; Error=$ps.Streams.Error[0].Exception.Message}
+        }
+        if ($out -and $out.Count -gt 0) { return $out[0] }
+        return @{TimedOut=$false; Found=$false; Error='仓库探针未返回结果'}
+    } catch {
+        return @{TimedOut=$false; Found=$false; Error=$_.Exception.Message}
+    } finally {
+        try { $ps.Dispose() } catch {}
+    }
+}
+
+function Get-LauncherSyncState([string]$ScriptPath = $script:LauncherScriptPath, [string]$OverrideSourceDir = $SyncSourceOverride, [int]$ProbeTimeoutMs = 1500, [int]$TestProbeDelayMs = 0) {
     if (!$ScriptPath -or !(Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
         return @{
             State='unverified'; InstalledVersion='unknown'; RepoVersion=$null
@@ -176,37 +260,69 @@ function Get-LauncherSyncState([string]$ScriptPath = $script:LauncherScriptPath,
     $installedVer = if ($meta -and $meta.display_version) { [string]$meta.display_version }
                     elseif ($meta -and $meta.git_commit) { [string]$meta.git_commit }
                     else { 'sha-' + $localSha.Substring(0, 7) }
+    $shimOutdatedBase = !$meta -or !$meta.shim_version -or ([int]$meta.shim_version -lt $script:ExpectedShimVersion)
     $repoEntry = Join-Path $sourceDir 'uaea.ps1'
     try {
-        if (!(Test-Path -LiteralPath $repoEntry -PathType Leaf)) {
-            return @{
-                State='unverified'; InstalledVersion=$installedVer; RepoVersion=$null
-                LocalSha=$localSha; RepoSha=$null; SourceDir=$sourceDir
-                Reason="无法访问仓库文件：$repoEntry"
-                ShimOutdated=(!$meta -or [int]$meta.shim_version -lt $script:ExpectedShimVersion)
-                MetaPresent=$metaPresent
+        $probe = $null
+        if ($sourceDir.StartsWith('\\') -or $TestProbeDelayMs -gt 0) {
+            $probe = Invoke-RepoSyncProbe $sourceDir $ProbeTimeoutMs $TestProbeDelayMs
+            if ($probe.TimedOut) {
+                return @{
+                    State='unverified'; InstalledVersion=$installedVer; RepoVersion=$null
+                    LocalSha=$localSha; RepoSha=$null; SourceDir=$sourceDir
+                    Reason="仓库校验超时（超过 ${ProbeTimeoutMs} ms）：$sourceDir"
+                    ShimOutdated=$shimOutdatedBase; MetaPresent=$metaPresent
+                }
             }
+            if ($probe.Error) {
+                return @{
+                    State='unverified'; InstalledVersion=$installedVer; RepoVersion=$null
+                    LocalSha=$localSha; RepoSha=$null; SourceDir=$sourceDir
+                    Reason=('校验仓库同步失败：' + (Get-Printable $probe.Error))
+                    ShimOutdated=$shimOutdatedBase; MetaPresent=$metaPresent
+                }
+            }
+            if (!$probe.Found) {
+                return @{
+                    State='unverified'; InstalledVersion=$installedVer; RepoVersion=$null
+                    LocalSha=$localSha; RepoSha=$null; SourceDir=$sourceDir
+                    Reason="无法访问仓库文件：$repoEntry"
+                    ShimOutdated=$shimOutdatedBase; MetaPresent=$metaPresent
+                }
+            }
+            $repoSha = $probe.RepoSha
+            $repoCommit = $probe.RepoCommit
+            $repoInstSha = $probe.InstallerSha
+        } else {
+            if (!(Test-Path -LiteralPath $repoEntry -PathType Leaf)) {
+                return @{
+                    State='unverified'; InstalledVersion=$installedVer; RepoVersion=$null
+                    LocalSha=$localSha; RepoSha=$null; SourceDir=$sourceDir
+                    Reason="无法访问仓库文件：$repoEntry"
+                    ShimOutdated=$shimOutdatedBase; MetaPresent=$metaPresent
+                }
+            }
+            $repoSha = Get-FileSha256Hex $repoEntry
+            $repoCommit = Get-GitShortCommitFromPath $sourceDir
+            $repoInstaller = Join-Path $sourceDir 'install-uaea.ps1'
+            $repoInstSha = if (Test-Path -LiteralPath $repoInstaller -PathType Leaf) { Get-FileSha256Hex $repoInstaller } else { $null }
         }
-        $repoSha = Get-FileSha256Hex $repoEntry
-        $repoCommit = Get-GitShortCommitFromPath $sourceDir
         $repoVer = if ($repoCommit) { $repoCommit } else { 'sha-' + $repoSha.Substring(0, 7) }
-        $repoInstaller = Join-Path $sourceDir 'install-uaea.ps1'
         $installerChanged = $false
-        if ($meta -and $meta.installer_sha256 -and (Test-Path -LiteralPath $repoInstaller -PathType Leaf)) {
-            $installerChanged = (Get-FileSha256Hex $repoInstaller) -cne [string]$meta.installer_sha256
+        if ($meta -and $meta.installer_sha256 -and $repoInstSha) {
+            $installerChanged = $repoInstSha -cne [string]$meta.installer_sha256
         }
-        $shimOutdated = !$meta -or !$meta.shim_version -or ([int]$meta.shim_version -lt $script:ExpectedShimVersion)
-        if ($localSha -cne $repoSha -or $shimOutdated -or $installerChanged) {
+        if ($localSha -cne $repoSha -or $shimOutdatedBase -or $installerChanged) {
             if ($repoVer -ceq $installedVer) {
                 $repoVer = if ($localSha -cne $repoSha) { "$repoVer*" } else { "$repoVer·shim" }
             }
             $reason = if ($localSha -cne $repoSha) { '本机已安装版本与仓库源码不一致' }
-                      elseif ($shimOutdated) { '命令模块版本需升级至 shim v2' }
+                      elseif ($shimOutdatedBase) { '命令模块版本需升级至 shim v2' }
                       else { '安装器元数据已更新' }
             return @{
                 State='stale'; InstalledVersion=$installedVer; RepoVersion=$repoVer
                 LocalSha=$localSha; RepoSha=$repoSha; SourceDir=$sourceDir
-                Reason=$reason; ShimOutdated=$shimOutdated; MetaPresent=$metaPresent
+                Reason=$reason; ShimOutdated=$shimOutdatedBase; MetaPresent=$metaPresent
             }
         }
         return @{
@@ -219,8 +335,7 @@ function Get-LauncherSyncState([string]$ScriptPath = $script:LauncherScriptPath,
             State='unverified'; InstalledVersion=$installedVer; RepoVersion=$null
             LocalSha=$localSha; RepoSha=$null; SourceDir=$sourceDir
             Reason=('校验仓库同步失败：' + (Get-Printable $_.Exception.Message))
-            ShimOutdated=(!$meta -or [int]$meta.shim_version -lt $script:ExpectedShimVersion)
-            MetaPresent=$metaPresent
+            ShimOutdated=$shimOutdatedBase; MetaPresent=$metaPresent
         }
     }
 }
@@ -416,8 +531,20 @@ function Get-Printable([string]$Value) {
     ($Value -replace '[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]', ' ').Trim()
 }
 
+function Get-DefaultUaeaTimeoutMs([string]$Tool, [string]$SubAction) {
+    if ($SubAction -in @('stop','purge','purge-plan','start')) { return 30000 }
+    return 15000
+}
+
+function Stop-UaeaJob($Job) {
+    if (!$Job -or !$Job.Process) { return }
+    try { if (!$Job.Process.HasExited) { $Job.Process.Kill() } } catch {}
+    try { $Job.Process.Dispose() } catch {}
+}
+
 function Start-UaeaJson([string]$Tool, [string[]]$CommandArgs, [string]$RunMode=$script:LaunchMode) {
     $argv = @(Get-WslPrefix $RunMode) + @('python3', '-B', "$DailyDir/$Tool.py") + $CommandArgs
+    $subAction = if ($CommandArgs -and $CommandArgs.Count -gt 0) { [string]$CommandArgs[0] } else { '' }
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $WslExe
     $info.Arguments = ($argv | ForEach-Object { ConvertTo-ProcessArgument $_ }) -join ' '
@@ -432,16 +559,32 @@ function Start-UaeaJson([string]$Tool, [string[]]$CommandArgs, [string]$RunMode=
         $proc.StandardInput.Close()
         $stdout = $proc.StandardOutput.ReadToEndAsync()
         $stderr = $proc.StandardError.ReadToEndAsync()
-        return @{Process=$proc; Stdout=$stdout; Stderr=$stderr; Tool=$Tool}
+        return @{Process=$proc; Stdout=$stdout; Stderr=$stderr; Tool=$Tool; Action=$subAction}
     } catch { $proc.Dispose(); throw }
 }
 
-function Receive-UaeaJson($Job) {
+function Receive-UaeaJson($Job, [int]$TimeoutMs = 0, [switch]$AllowCancel) {
     $proc = $Job.Process
+    if ($TimeoutMs -le 0) { $TimeoutMs = Get-DefaultUaeaTimeoutMs $Job.Tool $Job.Action }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
     try {
-        $proc.WaitForExit()
-        $raw = $Job.Stdout.GetAwaiter().GetResult()
-        $err = $Job.Stderr.GetAwaiter().GetResult()
+        $exited = $false
+        while ($sw.ElapsedMilliseconds -lt $TimeoutMs) {
+            $slice = [Math]::Min(150, [Math]::Max(1, $TimeoutMs - [int]$sw.ElapsedMilliseconds))
+            if ($proc.WaitForExit($slice)) { $exited = $true; break }
+            if ($AllowCancel -and ![Console]::IsInputRedirected -and [Console]::KeyAvailable) {
+                if ((Read-MenuKey) -eq 'Escape') {
+                    try { if (!$proc.HasExited) { $proc.Kill() } } catch {}
+                    throw ("{0} 已由用户按 Esc 取消（F5 重试）" -f $Job.Tool)
+                }
+            }
+        }
+        if (!$exited -and !$proc.HasExited) {
+            try { $proc.Kill() } catch {}
+            throw ("{0} 响应超时（超过 {1} 秒，F5 重试）" -f $Job.Tool, [Math]::Round($TimeoutMs / 1000.0, 1))
+        }
+        $raw = if ($Job.Stdout.Wait(2000)) { $Job.Stdout.GetAwaiter().GetResult() } else { '' }
+        $err = if ($Job.Stderr.Wait(1000)) { $Job.Stderr.GetAwaiter().GetResult() } else { '' }
         $value = $null
         if ($raw.Trim()) { $value = ConvertFrom-Json -InputObject $raw }
         if ($proc.ExitCode -ne 0 -or $null -eq $value) {
@@ -450,7 +593,10 @@ function Receive-UaeaJson($Job) {
             throw ("{0}（退出码 {1}） {2}" -f $Job.Tool,$proc.ExitCode,(Get-Printable $why))
         }
         return $value
-    } finally { $proc.Dispose() }
+    } finally {
+        try { if ($proc -and !$proc.HasExited) { $proc.Kill() } } catch {}
+        try { if ($proc) { $proc.Dispose() } } catch {}
+    }
 }
 
 function Invoke-UaeaJson([string]$Tool, [string[]]$CommandArgs, [string]$RunMode=$script:LaunchMode) {
@@ -485,7 +631,7 @@ function Resolve-ServiceStatus($SelectedStatus) {
             return $SelectedStatus
         } finally {
             foreach ($entry in $jobs) {
-                if ($entry.Job -and $entry.Job.Process) { $entry.Job.Process.Dispose() }
+                if ($entry.Job) { Stop-UaeaJob $entry.Job }
             }
         }
     } else {
@@ -545,8 +691,9 @@ $script:defaultSessionListFn = (Get-Command Get-SessionList).ScriptBlock
 $script:defaultModelStateFn = (Get-Command Get-ModelState).ScriptBlock
 $script:defaultMenuModelStateFn = (Get-Command Get-MenuModelState).ScriptBlock
 $script:defaultInvokeJsonFn = (Get-Command Invoke-UaeaJson).ScriptBlock
+$script:defaultReceiveJsonFn = (Get-Command Receive-UaeaJson).ScriptBlock
 
-function Get-LauncherSnapshot {
+function Get-LauncherSnapshot([switch]$ShowProgress, [int]$TimeoutMs = 15000) {
     $canParallel = (Get-Command Get-SessionList).ScriptBlock.Equals($script:defaultSessionListFn) -and
                    (Get-Command Get-ModelState).ScriptBlock.Equals($script:defaultModelStateFn) -and
                    (Get-Command Get-MenuModelState).ScriptBlock.Equals($script:defaultMenuModelStateFn) -and
@@ -556,27 +703,68 @@ function Get-LauncherSnapshot {
         try { $data = Get-SessionList }
         catch { $listError = $_.Exception.Message; $data = @{sessions=@(); warnings=@($listError)} }
         $service = Get-MenuModelState
-        return @{Data=$data; Service=$service; ListError=$listError}
+        return @{Data=$data; Service=$service; ListError=$listError; Cancelled=$false}
     }
     $listJob = $null; $svcJob = $null
     $listError = $null; $svcError = $null
-    try { $listJob = Start-UaeaJson 'session_manager' @('list') } catch { $listError = $_.Exception.Message }
-    try { $svcJob = Start-UaeaJson 'launcher_service' @('status') } catch { $svcError = $_.Exception.Message }
-    $data = $null
-    if ($listJob) {
-        try { $data = Receive-UaeaJson $listJob }
-        catch { $listError = $_.Exception.Message }
+    $data = $null; $service = $null
+    $cancelled = $false
+    try {
+        try { $listJob = Start-UaeaJson 'session_manager' @('list') } catch { $listError = $_.Exception.Message }
+        try { $svcJob = Start-UaeaJson 'launcher_service' @('status') } catch { $svcError = $_.Exception.Message }
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $hasRealProcs = ($listJob -and $listJob.Process) -or ($svcJob -and $svcJob.Process)
+        if ($ShowProgress -and $hasRealProcs) {
+            while ($sw.ElapsedMilliseconds -lt $TimeoutMs) {
+                $listDone = !$listJob -or !$listJob.Process -or $listJob.Process.HasExited
+                $svcDone = !$svcJob -or !$svcJob.Process -or $svcJob.Process.HasExited
+                if ($listDone -and $svcDone) { break }
+                if (![Console]::IsInputRedirected -and [Console]::KeyAvailable) {
+                    if ((Read-MenuKey) -eq 'Escape') {
+                        $cancelled = $true
+                        break
+                    }
+                }
+                Write-Host ("`r正在读取会话列表和模型状态… ({0} · Esc 取消)   " -f $sw.Elapsed.ToString('mm\:ss')) -NoNewline
+                Start-Sleep -Milliseconds 150
+            }
+            Write-Host ''
+        }
+        if ($cancelled) {
+            return @{Data=@{sessions=@(); warnings=@()}; Service=@{state='stopped'; detail='已取消'}; ListError=$null; Cancelled=$true}
+        }
+        $rem1 = [Math]::Max(200, $TimeoutMs - [int]$sw.ElapsedMilliseconds)
+        if ($listJob) {
+            try {
+                if ((Get-Command Receive-UaeaJson).ScriptBlock.Equals($script:defaultReceiveJsonFn)) {
+                    $data = Receive-UaeaJson $listJob $rem1 -AllowCancel:$ShowProgress
+                } else {
+                    $data = Receive-UaeaJson $listJob
+                }
+            } catch { $listError = $_.Exception.Message }
+            finally { $listJob = $null }
+        }
+        if ($null -eq $data) { $data = @{sessions=@(); warnings=@($listError)} }
+        $rem2 = [Math]::Max(200, $TimeoutMs - [int]$sw.ElapsedMilliseconds)
+        if ($svcJob) {
+            try {
+                $rawSvc = if ((Get-Command Receive-UaeaJson).ScriptBlock.Equals($script:defaultReceiveJsonFn)) {
+                    Receive-UaeaJson $svcJob $rem2 -AllowCancel:$ShowProgress
+                } else {
+                    Receive-UaeaJson $svcJob
+                }
+                $service = Resolve-ServiceStatus $rawSvc
+            } catch { $svcError = $_.Exception.Message }
+            finally { $svcJob = $null }
+        }
+        if ($null -eq $service) {
+            $service = @{state='blocked'; detail=$svcError; stop_allowed=$false; query_failed=$true}
+        }
+        return @{Data=$data; Service=$service; ListError=$listError; Cancelled=$false}
+    } finally {
+        Stop-UaeaJob $listJob
+        Stop-UaeaJob $svcJob
     }
-    if ($null -eq $data) { $data = @{sessions=@(); warnings=@($listError)} }
-    $service = $null
-    if ($svcJob) {
-        try { $service = Resolve-ServiceStatus (Receive-UaeaJson $svcJob) }
-        catch { $svcError = $_.Exception.Message }
-    }
-    if ($null -eq $service) {
-        $service = @{state='blocked'; detail=$svcError; stop_allowed=$false; query_failed=$true}
-    }
-    return @{Data=$data; Service=$service; ListError=$listError}
 }
 
 function Read-MenuKey { return [Console]::ReadKey($true).Key.ToString() }
@@ -1097,7 +1285,7 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
         $View.Frame=$null
         Clear-Host
         Write-Host '请放大窗口，Esc 返回' -NoNewline
-        while ([Console]::WindowHeight -lt 10 -or [Console]::WindowWidth -lt 17) {
+        while ([Console]::WindowHeight -lt 10 -or [Math]::Min([Console]::WindowWidth,[Console]::BufferWidth) -lt 17) {
             if ([Console]::KeyAvailable -and (Read-MenuKey) -eq 'Escape') { return 'Escape' }
             Start-Sleep -Milliseconds 120
         }
@@ -1320,8 +1508,10 @@ function Show-Launcher([bool]$Removed) {
     try {
         while ($true) {
             if ($refresh) {
-                if (!$data) { Write-Host '正在读取会话列表和模型状态…' }
-                $snap = Get-LauncherSnapshot
+                $initialLoad = !$data
+                if ($initialLoad) { Write-Host '正在读取会话列表和模型状态…' }
+                $snap = Get-LauncherSnapshot -ShowProgress:$initialLoad
+                if ($snap.Cancelled) { return }
                 $data = $snap.Data
                 $service = $snap.Service
                 if ($snap.ListError) {
