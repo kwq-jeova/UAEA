@@ -141,6 +141,43 @@ class NativeInputTests(unittest.TestCase):
         state = semantic.snapshot("thread")["workflow_continuity"]
         self.assertEqual(state["attempts"], [])
 
+    def test_v0_177_namespaced_native_interaction_vs_ordinary_message_user_tool(self):
+        # 1. Genuine v0.177.0 native interaction (namespace="message_user", name="request_user_input") -> 0 executions
+        semantic_native = self.app.semantic_state
+        semantic_native.prepare_turn("thread-native-177", "Ask clarification", turn_id="turn-1")
+        for item in [
+            {"type": "function_call", "namespace": "message_user", "name": "request_user_input",
+             "call_id": "native-177", "arguments": '{"questions":[]}'},
+            {"type": "function_call_output", "call_id": "native-177",
+             "output": '{"answers":{"q1":{"answers":["A"]}}}'},
+        ]:
+            semantic_native.consume_raw_event({"method": "rawResponseItem/completed", "params": {
+                "threadId": "thread-native-177", "turnId": "turn-1", "item": item}})
+        self.assertEqual(
+            semantic_native.snapshot("thread-native-177")["workflow_continuity"]["attempts"],
+            [],
+        )
+
+        # 2. Ordinary tool named "message_user" in another namespace -> 1 capability execution
+        for thread_label, call_item in [
+            ("thread-other-ns-msg", {"type": "function_call", "namespace": "slack", "name": "message_user",
+                                     "call_id": "c-slack-1", "arguments": '{"text":"hi"}'}),
+            ("thread-bare-msg", {"type": "function_call", "name": "message_user",
+                                 "call_id": "c-bare-1", "arguments": '{"text":"hi"}'}),
+            ("thread-other-ns-rui", {"type": "function_call", "namespace": "custom_plugin", "name": "request_user_input",
+                                     "call_id": "c-plug-1", "arguments": '{"q":"x"}'}),
+        ]:
+            with self.subTest(thread=thread_label):
+                semantic_native.prepare_turn(thread_label, "Send message", turn_id="turn-1")
+                semantic_native.consume_raw_event({"method": "rawResponseItem/completed", "params": {
+                    "threadId": thread_label, "turnId": "turn-1", "item": call_item}})
+                semantic_native.consume_raw_event({"method": "rawResponseItem/completed", "params": {
+                    "threadId": thread_label, "turnId": "turn-1",
+                    "item": {"type": "function_call_output", "call_id": call_item["call_id"],
+                             "output": '{"ok":true}'}}})
+                attempts = semantic_native.snapshot(thread_label)["workflow_continuity"]["attempts"]
+                self.assertEqual(len(attempts), 1)
+
     def test_human_wait_does_not_consume_turn_inference_timeout(self):
         def answer(*args, **kwargs):
             time.sleep(0.05)

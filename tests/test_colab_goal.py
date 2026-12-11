@@ -68,8 +68,21 @@ class CloudTests(unittest.TestCase):
                         app.start()
                 argv = spawn.call_args.args[0]
                 record = json.loads((self.root / "harness-versions.jsonl").read_text())
-                self.assertEqual(argv[3:5], ["-c", "features.untrusted_as_tool_output=false"])
-                self.assertEqual(argv[3:5], record["startup_cli_overrides"])
+                updated_config = tomllib.loads((app.codex_home / "config.toml").read_text())
+                self.assertEqual(argv, [str(app.codex), "app-server", "--stdio"])
+                self.assertNotIn("-c", argv)
+                self.assertNotIn("--config", argv)
+                self.assertIs(updated_config["features"]["untrusted_as_tool_output"], False)
+                self.assertEqual(
+                    updated_config["model_providers"]["uaea_local_vllm"]["base_url"],
+                    f"{app._history_bridge.base_url}/v1",
+                )
+                self.assertEqual(record["startup_cli_overrides"], [])
+                self.assertIs(record["config_toml_overrides"]["features.untrusted_as_tool_output"], False)
+                self.assertEqual(
+                    record["config_toml_overrides"]["model_providers.uaea_local_vllm.base_url"],
+                    f"{app._history_bridge.base_url}/v1",
+                )
                 self.assertFalse(record["untrusted_as_tool_output"])
                 self.assertEqual(record["research_package"]["target"], "x86_64-unknown-linux-musl")
             finally:

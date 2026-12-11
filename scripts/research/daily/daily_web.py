@@ -744,6 +744,17 @@ class DailyWebAdapter(WebAdapter):
         return response
 
 
+def _json_strict_equal(a, b):
+    """Recursive JSON equality that strictly distinguishes bool from int/float."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_json_strict_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_json_strict_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
 def stage_resume_catalogue(out, thread, specs, dump):
     """Align the verified Native working copy with this turn’s Host catalogue."""
     proof = json.loads((out / "native-copy-proof.json").read_text())
@@ -788,10 +799,21 @@ def stage_resume_catalogue(out, thread, specs, dump):
                 raise ValueError("Invalid Native catalogue snapshot")
             if snapshot["thread_id"] == thread:
                 effective, selected = snapshot["tools"], kind
+        norm = lambda tools: [
+            {k: v for k, v in tool.items() if not (k == "outputSchema" and v is None)}
+            for tool in tools
+        ]
+        norm_eff = norm(effective)
+        norm_specs = norm(specs)
         keep = lambda tools: [tool for tool in tools if tool["name"] not in WEB_NAMES]
-        if keep(effective) != keep(specs):
+        if not _json_strict_equal(keep(norm_eff), keep(norm_specs)):
             raise ValueError("Unexpected change to non-web Native tools")
-        if effective == specs:
+        specs_by_name = {tool["name"]: tool for tool in norm_specs}
+        for tool in norm_eff:
+            if tool["name"] in WEB_NAMES and tool["name"] in specs_by_name:
+                if not _json_strict_equal(tool.get("outputSchema"), specs_by_name[tool["name"]].get("outputSchema")):
+                    raise ValueError(f"Unexpected outputSchema drift on retained web tool: {tool['name']}")
+        if _json_strict_equal(norm_eff, norm_specs):
             return
         if proof["dynamic_tools_SQLite_rows"]:
             raise ValueError("Conflicting Native tool store requires review")

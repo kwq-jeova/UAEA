@@ -30,6 +30,7 @@ from h3_context_characterization import (  # noqa: E402
     DEFAULT_PORT,
     DEFAULT_RESULT_ROOT,
     DEFAULT_VLLM_ROOT,
+    apply_runtime_config_overrides,
     ensure_endpoint_not_serving,
     start_vllm,
     stop_process,
@@ -120,13 +121,12 @@ class LifecycleAppServer:
             [str(self.codex), "--version"], text=True, timeout=30, env=env).strip()
         with self.events_path.with_name("harness-versions.jsonl").open("a", encoding="utf-8") as journal:
             journal.write(json_line(provenance) + "\n")
+        apply_runtime_config_overrides(self.codex_home / "config.toml", base_url=self.base_url)
         self.process = subprocess.Popen(
             [
                 str(self.codex),
                 "app-server",
                 "--stdio",
-                "-c",
-                f'model_providers.uaea_local_vllm.base_url="{self.base_url}/v1"',
             ],
             cwd=str(self.workspace),
             env=env,

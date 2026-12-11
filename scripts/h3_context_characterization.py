@@ -112,6 +112,185 @@ def json_line(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
+CODEX_VERSION_RE = re.compile(r"^codex-cli\s+(\d+)\.(\d+)\.(\d+)$")
+_TOML_BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def parse_codex_version(reported_version: str) -> tuple[int, int, int] | None:
+    match = CODEX_VERSION_RE.fullmatch(reported_version.strip())
+    if not match:
+        return None
+    return tuple(int(part) for part in match.groups())
+
+
+def _toml_key(key: str) -> str:
+    if _TOML_BARE_KEY_RE.fullmatch(key):
+        return key
+    return json.dumps(key, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _toml_value(value: Any) -> str:
+    import datetime as _dt
+    import math as _math
+
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if _math.isnan(value):
+            return "nan"
+        if _math.isinf(value):
+            return "inf" if value > 0 else "-inf"
+        return repr(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+    if isinstance(value, (_dt.datetime, _dt.date, _dt.time)):
+        return value.isoformat()
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(item) for item in value) + "]"
+    if isinstance(value, dict):
+        inner = ", ".join(f"{_toml_key(k)} = {_toml_value(v)}" for k, v in value.items())
+        return "{ " + inner + " }" if inner else "{}"
+    raise TypeError(f"Unsupported TOML value type: {type(value).__name__}")
+
+
+def _emit_toml_body(doc: dict[str, Any], path: tuple[str, ...], out: list[str]) -> None:
+    scalars: list[tuple[str, Any]] = []
+    array_tables: list[tuple[str, list[dict[str, Any]]]] = []
+    subtables: list[tuple[str, dict[str, Any]]] = []
+    for k, v in doc.items():
+        if isinstance(v, dict):
+            subtables.append((k, v))
+        elif isinstance(v, list) and v and all(isinstance(el, dict) for el in v):
+            array_tables.append((k, v))
+        else:
+            scalars.append((k, v))
+    for k, v in scalars:
+        out.append(f"{_toml_key(k)} = {_toml_value(v)}")
+    for k, sub in subtables:
+        _emit_toml_table(sub, (*path, k), out)
+    for k, items in array_tables:
+        arr_path = (*path, k)
+        header = "[[" + ".".join(_toml_key(p) for p in arr_path) + "]]"
+        for item in items:
+            if out and out[-1] != "":
+                out.append("")
+            out.append(header)
+            _emit_toml_body(item, arr_path, out)
+
+
+def _emit_toml_table(doc: dict[str, Any], path: tuple[str, ...], out: list[str]) -> None:
+    has_scalars = any(
+        not isinstance(v, dict) and not (isinstance(v, list) and v and all(isinstance(el, dict) for el in v))
+        for v in doc.values()
+    )
+    if path and (has_scalars or not doc):
+        if out and out[-1] != "":
+            out.append("")
+        out.append("[" + ".".join(_toml_key(p) for p in path) + "]")
+    _emit_toml_body(doc, path, out)
+
+
+def _dumps_toml(doc: dict[str, Any]) -> str:
+    out: list[str] = []
+    _emit_toml_table(doc, (), out)
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def _toml_equal(a: Any, b: Any) -> bool:
+    import math as _math
+
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, float):
+        return (_math.isnan(a) and _math.isnan(b)) or a == b
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_toml_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_toml_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def apply_runtime_config_overrides(
+    config_path: Path,
+    *,
+    base_url: str | None = None,
+    untrusted_as_tool_output: bool | None = None,
+) -> dict[str, Any]:
+    """Update CODEX_HOME/config.toml atomically via real TOML parse + round-trip verification."""
+    import copy
+    import stat
+    import tomllib
+    import uuid
+
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    if config_path.exists():
+        target_mode = stat.S_IMODE(os.stat(config_path).st_mode)
+        orig_doc = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    else:
+        target_mode = 0o600
+        orig_doc = {}
+
+    expected_doc = copy.deepcopy(orig_doc)
+    applied: dict[str, Any] = {}
+    if untrusted_as_tool_output is not None:
+        features = expected_doc.get("features")
+        if features is None:
+            features = {}
+            expected_doc["features"] = features
+        elif not isinstance(features, dict):
+            raise ValueError("config.toml [features] must be a table")
+        features["untrusted_as_tool_output"] = bool(untrusted_as_tool_output)
+        applied["features.untrusted_as_tool_output"] = bool(untrusted_as_tool_output)
+    if base_url is not None:
+        normalized = str(base_url).rstrip("/")
+        target_url = normalized if normalized.endswith("/v1") else f"{normalized}/v1"
+        providers = expected_doc.get("model_providers")
+        if providers is None:
+            providers = {}
+            expected_doc["model_providers"] = providers
+        elif not isinstance(providers, dict):
+            raise ValueError("config.toml [model_providers] must be a table")
+        vllm_cfg = providers.get("uaea_local_vllm")
+        if vllm_cfg is None:
+            vllm_cfg = {}
+            providers["uaea_local_vllm"] = vllm_cfg
+        elif not isinstance(vllm_cfg, dict):
+            raise ValueError("config.toml [model_providers.uaea_local_vllm] must be a table")
+        vllm_cfg["base_url"] = target_url
+        applied["model_providers.uaea_local_vllm.base_url"] = target_url
+
+    content = _dumps_toml(expected_doc)
+    parsed = tomllib.loads(content)
+    if not _toml_equal(parsed, expected_doc):
+        raise ValueError("TOML round-trip verification failed: config.toml content diverged")
+    if untrusted_as_tool_output is not None:
+        if parsed.get("features", {}).get("untrusted_as_tool_output") is not bool(untrusted_as_tool_output):
+            raise ValueError("Failed to verify features.untrusted_as_tool_output in config.toml")
+    if base_url is not None:
+        actual_url = parsed.get("model_providers", {}).get("uaea_local_vllm", {}).get("base_url")
+        if actual_url != applied["model_providers.uaea_local_vllm.base_url"]:
+            raise ValueError("Failed to verify model_providers.uaea_local_vllm.base_url in config.toml")
+
+    tmp_path = config_path.with_name(f".{config_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_path, target_mode)
+        os.replace(tmp_path, config_path)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return applied
+
+
 def write_config(home: Path, base_url: str, context_window: int, *, model: str = DEFAULT_MODEL, n1x: bool = False, reasoning_effort: str = "none", research_isolation: bool = False) -> None:
     isolated = n1x or research_isolation
     if reasoning_effort not in {"none", "low", "medium", "high"}:
@@ -404,14 +583,13 @@ class AppServerClient:
             "CHATGPT_API_KEY",
         ):
             env.pop(name, None)
+        apply_runtime_config_overrides(self.codex_home / "config.toml", base_url=self.base_url)
         started = time.monotonic()
         self.process = subprocess.Popen(
             [
                 str(self.codex),
                 "app-server",
                 "--stdio",
-                "-c",
-                f'model_providers.uaea_local_vllm.base_url="{self.base_url}/v1"',
             ],
             cwd=str(self.workspace),
             env=env,

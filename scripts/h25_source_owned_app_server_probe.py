@@ -26,6 +26,7 @@ from runtime.capability import CapabilityMetadata, ToolResult  # noqa: E402
 from runtime.ledger import LedgerStub  # noqa: E402
 from runtime.sandbox import Sandbox  # noqa: E402
 from runtime.tools import ToolRegistry  # noqa: E402
+from scripts.h3_context_characterization import apply_runtime_config_overrides  # noqa: E402
 
 
 DEFAULT_CODEX_BIN = (
@@ -135,13 +136,12 @@ def main() -> int:
     ):
         env.pop(name, None)
 
+    apply_runtime_config_overrides(codex_home / "config.toml", base_url=base_url)
     process = subprocess.Popen(
         [
             str(codex),
             "app-server",
             "--stdio",
-            "-c",
-            f'model_providers.uaea_local_vllm.base_url="{base_url}/v1"',
         ],
         cwd=str(workspace),
         env=env,

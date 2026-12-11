@@ -69,8 +69,9 @@ def profile(path=None):
 
 def verify_package(root):
     record = LOCK["codex"]
+    expected_version = record["tag"].removeprefix("rust-v")
     layout = json.loads((root / "codex-package.json").read_text())
-    require(layout == {"layoutVersion": 1, "version": "0.170.0", "target": record["target"],
+    require(layout == {"layoutVersion": 1, "version": expected_version, "target": record["target"],
                        "variant": "codex", "entrypoint": "bin/codex", "execServer": "bin/codex-exec-server",
                        "resourcesDir": "codex-resources", "pathDir": "codex-path"}, "Unknown package layout")
     for rel, expected in record["files"].items():
@@ -148,8 +149,9 @@ def package_preflight(archive, root):
     require(digest and sha(archive) == digest, "Unrecognized Harness archive")
     binary = verify_package(root)
     verify_distribution(archive, root)
+    expected_version = LOCK["codex"]["tag"].removeprefix("rust-v")
     version = subprocess.check_output([binary, "--version"], text=True, timeout=20).strip()
-    require(version == "codex-cli 0.170.0", "Unexpected Harness version")
+    require(version == f"codex-cli {expected_version}", "Unexpected Harness version")
     verify_phase()
     return {"binary": str(binary), "reported_version": version, "archive": archive.name, "archive_sha256": digest,
             "phase1": LOCK["phase1"], **{k: LOCK["codex"][k] for k in ("tag", "commit", "target", "files")}}

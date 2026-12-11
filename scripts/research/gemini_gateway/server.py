@@ -182,6 +182,9 @@ def serve(session, ledger, batch, secret, key, *, mock_port=None, proxy=None, sm
                 reason=str(exc) if isinstance(exc,Refused) else type(exc).__name__
                 with (session/"gateway-errors.jsonl").open("a") as f:
                     f.write(wire({"path":self.path,"reason":reason})+"\n")
+                if rid:
+                    pending_rid, rid = rid, None
+                    self.record(ledger.finish(pending_rid, None), None)
                 if not sent:
                     try:
                         self.send_error(400,reason)

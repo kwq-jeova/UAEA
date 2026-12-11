@@ -294,7 +294,7 @@ class HarnessSemanticStateAdapter:
                     arguments = json.loads(arguments)
                 except ValueError:
                     arguments = {"unparsed_arguments": arguments}
-            if str(item.get("tool") or item.get("name") or "") == "request_user_input":
+            if _is_native_user_input_call(item):
                 state.interaction_calls.add(_call_identity(event, item, {}))
                 return None
             state.last_tool_call = {
@@ -1334,6 +1334,17 @@ def _projection_size(payload: Mapping[str, Any]) -> int:
     wire_chars = sum(len(context[key]["value"]) for key in
                      ("uaea.semantic_state_projection", "uaea.semantic_interpretations"))
     return max(len(_projection_json(payload)), wire_chars)
+
+
+def _is_native_user_input_call(item: Mapping[str, Any]) -> bool:
+    """Match ONLY genuine native Codex user-input interactions (v0.170 bare or v0.177 message_user namespace)."""
+    tool_name = str(item.get("tool") or item.get("name") or "")
+    if tool_name != "request_user_input":
+        return False
+    namespace = item.get("namespace")
+    if namespace is None or namespace == "":
+        return True
+    return str(namespace) == "message_user"
 
 
 def _call_identity(event: TrajectoryEvent, item: Mapping[str, Any], result: Mapping[str, Any]) -> str:

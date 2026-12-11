@@ -104,8 +104,11 @@ def harness(path,port,secret,codex):
     from research.daily.daily_capture import CaptureSession, Budget
     from research.daily.input_binding import isolated_input_consumer
     clean_environment()
-    if subprocess.check_output([str(codex),"--version"],text=True).strip()!="codex-cli 0.170.0":
-        raise Refused("Harness 0.170.0 required")
+    from h3_context_characterization import parse_codex_version
+    reported = subprocess.check_output([str(codex),"--version"],text=True).strip()
+    parsed = parse_codex_version(reported)
+    if parsed is None or parsed < (0, 170, 0):
+        raise Refused(f"Harness >= 0.170.0 required (got {reported!r})")
     tape=CaptureSession(path/"streams",Budget())
     with ContinuityJournal(path/"goal",create=True) as journal:
         app=app_for(journal,path,path/"adapter/sandbox",f"http://127.0.0.1:{port}",930,

@@ -70,6 +70,8 @@ from h3_context_characterization import (  # noqa: E402
     start_vllm,
     stop_process,
     wait_for_health,
+    apply_runtime_config_overrides,
+    parse_codex_version,
     wait_for_external_health,
     write_config,
 )
@@ -382,19 +384,17 @@ class InteractiveAppServer:
         # The N1X bridge owns the bounded provider view. Keep new rollouts
         # source-tagged XML so a later process can identify the previous
         # publication without a second persistent Host store.
-        context_args = []
+        reported_tuple = parse_codex_version(provenance["reported_version"])
         if self.research_package is not None:
-            if provenance["reported_version"] != "codex-cli 0.170.0":
+            if reported_tuple is None or reported_tuple < (0, 170, 0):
                 raise RuntimeError("Unsupported source-tagged research Harness")
             provenance["research_package"] = self.research_package
-        if (current_platform() == "linux-aarch64" or self.research_package is not None) and provenance["reported_version"] == "codex-cli 0.170.0":
-            context_args = ["-c", "features.untrusted_as_tool_output=false"]
-            provenance["untrusted_as_tool_output"] = False
-            if self.research_package is not None:
-                provenance["startup_cli_overrides"] = context_args.copy()
+        disable_untrusted = (
+            (current_platform() == "linux-aarch64" or self.research_package is not None)
+            and reported_tuple is not None
+            and reported_tuple >= (0, 170, 0)
+        )
         self.events_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.events_path.with_name("harness-versions.jsonl").open("a", encoding="utf-8") as journal:
-            journal.write(json_line(provenance) + "\n")
         self.workspace.mkdir(parents=True, exist_ok=True)
         self._events_file = self.events_path.open("a", encoding="utf-8")
         self._stderr_file = self.stderr_path.open("a", encoding="utf-8")
@@ -420,14 +420,26 @@ class InteractiveAppServer:
             audit_path=self.events_path.with_name("model-http-audit.jsonl"),
         )
         self._history_bridge.start()
+        config_path = self.codex_home / "config.toml"
+        config_overrides = apply_runtime_config_overrides(
+            config_path,
+            base_url=self._history_bridge.base_url,
+            untrusted_as_tool_output=False if disable_untrusted else None,
+        )
+        import tomllib
+        self.harness_config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        provenance["config_toml_overrides"] = config_overrides
+        if disable_untrusted:
+            provenance["untrusted_as_tool_output"] = False
+            if self.research_package is not None:
+                provenance["startup_cli_overrides"] = []
+        with self.events_path.with_name("harness-versions.jsonl").open("a", encoding="utf-8") as journal:
+            journal.write(json_line(provenance) + "\n")
         self.process = subprocess.Popen(
             [
                 str(self.codex),
                 "app-server",
                 "--stdio",
-                *context_args,
-                "-c",
-                f'model_providers.uaea_local_vllm.base_url="{self._history_bridge.base_url}/v1"',
             ],
             cwd=str(self.workspace),
             env=env,
