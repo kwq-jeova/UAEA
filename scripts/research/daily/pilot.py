@@ -13,6 +13,7 @@ from entry_helpers import assert_empty_branch_target, clone_branch_web_sources, 
 from session_manager import runtime_lease, pin_external_branch
 from terminal_input import line_reader, utf8_terminal_erase, validate_input_text
 from research.check_checkpoint import inspect as inspect_checkpoint
+from research.goal_continuity import export_cross_session_bundle
 from research.goal_lifecycle import (
     PROJECTION_MODES, GuardedProjectionPolicy, parse_goal_operator_command,
 )
@@ -172,15 +173,78 @@ class TurnInterrupt:
             raise SystemExit(130)
 
 
+def _assert_strictly_empty_profile_dir(home: Path, *, allowed_lock_names: frozenset[str] = frozenset()) -> None:
+ """Fail closed if target profile directory contains ANY pre-existing file or non-empty subdirectory."""
+ if not home.exists():
+  return
+ if not home.is_dir():
+  raise ValueError(f"--import-goal-bundle target profile is not a directory: {home}")
+ for entry in sorted(home.iterdir()):
+  if entry.is_file() and entry.name in allowed_lock_names:
+   continue
+  if entry.is_dir():
+   children = list(entry.rglob("*"))
+   if children:
+    raise ValueError(f"--import-goal-bundle requires a strictly empty profile directory; found {children[0]}")
+   raise ValueError(f"--import-goal-bundle requires a strictly empty profile directory; found pre-existing directory {entry}")
+  raise ValueError(f"--import-goal-bundle requires a strictly empty profile directory; found pre-existing file {entry}")
+
+
+def validate_import_goal_bundle_args(a, home: Path, *, lock_held: bool = False) -> Path | None:
+ """Fail-closed validation for --import-goal-bundle: mutual exclusion, --goal-sidecar, & empty profile."""
+ bundle = getattr(a, "import_goal_bundle", None)
+ if bundle is None:
+  return None
+ if getattr(a, "branch_from", None) is not None:
+  raise ValueError("--import-goal-bundle is mutually exclusive with --branch-from")
+ if getattr(a, "export_goal_bundle", None) is not None:
+  raise ValueError("--import-goal-bundle is mutually exclusive with --export-goal-bundle")
+ if not bool(getattr(a, "goal_sidecar", False)):
+  raise ValueError("--import-goal-bundle requires --goal-sidecar (legacy uaea.goal_hypotheses channel forbidden)")
+ bp = Path(bundle)
+ if not bp.is_file():
+  raise ValueError(f"Cross-session Goal bundle not found: {bp}")
+ allowed = frozenset({"session.lock"}) if lock_held else frozenset()
+ _assert_strictly_empty_profile_dir(home, allowed_lock_names=allowed)
+ return bp.resolve()
+
+
+def export_profile_goal_bundle(
+ home: Path,
+ out_path: Path,
+ *,
+ session_only_ids=(),
+ expected_target_thread_id: str | None = None,
+) -> dict:
+ """Pure-CPU standalone export of verified cross-session Goal bundle from a profile's latest checkpoint."""
+ src_chk = previous(home, inspect_checkpoint)
+ if src_chk is None or not (src_chk / "profile" / "goal-journal.jsonl").is_file():
+  raise ValueError(f"No verified checkpoint with goal-journal.jsonl found under profile: {home}")
+ t_id = json.loads((src_chk / "result.json").read_text(encoding="utf-8")).get("thread")
+ if not isinstance(t_id, str) or not t_id:
+  raise ValueError(f"Checkpoint missing thread_id: {src_chk}")
+ with study.daily_host.ContinuityJournal(src_chk / "profile", create=False) as st:
+  return export_cross_session_bundle(
+      st,
+      t_id,
+      Path(out_path),
+      session_only_ids=tuple(session_only_ids),
+      expected_target_thread_id=expected_target_thread_id,
+      native_fallback=src_chk / "app-server-events.jsonl",
+  )
+
+
 def main():
- if BINARY is None or not BINARY.is_file() or not os.access(BINARY,os.X_OK):
-  raise RuntimeError("Configure a verified executable in UAEA_HARNESS_BIN or daily.local.json")
  p=argparse.ArgumentParser(description=__doc__)
  p.add_argument("--profile",default="default")
  p.add_argument("--expected-profile", help="Session picker identity checked under the data lease")
  p.add_argument("--guard",type=Path)
  p.add_argument("--input-file",type=Path)
  p.add_argument("--branch-from",type=Path,help="Start a new empty profile read-only from a verified sealed checkpoint")
+ p.add_argument("--export-goal-bundle",type=Path,help="Pure-CPU export of verified cross-session Goal bundle from this profile's latest checkpoint")
+ p.add_argument("--session-only-ids",default="",help="Comma-separated item IDs explicitly tagged session_only during --export-goal-bundle")
+ p.add_argument("--expected-target-thread-id",default=None,help="Optional single target_thread_id lock for --export-goal-bundle")
+ p.add_argument("--import-goal-bundle",type=Path,help="Import verified cross-session Goal bundle into a brand-new empty profile (mutually exclusive with --branch-from)")
  modes=p.add_mutually_exclusive_group()
  modes.add_argument("--cpu-fixture",action="store_true")
  modes.add_argument("--rehearsal",action="store_true",help="Real local model, isolated researcher-authored acceptance profile")
@@ -195,11 +259,31 @@ def main():
  if a.cpu_form_fixture and not a.cpu_fixture:p.error("form fixture is CPU-only")
  if not a.profile.replace("-","").replace("_","").isalnum():p.error("simple profile name required")
  home=B/("cpu-profiles" if a.cpu_fixture else "rehearsal-profiles" if a.rehearsal else "real-user")/a.profile
+ if a.export_goal_bundle is not None:
+  if a.branch_from is not None or a.import_goal_bundle is not None:
+   raise SystemExit("--export-goal-bundle cannot be combined with --branch-from or --import-goal-bundle")
+  so_ids=[x.strip() for x in str(a.session_only_ids or "").split(",") if x.strip()]
+  manifest=export_profile_goal_bundle(
+      home, a.export_goal_bundle, session_only_ids=so_ids,
+      expected_target_thread_id=a.expected_target_thread_id)
+  print(json.dumps(manifest,ensure_ascii=False,indent=2),flush=True)
+  return 0
+ if BINARY is None or not BINARY.is_file() or not os.access(BINARY,os.X_OK):
+  raise RuntimeError("Configure a verified executable in UAEA_HARNESS_BIN or daily.local.json")
+ try:
+  validate_import_goal_bundle_args(a, home)
+ except (OSError,ValueError,KeyError,TypeError) as exc:
+  raise SystemExit("跨会话 Goal 导入前置校验失败（已拒绝）："+str(exc)) from exc
  with runtime_lease(B, home, a.branch_from, a.expected_profile):
   return run_profile(a, home)
 
 def run_profile(a, home):
  pending_branch=None
+ pending_import_bundle=None
+ try:
+  pending_import_bundle=validate_import_goal_bundle_args(a, home)
+ except (OSError,ValueError,KeyError,TypeError) as exc:
+  raise SystemExit("跨会话 Goal 导入前置校验失败（已拒绝）："+str(exc)) from exc
  if a.branch_from is not None:
   try:
    pending_branch=verify_branch_source(a.branch_from,inspect_checkpoint)
@@ -211,6 +295,12 @@ def run_profile(a, home):
  lock=(home/"session.lock").open("a+")
  try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  except BlockingIOError:raise SystemExit("This profile is already in use.")
+ if pending_import_bundle is not None:
+  try:
+   pending_import_bundle=validate_import_goal_bundle_args(a, home, lock_held=True)
+  except (OSError,ValueError,KeyError,TypeError) as exc:
+   fcntl.flock(lock,fcntl.LOCK_UN);lock.close()
+   raise SystemExit("跨会话 Goal 导入锁内校验失败（已拒绝）："+str(exc)) from exc
  if pending_branch is not None:
   try:
    assert_empty_branch_target(home,pending_branch["source"])
@@ -324,7 +414,7 @@ def run_profile(a, home):
    with TurnInterrupt() as interrupt:
     return handle_input(text,terminal_web=terminal_web,interrupt=interrupt)
   def handle_input(text,*,terminal_web,interrupt):
-   nonlocal session_web,stopped_source,pending_branch,goal_mode
+   nonlocal session_web,stopped_source,pending_branch,pending_import_bundle,goal_mode
    goal_cmd=parse_goal_operator_command(text)
    if goal_cmd is not None:
     g_act,g_pay=goal_cmd
@@ -423,6 +513,7 @@ def run_profile(a, home):
    blocked.write_text(json.dumps({"attempt":str(out),"reason":"turn in progress; cleared only after coherent seal"}))
    try:
     study.PENDING_GOAL_CONTROLS=_load_goal_controls()
+    study.IMPORT_GOAL_BUNDLE=pending_import_bundle
     turn_exc=None
     try:
      result=study.run_from(source,out,text,a.guard,on_finalizing=interrupt.begin_finalization,terminal_web=terminal_web,session_web=session_web,mode="form_fixture" if a.cpu_form_fixture else None)
@@ -430,6 +521,8 @@ def run_profile(a, home):
      turn_exc=exc
      raise
     finally:
+     pending_import_bundle=None
+     study.IMPORT_GOAL_BUNDLE=None
      study.PENDING_GOAL_CONTROLS=None
      if not a.cpu_fixture and a.guard is not None and out.is_dir():
       post_turn_info=daily_guard_gate.closeout_turn_guard_gate(

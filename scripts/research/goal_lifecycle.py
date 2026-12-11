@@ -123,7 +123,43 @@ SIDECAR_CHANNEL = "route_b_post_turn_sidecar"
 CONSTRAINT_CLAUSE_SPLIT_RE = re.compile(r"[；;。\n]+")
 EXCLUDED_LIFECYCLE_STATUSES = frozenset({
     "source_unverified", "withdrawn", "artifact_excluded", "expired_turn", "superseded", "reopened_cleared",
+    "cross_session_excluded", "revoked",
 })
+
+
+def cross_session_item_gate(
+    store: Any,
+    thread_id: str,
+    item_id: str,
+    origin_thread: str | None,
+    item_class: str,
+) -> tuple[bool, bool, str | None]:
+    """Per-item cross-session scope/target/revocation check (zero thread-wide bypass).
+
+    Returns (is_imported, eligible, exclusion_reason).
+    """
+    is_imported = bool(origin_thread is not None and origin_thread != thread_id)
+    if hasattr(store, "is_item_revoked"):
+        if store.is_item_revoked(thread_id, item_id, item_class):
+            return is_imported, False, "cross_session_item_revoked"
+    else:
+        revoked = getattr(store, "revoked_items", {}) or {}
+        rev = revoked.get(item_id)
+        if isinstance(rev, dict) and rev.get("thread_id") == thread_id and rev.get("item_class") == item_class:
+            return is_imported, False, "cross_session_item_revoked"
+    if not is_imported:
+        return False, True, None
+    scopes = getattr(store, "item_scopes", {}) or {}
+    sc = scopes.get(item_id)
+    if not isinstance(sc, dict):
+        return True, False, "cross_session_scope_session_only"
+    if sc.get("item_class") != item_class:
+        return True, False, "cross_session_scope_session_only"
+    if sc.get("target_thread_id") != thread_id:
+        return True, False, "cross_session_target_thread_mismatch"
+    if sc.get("transferable_scope") != "cross_session_eligible":
+        return True, False, "cross_session_scope_session_only"
+    return True, True, None
 
 
 def classify_candidate_lifecycle(
@@ -279,22 +315,105 @@ def session_constraint_clauses(
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for c in clauses:
+        cid_sc = c.get("constraint_id")
         src = c.get("source_candidate_id")
-        if c.get("constraint_id") in seen:
+        if cid_sc in seen:
             continue
-        if verify_sources and (src not in store.versions
-                               or not _record_sources_verified(store, store.versions[src], native_fallback=native_fallback)):
+        src_rec = store.versions.get(src) if isinstance(src, str) else None
+        src_thread = (src_rec.get("metadata") or {}).get("thread_id") if isinstance(src_rec, dict) else None
+        _is_imp, _elig, _exc_reason = cross_session_item_gate(
+            store, thread_id, str(cid_sc or ""), src_thread, "standing_constraint_clause")
+        if not _elig:
+            continue
+        if verify_sources and (src_rec is None
+                               or not _record_sources_verified(store, src_rec, native_fallback=native_fallback)):
             continue
         cm = getattr(store, "candidate_meta", {}).get(src) or {}
         c["birth_turn"] = int(cm.get("created_turn", t_idx))
         c["age_turns"] = max(0, t_idx - c["birth_turn"])
+        c["origin_thread"] = src_thread
+        c["imported_cross_session"] = _is_imp
         c["_order"] = order.get(src, -1)
-        seen.add(c.get("constraint_id"))
+        seen.add(cid_sc)
         out.append(c)
     out.sort(key=lambda c: (-c["_order"], int(c.get("clause_index") or 0)))
     for c in out:
         c.pop("_order", None)
     return out
+
+
+def _collect_excluded_cross_session_clauses_and_shelves(
+    store: Any,
+    thread_id: str,
+    *,
+    native_fallback: Any = None,
+    verify_sources: bool = True,
+) -> list[dict[str, Any]]:
+    """Collect deterministic exclusion reasons for imported clauses & derived shelves."""
+    reasons: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+
+    versions = store.visible(thread_id)
+    for rec in reversed(versions):
+        meta = rec.get("metadata") or {}
+        if meta.get("sidecar_operation") != "refine":
+            continue
+        topic = meta.get("shelved_topic")
+        if not isinstance(topic, str) or not topic.strip():
+            continue
+        cid = rec["object_id"]
+        sid = f"{cid}:shelved"
+        origin_thread = meta.get("thread_id")
+        is_imp, elig, exc = cross_session_item_gate(store, thread_id, sid, origin_thread, "shelved_head")
+        if not elig and (sid, "shelved_head") not in seen:
+            seen.add((sid, "shelved_head"))
+            reasons.append({"item_id": sid, "item_class": "shelved_head", "reason": exc})
+        elif is_imp and verify_sources and not _record_sources_verified(store, rec, native_fallback=native_fallback):
+            if (sid, "shelved_head") not in seen:
+                seen.add((sid, "shelved_head"))
+                reasons.append({"item_id": sid, "item_class": "shelved_head", "reason": "source_unverified"})
+
+    rb_versions = [r for r in versions if (r.get("metadata") or {}).get("sidecar_channel") == SIDECAR_CHANNEL]
+    if rb_versions:
+        newest_meta = rb_versions[-1].get("metadata") or {}
+        raw_clauses: list[dict[str, Any]] = []
+        if isinstance(newest_meta.get("session_constraint_clauses"), list):
+            raw_clauses = [c for c in newest_meta["session_constraint_clauses"]
+                           if isinstance(c, dict) and isinstance(c.get("text"), str) and c["text"].strip()]
+        else:
+            for s in list(newest_meta.get("standing_constraints") or []):
+                if not isinstance(s, str) or not s.strip():
+                    continue
+                birth = rb_versions[-1]["object_id"]
+                for r in rb_versions:
+                    m = r.get("metadata") or {}
+                    if s in (m.get("standing_constraints") or []) or m.get("standing_constraint") == s:
+                        birth = r["object_id"]
+                        break
+                for k, ctext in enumerate(split_constraint_clauses(s), 1):
+                    raw_clauses.append({
+                        "constraint_id": constraint_clause_id(birth, k),
+                        "text": ctext,
+                        "source_candidate_id": birth,
+                    })
+        for c in raw_clauses:
+            cid_sc = str(c.get("constraint_id") or "")
+            src = c.get("source_candidate_id")
+            src_rec = store.versions.get(src) if isinstance(src, str) else None
+            src_thread = (src_rec.get("metadata") or {}).get("thread_id") if isinstance(src_rec, dict) else None
+            is_imp, elig, exc = cross_session_item_gate(
+                store, thread_id, cid_sc, src_thread, "standing_constraint_clause")
+            if not elig and (cid_sc, "standing_constraint_clause") not in seen:
+                seen.add((cid_sc, "standing_constraint_clause"))
+                reasons.append({"item_id": cid_sc, "item_class": "standing_constraint_clause", "reason": exc})
+            elif is_imp and verify_sources and (
+                src_rec is None or not _record_sources_verified(store, src_rec, native_fallback=native_fallback)
+            ):
+                if (cid_sc, "standing_constraint_clause") not in seen:
+                    seen.add((cid_sc, "standing_constraint_clause"))
+                    reasons.append({"item_id": cid_sc, "item_class": "standing_constraint_clause",
+                                    "reason": "source_unverified"})
+    return reasons
 
 
 def derived_refine_shelved_topics(
@@ -329,6 +448,10 @@ def derived_refine_shelved_topics(
             continue
         cid = rec["object_id"]
         sid = f"{cid}:shelved"
+        origin_thread = meta.get("thread_id")
+        is_imp, elig, _exc = cross_session_item_gate(store, thread_id, sid, origin_thread, "shelved_head")
+        if not elig:
+            continue
         if reopened.get(sid, -1) > idx or reopened_topics.get(topic.strip(), -1) > idx:
             seen_topics.add(topic.strip())
             continue
@@ -349,7 +472,8 @@ def derived_refine_shelved_topics(
             continue
         seen_topics.add(topic.strip())
         out.append({"candidate_id": sid, "source_candidate_id": cid, "shelved_topic": topic.strip(),
-                    "version_index": idx})
+                    "version_index": idx, "origin_thread": origin_thread,
+                    "imported_cross_session": is_imp})
     return out
 
 
@@ -384,7 +508,7 @@ def evaluate_candidates(
     if inc_reason:
         turn_suppressions.append(inc_reason)
 
-    raw_heads = store.heads(thread_id)
+    raw_heads = store.raw_heads(thread_id) if hasattr(store, "raw_heads") else store.heads(thread_id)
     chosen = list(reversed(raw_heads))  # latest first; no semantic preference inferred
     reopened_targets = reopened_shelve_targets(
         store, thread_id, verify_sources=True, native_fallback=native_fallback)
@@ -395,9 +519,17 @@ def evaluate_candidates(
     suppressed_meta: list[dict[str, Any]] = []
     paused_notices: list[dict[str, Any]] = []
     shelved_meta: list[dict[str, Any]] = []
+    excluded_cross_session_reasons: list[dict[str, Any]] = []
+    source_thread_ids_set: set[str] = set()
 
     for rec in chosen:
         cid = rec["object_id"]
+        origin_thread = (rec.get("metadata") or {}).get("thread_id")
+        icls_head = "shelved_head" if (rec.get("metadata") or {}).get("sidecar_operation") == "shelve" else "active_head"
+        is_imported, cs_eligible, cs_exc_reason = cross_session_item_gate(
+            store, thread_id, cid, origin_thread, icls_head)
+        if is_imported and isinstance(origin_thread, str) and origin_thread:
+            source_thread_ids_set.add(origin_thread)
         meta = store.candidate_lifecycle_meta(cid, current_turn=turn_idx, current_compactions=comp_idx)
         horizon = meta["horizon"]
         created_turn = meta["created_turn"]
@@ -416,17 +548,28 @@ def evaluate_candidates(
 
         paused_flag = False
         needs_reaffirm = False
-        eff_status, suppression_reasons = classify_candidate_lifecycle(
-            record_status=rec.get("status"),
-            operator_status=op_status,
-            horizon=horizon,
-            current_turn=turn_idx,
-            last_reaffirmed_turn=last_reaffirmed_turn,
-            sidecar_operation=(rec.get("metadata") or {}).get("sidecar_operation"),
-            is_head=True,
-            sources_verified=sources_verified,
-            reopened=reopened_targets.get(cid, -1) > version_order.get(cid, -1),
-        )
+        if not cs_eligible:
+            eff_status = "revoked" if cs_exc_reason == "cross_session_item_revoked" else "cross_session_excluded"
+            suppression_reasons = [str(cs_exc_reason)]
+            excluded_cross_session_reasons.append({
+                "item_id": cid, "item_class": icls_head, "reason": str(cs_exc_reason),
+            })
+        else:
+            eff_status, suppression_reasons = classify_candidate_lifecycle(
+                record_status=rec.get("status"),
+                operator_status=op_status,
+                horizon=horizon,
+                current_turn=turn_idx,
+                last_reaffirmed_turn=last_reaffirmed_turn,
+                sidecar_operation=(rec.get("metadata") or {}).get("sidecar_operation"),
+                is_head=True,
+                sources_verified=sources_verified,
+                reopened=reopened_targets.get(cid, -1) > version_order.get(cid, -1),
+            )
+            if is_imported and not sources_verified:
+                excluded_cross_session_reasons.append({
+                    "item_id": cid, "item_class": icls_head, "reason": "source_unverified",
+                })
         if eff_status == "paused":
             paused_flag = True
 
@@ -443,6 +586,8 @@ def evaluate_candidates(
             "source_statuses": src_statuses,
             "paused_do_not_resume": paused_flag,
             "needs_operator_reaffirmation": needs_reaffirm,
+            "origin_thread": origin_thread,
+            "imported_cross_session": is_imported,
             "suppression_reasons": list(suppression_reasons),
         }
 
@@ -576,9 +721,20 @@ def evaluate_candidates(
             ds_age = int(dmeta["age_turns"])
         except Exception:
             ds_age = 0
+        if ds.get("imported_cross_session") and isinstance(ds.get("origin_thread"), str):
+            source_thread_ids_set.add(ds["origin_thread"])
         shelved_meta.append({"candidate_id": ds["candidate_id"], "status": "shelved", "horizon": "open",
                              "age_turns": ds_age, "derived_from_refine": ds["source_candidate_id"],
+                             "origin_thread": ds.get("origin_thread"),
+                             "imported_cross_session": bool(ds.get("imported_cross_session")),
                              "suppression_reasons": ["shelved_do_not_resume"]})
+    for c in constraints:
+        if c.get("imported_cross_session") and isinstance(c.get("origin_thread"), str):
+            source_thread_ids_set.add(c["origin_thread"])
+    excluded_cross_session_reasons.extend(
+        _collect_excluded_cross_session_clauses_and_shelves(
+            store, thread_id, native_fallback=native_fallback, verify_sources=True)
+    )
     sidecar_projectable = bool(dossier["heads"]) or bool(shelved_meta) or bool(constraints)
     effective_wire_arm = (
         "on"
@@ -596,6 +752,20 @@ def evaluate_candidates(
                      + [int(m.get("age_turns") or 0) for m in shelved_meta]
                      + [int(c.get("age_turns") or 0) for c in constraints])
     max_eligible_item_age_turns = max(eligible_ages) if (eligible_ages and sidecar_effective_wire_arm == "on") else 0
+    local_ages = ([int(m.get("age_turns") or 0) for m in projected_meta if not m.get("imported_cross_session")]
+                  + [int(m.get("age_turns") or 0) for m in shelved_meta if not m.get("imported_cross_session")]
+                  + [int(c.get("age_turns") or 0) for c in constraints if not c.get("imported_cross_session")])
+    local_max_eligible_item_age_turns = max(local_ages) if (local_ages and sidecar_effective_wire_arm == "on") else 0
+    cs_eligible_ids = {
+        "active": [m["candidate_id"] for m in projected_meta if m.get("imported_cross_session")] if sidecar_effective_wire_arm == "on" else [],
+        "shelved": [m["candidate_id"] for m in shelved_meta if m.get("imported_cross_session")] if sidecar_effective_wire_arm == "on" else [],
+        "constraint": [c["constraint_id"] for c in constraints if c.get("imported_cross_session")] if sidecar_effective_wire_arm == "on" else [],
+    }
+    local_eligible_ids = {
+        "active": [m["candidate_id"] for m in projected_meta if not m.get("imported_cross_session")] if sidecar_effective_wire_arm == "on" else [],
+        "shelved": [m["candidate_id"] for m in shelved_meta if not m.get("imported_cross_session")] if sidecar_effective_wire_arm == "on" else [],
+        "constraint": [c["constraint_id"] for c in constraints if not c.get("imported_cross_session")] if sidecar_effective_wire_arm == "on" else [],
+    }
 
     telemetry = {
         "schema": "uaea.goal_projection_telemetry.v1",
@@ -621,7 +791,13 @@ def evaluate_candidates(
         "projected_session_constraint_ids": (
             [c["constraint_id"] for c in constraints] if sidecar_effective_wire_arm == "on" else []
         ),
+        "cross_session_eligible_ids": cs_eligible_ids,
+        "local_eligible_ids": local_eligible_ids,
+        "excluded_cross_session_reasons": excluded_cross_session_reasons,
+        "source_thread_ids": sorted(source_thread_ids_set),
+        "target_thread_id": thread_id,
         "max_eligible_item_age_turns": max_eligible_item_age_turns,
+        "local_max_eligible_item_age_turns": local_max_eligible_item_age_turns,
         "lifecycle_contract": "open_survives_compaction_and_noop_v2",
         "suppressed_heads": suppressed_meta,
         "event_counts": store.event_counts(thread_id),
@@ -704,13 +880,17 @@ def evaluate_lifecycle(
     pol = policy or GuardedProjectionPolicy(mode="guarded_projection")
     t_idx = store.current_turn_index(thread_id) if current_turn is None else int(current_turn)
     c_idx = store.current_compaction_count(thread_id) if current_compactions is None else int(current_compactions)
-    head_ids = {r["object_id"] for r in store.heads(thread_id)}
+    head_ids = {r["object_id"] for r in (store.raw_heads(thread_id) if hasattr(store, "raw_heads") else store.heads(thread_id))}
     reopened_targets = reopened_shelve_targets(
         store, thread_id, verify_sources=True, native_fallback=native_fallback)
     version_order = {r["object_id"]: i for i, r in enumerate(store.visible(thread_id))}
     result: dict[str, dict[str, Any]] = {}
     for rec in store.visible(thread_id):
         cid = rec["object_id"]
+        origin_thread = (rec.get("metadata") or {}).get("thread_id")
+        icls_head = "shelved_head" if (rec.get("metadata") or {}).get("sidecar_operation") == "shelve" else "active_head"
+        is_imported, cs_eligible, cs_exc_reason = cross_session_item_gate(
+            store, thread_id, cid, origin_thread, icls_head)
         meta = store.candidate_lifecycle_meta(cid, current_turn=t_idx, current_compactions=c_idx)
         horizon = meta["horizon"]
         horizon_source = meta.get("horizon_source", "default_legacy_open")
@@ -721,17 +901,20 @@ def evaluate_lifecycle(
         is_head = cid in head_ids
         sources_verified = _record_sources_verified(store, rec, native_fallback=native_fallback)
 
-        eff_status, _reasons = classify_candidate_lifecycle(
-            record_status=rec.get("status"),
-            operator_status=op_status,
-            horizon=horizon,
-            current_turn=t_idx,
-            last_reaffirmed_turn=last_reaf,
-            sidecar_operation=(rec.get("metadata") or {}).get("sidecar_operation"),
-            is_head=is_head,
-            sources_verified=sources_verified,
-            reopened=reopened_targets.get(cid, -1) > version_order.get(cid, -1),
-        )
+        if not cs_eligible:
+            eff_status = "revoked" if cs_exc_reason == "cross_session_item_revoked" else "cross_session_excluded"
+        else:
+            eff_status, _reasons = classify_candidate_lifecycle(
+                record_status=rec.get("status"),
+                operator_status=op_status,
+                horizon=horizon,
+                current_turn=t_idx,
+                last_reaffirmed_turn=last_reaf,
+                sidecar_operation=(rec.get("metadata") or {}).get("sidecar_operation"),
+                is_head=is_head,
+                sources_verified=sources_verified,
+                reopened=reopened_targets.get(cid, -1) > version_order.get(cid, -1),
+            )
 
         result[cid] = {
             "candidate_id": cid,
@@ -744,6 +927,8 @@ def evaluate_lifecycle(
             "last_reaffirmed_turn": last_reaf,
             "age_turns": age_turns,
             "compactions_crossed": comp_crossed,
+            "origin_thread": origin_thread,
+            "imported_cross_session": is_imported,
         }
     return result
 

@@ -29,6 +29,7 @@ from research.goal_lifecycle import (
 ACTIVE=None;ARM=None;PHASE=None;POLICY=None;CPU=False;CPU_MODE=None;CPU_RUN_NAME="cpu"
 GOAL_PROJECTION_MODE=None;GOAL_PROJECTION_POLICY=None;PENDING_GOAL_CONTROLS=None;GOAL_PROJECTION_LOCK_MODE=None
 GOAL_SIDECAR_ENABLED=False;GOAL_SIDECAR_ENABLE_THINKING=False;GOAL_SIDECAR_CLIENT=None
+IMPORT_GOAL_BUNDLE=None
 def append(p,v):
  with p.open("a",encoding="utf-8")as f:f.write(json.dumps(v,ensure_ascii=False)+"\n");f.flush()
 def digest(data):return hashlib.sha256(data).hexdigest()
@@ -243,7 +244,14 @@ class Capture(daily_host.Original):
      raise StopRequested("STEP1A_SHADOW_LOCK_VIOLATION")
     goal_telemetry["step1a_shadow_locked"]=True
    _sc_on=bool(getattr(self,"goal_sidecar_enabled",False))
-   effective_arm="off" if _sc_on else goal_telemetry["effective_wire_arm"]
+   _has_cs_imports=bool(getattr(self.goal_store,"cross_session_imports",None))
+   if _has_cs_imports and not _sc_on:
+    if self.goal_policy.mode=="guarded_projection":
+     raise StopRequested("CROSS_SESSION_JOURNAL_REQUIRES_GOAL_SIDECAR")
+    # Hard-block legacy uaea.goal_hypotheses from ever emitting imported cross-session records
+    effective_arm="off"
+   else:
+    effective_arm="off" if _sc_on else goal_telemetry["effective_wire_arm"]
    goal_telemetry["attempt"]=self.count
    goal_telemetry["goal_sidecar_enabled"]=_sc_on
    self.last_goal_telemetry=goal_telemetry
@@ -403,15 +411,48 @@ class Capture(daily_host.Original):
         if isinstance(h,dict) and isinstance(h.get("candidate_id"),str)
     }
     _approved_constraint_ids={c for c in ((goal_telemetry or {}).get("projected_session_constraint_ids") or []) if isinstance(c,str)}
-    # Stage (a): 3-term mechanical exposure condition on the canonical pre-Goal base request
-    # (operational exposure condition, NOT proof of a memory deficit).
+    # Stage (a): Per-item exposure gate (zero thread-wide cross-session boolean).
+    # - Imported items: exposed individually iff present in cross_session_eligible_ids.
+    # - Local items: exposed iff unchanged 3-term mechanical condition holds.
     _pre_goal_input_bytes=len(json.dumps(q.get("input") or [],ensure_ascii=False,separators=(",",":")).encode("utf-8"))
     _gctot=int((goal_telemetry or {}).get("compactions_total") or 0)
     _gmax_age=int((goal_telemetry or {}).get("max_eligible_item_age_turns") or 0)
+    _local_max_age=(
+        int(goal_telemetry["local_max_eligible_item_age_turns"])
+        if isinstance(goal_telemetry,dict) and "local_max_eligible_item_age_turns" in goal_telemetry
+        else _gmax_age
+    )
+    _cs_map=(goal_telemetry or {}).get("cross_session_eligible_ids") if isinstance(goal_telemetry,dict) else None
+    _cs_active={x for x in ((_cs_map or {}).get("active") or []) if isinstance(x,str)}
+    _cs_shelved={x for x in ((_cs_map or {}).get("shelved") or []) if isinstance(x,str)}
+    _cs_constraint={x for x in ((_cs_map or {}).get("constraint") or []) if isinstance(x,str)}
+    _loc_map=(goal_telemetry or {}).get("local_eligible_ids") if isinstance(goal_telemetry,dict) else None
+    if isinstance(_loc_map,dict):
+     _loc_active={x for x in (_loc_map.get("active") or []) if isinstance(x,str)}
+     _loc_shelved={x for x in (_loc_map.get("shelved") or []) if isinstance(x,str)}
+     _loc_constraint={x for x in (_loc_map.get("constraint") or []) if isinstance(x,str)}
+    else:
+     _loc_active=_approved_active_ids-_cs_active
+     _loc_shelved=_approved_shelved_ids-_cs_shelved
+     _loc_constraint=_approved_constraint_ids-_cs_constraint
+    _local_3term_reasons=[]
+    if _gctot>=1:_local_3term_reasons.append("compactions_total>=1")
+    if _local_max_age>=2:_local_3term_reasons.append("max_eligible_item_age_turns>=2")
+    if _pre_goal_input_bytes>=100_000:_local_3term_reasons.append("pre_goal_input_bytes>=100000")
+    _cs_exposed_active=_approved_active_ids&_cs_active
+    _cs_exposed_shelved=_approved_shelved_ids&_cs_shelved
+    _cs_exposed_constraint=_approved_constraint_ids&_cs_constraint
+    _loc_exposed_active=(_approved_active_ids&_loc_active) if _local_3term_reasons else set()
+    _loc_exposed_shelved=(_approved_shelved_ids&_loc_shelved) if _local_3term_reasons else set()
+    _loc_exposed_constraint=(_approved_constraint_ids&_loc_constraint) if _local_3term_reasons else set()
+    _exposed_active_ids=_cs_exposed_active|_loc_exposed_active
+    _exposed_shelved_ids=_cs_exposed_shelved|_loc_exposed_shelved
+    _exposed_constraint_ids=_cs_exposed_constraint|_loc_exposed_constraint
+    _has_cs_exposed=bool(_cs_exposed_active or _cs_exposed_shelved or _cs_exposed_constraint)
+    _has_loc_exposed=bool(_loc_exposed_active or _loc_exposed_shelved or _loc_exposed_constraint)
     _exp_reasons=[]
-    if _gctot>=1:_exp_reasons.append("compactions_total>=1")
-    if _gmax_age>=2:_exp_reasons.append("max_eligible_item_age_turns>=2")
-    if _pre_goal_input_bytes>=100_000:_exp_reasons.append("pre_goal_input_bytes>=100000")
+    if _has_cs_exposed:_exp_reasons.append("cross_session_eligible_item")
+    if _local_3term_reasons:_exp_reasons.extend(_local_3term_reasons)
     _lifecycle_ok=bool(getattr(self,"goal_sidecar_enabled",False)
         and self.goal_policy is not None
         and self.goal_store is not None
@@ -419,22 +460,30 @@ class Capture(daily_host.Original):
         and self.goal_lock_mode!="shadow_capture"
         and _lifecycle_wire_arm=="on"
         and bool(_approved_active_ids or _approved_shelved_ids or _approved_constraint_ids))
-    goal_exposure={"exposure_condition":bool(_exp_reasons),"exposure_gate_triggered":bool(_lifecycle_ok and _exp_reasons),
-        "exposure_gate_reasons":list(_exp_reasons) if _lifecycle_ok else ["lifecycle_not_projectable"],
+    _any_item_exposed=bool(_exposed_active_ids or _exposed_shelved_ids or _exposed_constraint_ids)
+    _src_tids=list((goal_telemetry or {}).get("source_thread_ids") or [])
+    _excl_cs=list((goal_telemetry or {}).get("excluded_cross_session_reasons") or [])
+    goal_exposure={"exposure_condition":bool(_exp_reasons),"exposure_gate_triggered":bool(_lifecycle_ok and _any_item_exposed),
+        "exposure_gate_reasons":(list(_exp_reasons) if (_lifecycle_ok and _any_item_exposed) else (["suppressed_zero_exposure"] if _lifecycle_ok else ["lifecycle_not_projectable"])),
         "pre_goal_input_bytes":_pre_goal_input_bytes,"compactions_total":_gctot,
-        "max_eligible_item_age_turns":_gmax_age,"lifecycle_wire_arm":_lifecycle_wire_arm,"attempt":self.count}
-    if _lifecycle_ok and not _exp_reasons:
-     goal_exposure["exposure_gate_reasons"]=["suppressed_zero_exposure"]
+        "max_eligible_item_age_turns":_gmax_age,"local_max_eligible_item_age_turns":_local_max_age,
+        "cross_session_exposed_ids":{"active":sorted(_cs_exposed_active),"shelved":sorted(_cs_exposed_shelved),"constraint":sorted(_cs_exposed_constraint)},
+        "local_exposed_ids":{"active":sorted(_loc_exposed_active),"shelved":sorted(_loc_exposed_shelved),"constraint":sorted(_loc_exposed_constraint)},
+        "excluded_cross_session_reasons":_excl_cs,
+        "source_thread_ids":_src_tids,
+        "source_thread_id":(_src_tids[0] if _src_tids else None),
+        "target_thread_id":runtime_ctx.get("thread_id"),
+        "lifecycle_wire_arm":_lifecycle_wire_arm,"attempt":self.count}
     goal_pre_budget=None
-    if _lifecycle_ok and _exp_reasons:
+    if _lifecycle_ok and _any_item_exposed:
      _gstate=daily_goal_sidecar.extract_journal_goal_state(
          self.goal_store,runtime_ctx["thread_id"],
          current_turn=(goal_telemetry or {}).get("turn_index"),
          current_compactions=(goal_telemetry or {}).get("compactions_total"),
          for_next_turn=False,
-         allowed_active_candidate_ids=_approved_active_ids,
-         allowed_shelved_candidate_ids=_approved_shelved_ids,
-         allowed_constraint_ids=_approved_constraint_ids,
+         allowed_active_candidate_ids=_exposed_active_ids,
+         allowed_shelved_candidate_ids=_exposed_shelved_ids,
+         allowed_constraint_ids=_exposed_constraint_ids,
          native_fallback=self.out/"app-server-events.jsonl",
          verify_sources=True)
      # Stage (b): pre-budget candidates (whole items; budget applied once inside CF3).
@@ -444,7 +493,7 @@ class Capture(daily_host.Original):
      if _gstate["active_heads"] or _gstate["shelved_heads"] or _gstate["session_standing_constraints"]:
       _goal_proj_payload={"active_heads":_gstate["active_heads"],"shelved_heads":_gstate["shelved_heads"],
           "session_standing_constraints":[{"constraint_id":c["constraint_id"],"text":c["text"]} for c in _gstate["session_standing_constraints"]]}
-    self.last_goal_exposure=(goal_exposure,goal_pre_budget,_approved_active_ids,_approved_shelved_ids,_approved_constraint_ids)
+    self.last_goal_exposure=(goal_exposure,goal_pre_budget,_exposed_active_ids,_exposed_shelved_ids,_exposed_constraint_ids)
     q,cf3_meta=daily_cf3_projection.project_request_cf3(
         q,host_blocks=_surviving_host,session_skill_root=_sess_skills,active_skills_sources=_active_skills,
         native_index=getattr(self,"_native_context",None),
@@ -493,13 +542,13 @@ class Capture(daily_host.Original):
        or int(outbound_goal_audit.get("unidentified_constraint_count") or 0)>0
    ):
     raise StopRequested("WIRE_CONDITION_INVALID_FINAL:UNIDENTIFIED_OR_MALFORMED_GOAL_PROJECTION_ITEM")
-   _approved_check={h["candidate_id"] for h in (goal_telemetry.get("projected_heads") or []) if isinstance(h,dict) and isinstance(h.get("candidate_id"),str)}
+   _approved_check=_gexp[2] if (_gexp is not None and len(_gexp)>=5) else {h["candidate_id"] for h in (goal_telemetry.get("projected_heads") or []) if isinstance(h,dict) and isinstance(h.get("candidate_id"),str)}
    if not set(outbound_goal_audit["projected_active_candidate_ids"]).issubset(_approved_check):
     raise StopRequested("WIRE_CONDITION_INVALID_FINAL:UNAPPROVED_GOAL_CANDIDATE_ON_WIRE")
-   _approved_shelved_check={h["candidate_id"] for h in (goal_telemetry.get("projected_shelved_heads") or []) if isinstance(h,dict) and isinstance(h.get("candidate_id"),str)}
+   _approved_shelved_check=_gexp[3] if (_gexp is not None and len(_gexp)>=5) else {h["candidate_id"] for h in (goal_telemetry.get("projected_shelved_heads") or []) if isinstance(h,dict) and isinstance(h.get("candidate_id"),str)}
    if not set(outbound_goal_audit["projected_shelved_candidate_ids"]).issubset(_approved_shelved_check):
     raise StopRequested("WIRE_CONDITION_INVALID_FINAL:UNAPPROVED_SHELVED_GOAL_ON_WIRE")
-   _approved_constraint_check={c for c in (goal_telemetry.get("projected_session_constraint_ids") or []) if isinstance(c,str)}
+   _approved_constraint_check=_gexp[4] if (_gexp is not None and len(_gexp)>=5) else {c for c in (goal_telemetry.get("projected_session_constraint_ids") or []) if isinstance(c,str)}
    if not set(outbound_goal_audit.get("projected_constraint_ids") or []).issubset(_approved_constraint_check):
     raise StopRequested("WIRE_CONDITION_INVALID_FINAL:UNAPPROVED_SESSION_CONSTRAINT_ON_WIRE")
   if goal_telemetry is not None and getattr(self,"goal_sidecar_enabled",False):
@@ -739,8 +788,33 @@ def seal(app,store,out,terminal_confirmed,reason):
   "host_generation":str(gen),"stop_reason":reason,"historical_call_cache_complete":complete_cache,
   "scope":"research-only; explicit successor may start a new Native Turn, never re-execute old calls"})
  return terminal_confirmed and complete_cache
-def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=None,on_finalizing=None,pending_goal_controls=None,prior_entry_outcome=None):
+def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=None,on_finalizing=None,pending_goal_controls=None,prior_entry_outcome=None,import_goal_bundle=None):
  global ACTIVE,POLICY,CPU_MODE
+ effective_bundle=import_goal_bundle if import_goal_bundle is not None else IMPORT_GOAL_BUNDLE
+ if effective_bundle is not None:
+  if source is not None:
+   raise ValueError("IMPORT_GOAL_BUNDLE_MUTUALLY_EXCLUSIVE_WITH_SOURCE_RESUME_OR_BRANCH")
+  if not bool(GOAL_SIDECAR_ENABLED):
+   raise ValueError("IMPORT_GOAL_BUNDLE_REQUIRES_GOAL_SIDECAR")
+  if not Path(effective_bundle).is_file():
+   raise ValueError("IMPORT_GOAL_BUNDLE_NOT_FOUND:"+str(effective_bundle))
+  out_p=Path(out)
+  if out_p.exists():
+   raise ValueError("IMPORT_GOAL_BUNDLE_OUTPUT_DIR_ALREADY_EXISTS:"+str(out_p))
+  if out_p.parent.name=="runs":
+   prof_home=out_p.parent.parent
+   if out_p.parent.is_dir() and any(out_p.parent.iterdir()):
+    raise ValueError("IMPORT_GOAL_BUNDLE_REQUIRES_FRESH_PROFILE_RUNS_NONEMPTY:"+str(prof_home))
+   for marker in ("latest.json","branch-origin.json"):
+    if (prof_home/marker).exists():
+     raise ValueError("IMPORT_GOAL_BUNDLE_REQUIRES_FRESH_PROFILE:"+str(prof_home/marker))
+   ws_root=Path(P["source_root"])
+   if ws_root.exists() and ws_root.is_dir() and ws_root.parent==prof_home:
+    allowed_ws={"index.md"} if CPU else set()
+    for ws_entry in ws_root.rglob("*"):
+     rel=ws_entry.relative_to(ws_root)
+     if not (ws_entry.is_file() and str(rel) in allowed_ws):
+      raise ValueError("IMPORT_GOAL_BUNDLE_WORKSPACE_NONEMPTY:"+str(ws_entry))
  route=WebRoute(frozenset()) if CPU else web_route(text,Path(source) if source else None,terminal_web=terminal_web,session_web=session_web)
  if route.basis=="await_topic":raise ValueError("Standalone /web needs a search topic")
  ACTIVE=out;CPU_MODE=mode
@@ -788,6 +862,11 @@ def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=No
  limits=P["limits"]if mode!="stop"else{"soft_seconds":.2,"hard_seconds":1.5,"idle_seconds":1.0,"provider_requests_per_turn":6}
  POLICY=BudgetPolicy(make_budget_config(limits))
  with daily_host.ContinuityJournal(profile,create=fresh)as store:
+  if (store.cross_session_imports
+      and GOAL_PROJECTION_POLICY is not None
+      and GOAL_PROJECTION_POLICY.mode=="guarded_projection"
+      and not bool(GOAL_SIDECAR_ENABLED)):
+   raise ValueError("CROSS_SESSION_JOURNAL_REQUIRES_GOAL_SIDECAR_IN_GUARDED_PROJECTION")
   app=make_app(out,store,guard,route);handler=app._handle_tool_call;loading=[True];restored=False;terminal=False;reason="execution_failure";initial_n=0
   def guarded(message):
    params=message.get("params",{});cid=params.get("callId")
@@ -825,6 +904,21 @@ def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=No
    if fresh: thread=app.thread_id
    assert app.thread_id==thread
    assert not any(e.get("event")=="request_prepared"for e in rows(out/"model-http-audit.jsonl"))
+   if effective_bundle is not None:
+    from research.goal_continuity import import_cross_session_bundle
+    bp=Path(effective_bundle)
+    import_cross_session_bundle(store,bp,target_thread_id=thread)
+    app.goals.handled=deepcopy(store.handled)
+    binding_p=bp.with_name(bp.name+".binding.json")
+    dump(out/"cross-session-import-proof.json",{
+        "schema":"uaea.cross_session_import_proof.v1",
+        "bundle_path":str(bp.resolve()),
+        "bundle_sha256":digest(bp.read_bytes()),
+        "binding_record_path":str(binding_p.resolve()),
+        "target_thread_id":thread,
+        "fresh_profile":True,
+        "copied_session_a_files":0,
+    })
    if not fresh:
     app._history_bridge.compacted_receipts=daily_compact_receipts.collect(thread,native_rows,host_rows,cached,store.entries)
     del native_rows,host_rows

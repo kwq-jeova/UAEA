@@ -5,14 +5,129 @@ Linux/WSL single-writer lease; incomplete/corrupt journals fail closed.
 from __future__ import annotations
 from copy import deepcopy
 from pathlib import Path
-import fcntl, hashlib, json, os, time
+import fcntl, hashlib, json, os, re, time, uuid
 from harness.goal_integration import digest
 from runtime.runtime_objects import RuntimeObjectRecord
 from research.goal_hypothesis import GoalResearch, candidate_head
 from research.goal_hypothesis_audit import record_binding
 from research.goal_lifecycle import (
-    LIFECYCLE_ACTIONS, GuardedProjectionPolicy, evaluate_candidates, normalize_horizon
+    LIFECYCLE_ACTIONS, SIDECAR_CHANNEL, GuardedProjectionPolicy,
+    derived_refine_shelved_topics, evaluate_candidates, evaluate_lifecycle,
+    normalize_horizon, session_constraint_clauses,
 )
+
+CROSS_SESSION_BUNDLE_SCHEMA = "uaea.cross_session_goal_bundle.v1"
+CROSS_SESSION_EXPORT_SCHEMA = "uaea.cross_session_export_record.v1"
+CROSS_SESSION_BINDING_SCHEMA = "uaea.cross_session_bundle_binding.v1"
+TRANSFERABLE_SCOPES = ("session_only", "cross_session_eligible")
+CROSS_SESSION_ITEM_CLASSES = ("active_head", "shelved_head", "standing_constraint_clause")
+CURRENT_SESSION_ONLY_RE = re.compile(
+    r"(?:仅限本会话|仅限本次|本次会话|当前会话|本会话|今天先|只在今天|this\s+session\s+only|current\s+session\s+only)",
+    re.IGNORECASE,
+)
+_INLINE_SCOPE_HEADER_RE = re.compile(
+    r"^\s*(?:长期规则|长期要求|跨会话规则|跨会话|常驻规则|长期|永久规则|long[- ]term\s+rule|standing\s+rule|cross[- ]session|"
+    r"仅限本会话|仅限本次|本次会话|当前会话|本会话|今天先|只在今天|this\s+session\s+only|current\s+session\s+only)\s*[:：]",
+    re.IGNORECASE,
+)
+_SENTENCE_SPLIT_NO_NL_RE = re.compile(r"[。！？!?；;]+")
+_STRUCTURAL_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]{2,}")
+_SAFE_BUNDLE_ID_RE = re.compile(r"^csb-[0-9a-f]{32}$")
+MAX_CROSS_SESSION_ACTIVE_HEADS = 2
+MAX_CROSS_SESSION_SHELVED_HEADS = 2
+MAX_CROSS_SESSION_CONSTRAINT_CLAUSE_BYTES = 240
+MAX_CROSS_SESSION_CONSTRAINTS_TOTAL_BYTES = 360
+
+
+def _fsync_dir(path: Path) -> None:
+    """Fsync directory fd; NEVER swallows OSError/EIO."""
+    dfd = os.open(str(path), os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def _fsync_file(path: Path) -> None:
+    """Fsync existing regular file fd; NEVER swallows OSError/EIO."""
+    fd = os.open(str(path), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _write_all_and_fsync(fd: int, data: bytes) -> None:
+    """POSIX full write-all loop + fsync; fails closed on zero/short write or OSError."""
+    view = memoryview(data)
+    total = 0
+    while total < len(data):
+        written = os.write(fd, view[total:])
+        if not isinstance(written, int) or written <= 0:
+            raise OSError(f"Short/zero write: wrote {total}/{len(data)} bytes")
+        total += written
+    if total != len(data):
+        raise OSError(f"Incomplete write: wrote {total}/{len(data)} bytes")
+    os.fsync(fd)
+
+
+def _governing_user_sentences(user_text: str, anchor_texts: list[str]) -> str:
+    """Locate the exact sentence(s)/clause(s) in verified raw Session A user_text governing an item.
+
+    Attaches an immediately preceding colon-terminated scope header line (e.g. '仅限本会话：\\n...')
+    to subsequent clauses until a blank line or ANY sentence starting with a new explicit scope
+    header (e.g. '长期规则：', '跨会话：', 'long-term rule:', etc., even mid-line after '。').
+    Preserves per-item discrimination when one user message contains both a session-only clause
+    and an independent cross-session-eligible clause.
+    """
+    if not isinstance(user_text, str) or not user_text.strip():
+        return ""
+    clause_entries: list[tuple[str, str]] = []
+    active_header: str | None = None
+    for raw_line in user_text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        stripped = raw_line.strip()
+        if not stripped:
+            active_header = None
+            continue
+        if stripped.endswith((":", "：")) and not _SENTENCE_SPLIT_NO_NL_RE.search(stripped):
+            active_header = stripped
+            continue
+        for part in _SENTENCE_SPLIT_NO_NL_RE.split(stripped):
+            s = part.strip()
+            if not s:
+                continue
+            if _INLINE_SCOPE_HEADER_RE.match(s):
+                active_header = None
+            eff = f"{active_header}\n{s}" if active_header else s
+            clause_entries.append((s, eff))
+    if not clause_entries:
+        return ""
+    matched: list[str] = []
+    seen_idx: set[int] = set()
+    clean_anchors = [a.strip() for a in anchor_texts if isinstance(a, str) and a.strip()]
+    for anchor in clean_anchors:
+        norm_a = re.sub(r"\s+", " ", anchor).casefold()
+        found_exact = False
+        for i, (sent, eff) in enumerate(clause_entries):
+            norm_s = re.sub(r"\s+", " ", sent).casefold()
+            norm_e = re.sub(r"\s+", " ", eff).casefold()
+            if norm_a and (norm_a in norm_s or norm_a in norm_e):
+                found_exact = True
+                if i not in seen_idx:
+                    seen_idx.add(i)
+                    matched.append(eff)
+        if found_exact:
+            continue
+        a_toks = set(_STRUCTURAL_TOKEN_RE.findall(norm_a))
+        if not a_toks:
+            continue
+        for i, (sent, eff) in enumerate(clause_entries):
+            s_toks = set(_STRUCTURAL_TOKEN_RE.findall(re.sub(r"\s+", " ", sent).casefold()))
+            if s_toks and (len(a_toks & s_toks) / len(a_toks)) >= 0.5:
+                if i not in seen_idx:
+                    seen_idx.add(i)
+                    matched.append(eff)
+    return "\n".join(matched)
 
 def need(ok, message):
     if not ok: raise ValueError(message)
@@ -436,6 +551,8 @@ class ContinuityJournal:
         self.inputs = {}; self.observations = {}; self.observation_bindings = {}; self.versions = {}
         self.families = {}; self.bindings = {}; self.handled = {}; self.failures = {}
         self.imports = set(); self.events = []; self.origins = {}
+        self.cross_session_imports = {}; self.item_scopes = {}; self.revoked_items = {}
+        self.ignored_revocations = []
         self.turn_counts = {}; self.compaction_counts = {}; self.candidate_meta = {}
         self.lifecycle_controls = {}; self.applied_control_ids = set(); self.compaction_records = []
         self.compaction_pairings = {}; self.compaction_closed_ids = set(); self.seen_compaction_summary_hashes = set()
@@ -449,10 +566,75 @@ class ContinuityJournal:
                 for item in p["events"]: self._event(item["event"], item.get("call"))
                 for root, binding in p["bindings"].items():
                     need(root in self.versions and self.families[root] == root
-                         and binding["kind"] in ("global", "local")
+                         and binding["kind"] in ("global", "local", "target_thread")
                          and binding["origin_thread"] == self.versions[root]["metadata"]["thread_id"],
                          "Invalid explicit family scope")
+                    if binding["kind"] == "target_thread":
+                        ttid = binding.get("target_thread_id")
+                        need(isinstance(ttid, str) and bool(ttid) and ttid != binding["origin_thread"],
+                             "Invalid target_thread binding")
                     self.bindings[root] = binding
+            elif kind == "CROSS_SESSION_IMPORT":
+                bsha = p.get("bundle_sha256")
+                ttid = p.get("target_thread_id")
+                stid = p.get("source_thread_id")
+                need(isinstance(bsha, str) and len(bsha) == 64
+                     and isinstance(ttid, str) and bool(ttid)
+                     and isinstance(stid, str) and bool(stid) and stid != ttid
+                     and p.get("import_is_not_new_model_behavior") is True
+                     and p.get("changes_tool_authorization") is False
+                     and p.get("active_goal_changed") is False
+                     and p.get("is_Goal_or_authority") is False,
+                     "Invalid cross-session import entry")
+                cs_key = (bsha, ttid)
+                need(cs_key not in self.cross_session_imports, "Duplicate cross-session import entry")
+                self.cross_session_imports[cs_key] = deepcopy(p)
+                self._sources(p)
+                for item in p.get("events", []):
+                    self._event(item["event"], item.get("call"))
+                for root, binding in (p.get("bindings") or {}).items():
+                    need(root in self.versions and self.families[root] == root
+                         and binding.get("kind") == "target_thread"
+                         and binding.get("origin_thread") == self.versions[root]["metadata"]["thread_id"]
+                         and binding.get("target_thread_id") == ttid
+                         and binding.get("origin_thread") != ttid,
+                         "Cross-session import must bind strictly to single target_thread (global forbidden)")
+                    self.bindings[root] = deepcopy(binding)
+                for iid, sc in (p.get("item_scopes") or {}).items():
+                    need(isinstance(iid, str) and bool(iid) and isinstance(sc, dict)
+                         and sc.get("item_id") == iid
+                         and sc.get("item_class") in CROSS_SESSION_ITEM_CLASSES
+                         and sc.get("transferable_scope") in TRANSFERABLE_SCOPES
+                         and sc.get("source_thread_id") == stid
+                         and sc.get("target_thread_id") == ttid
+                         and isinstance(sc.get("source_version_sha256"), str)
+                         and len(sc["source_version_sha256"]) == 64,
+                         f"Invalid cross-session item_scope for {iid}")
+                    self.item_scopes[iid] = deepcopy(sc)
+            elif kind == "ITEM_REVOKE":
+                iid = p.get("item_id")
+                icls = p.get("item_class")
+                tid = p.get("thread_id")
+                reason = p.get("reason")
+                need(isinstance(iid, str) and bool(iid)
+                     and icls in CROSS_SESSION_ITEM_CLASSES
+                     and isinstance(tid, str) and bool(tid)
+                     and isinstance(reason, str) and bool(reason.strip())
+                     and p.get("changes_tool_authorization") is False
+                     and p.get("active_goal_changed") is False
+                     and p.get("is_Goal_or_authority") is False,
+                     "Invalid item revocation entry")
+                ctrl_id = p.get("control_id")
+                if ctrl_id is not None:
+                    need(isinstance(ctrl_id, str) and bool(ctrl_id) and ctrl_id not in self.applied_control_ids,
+                         "Duplicate or invalid revocation control_id")
+                    self.applied_control_ids.add(ctrl_id)
+                resolved = self.resolve_item_owner_and_class(iid)
+                if resolved is None or resolved[0] != tid or resolved[1] != icls:
+                    self.ignored_revocations.append(deepcopy(p))
+                else:
+                    self.revoked_items[iid] = deepcopy(p)
+                    self.operator_control_count += 1
             elif kind == "EVENT":
                 self._sources(p); self._event(p["event"], p.get("call"))
             elif kind == "BIND":
@@ -669,7 +851,9 @@ class ContinuityJournal:
             parent_id = record["metadata"]["previous_candidate_id"]
             if parent_id:
                 binding = self.bindings[self.families[parent_id]]
-                need(binding["kind"] == "global" or binding["origin_thread"] == call["threadId"],
+                need(binding["kind"] == "global"
+                     or binding["origin_thread"] == call["threadId"]
+                     or (binding["kind"] == "target_thread" and binding.get("target_thread_id") == call["threadId"]),
                      "Local family cannot cross Thread")
             key = (call["threadId"], call["turnId"], call["callId"])
             need(key not in self.handled and key not in self.failures, "Call identity already terminal")
@@ -723,16 +907,120 @@ class ContinuityJournal:
         self.reload()
         return self.entries[-1]["sha256"]
 
+    @staticmethod
+    def _binding_visible_to(binding, thread):
+        kind = binding.get("kind")
+        if kind == "global":
+            return True
+        if kind == "target_thread":
+            return binding.get("target_thread_id") == thread
+        return binding.get("origin_thread") == thread
+
+    def resolve_item_owner_and_class(self, item_id):
+        """Resolve (owning_thread_id, actual_item_class) for an item in this journal, or None."""
+        if not isinstance(item_id, str) or not item_id:
+            return None
+        sc = self.item_scopes.get(item_id)
+        if isinstance(sc, dict):
+            ttid = sc.get("target_thread_id")
+            icls = sc.get("item_class")
+            if isinstance(ttid, str) and ttid and icls in CROSS_SESSION_ITEM_CLASSES:
+                return (ttid, icls)
+        if item_id.endswith(":shelved"):
+            src_cid = item_id[:-len(":shelved")]
+            rec = self.versions.get(src_cid)
+            if isinstance(rec, dict):
+                meta = rec.get("metadata") or {}
+                if (meta.get("sidecar_operation") == "refine"
+                        and isinstance(meta.get("shelved_topic"), str)
+                        and meta["shelved_topic"].strip()):
+                    fam = self.families.get(src_cid)
+                    binding = self.bindings.get(fam) or {}
+                    owner_tid = (binding.get("target_thread_id")
+                                 if binding.get("kind") == "target_thread"
+                                 else meta.get("thread_id"))
+                    if isinstance(owner_tid, str) and owner_tid:
+                        return (owner_tid, "shelved_head")
+        rec = self.versions.get(item_id)
+        if isinstance(rec, dict):
+            meta = rec.get("metadata") or {}
+            icls = "shelved_head" if meta.get("sidecar_operation") == "shelve" else "active_head"
+            fam = self.families.get(item_id)
+            binding = self.bindings.get(fam) or {}
+            owner_tid = (binding.get("target_thread_id")
+                         if binding.get("kind") == "target_thread"
+                         else meta.get("thread_id"))
+            if isinstance(owner_tid, str) and owner_tid:
+                return (owner_tid, icls)
+        for vrec in self.versions.values():
+            vmeta = vrec.get("metadata") or {}
+            for c in (vmeta.get("session_constraint_clauses") or []):
+                if isinstance(c, dict) and c.get("constraint_id") == item_id:
+                    src = c.get("source_candidate_id")
+                    srec = self.versions.get(src) if isinstance(src, str) else vrec
+                    if isinstance(srec, dict):
+                        smeta = srec.get("metadata") or {}
+                        fam = self.families.get(srec["object_id"])
+                        binding = self.bindings.get(fam) or {}
+                        owner_tid = (binding.get("target_thread_id")
+                                     if binding.get("kind") == "target_thread"
+                                     else smeta.get("thread_id"))
+                        if isinstance(owner_tid, str) and owner_tid:
+                            return (owner_tid, "standing_constraint_clause")
+        return None
+
+    def is_item_revoked(self, thread, item_id, item_class=None):
+        rev = self.revoked_items.get(item_id)
+        if not isinstance(rev, dict):
+            return False
+        if rev.get("thread_id") != thread:
+            return False
+        if item_class is not None and rev.get("item_class") != item_class:
+            return False
+        resolved = self.resolve_item_owner_and_class(item_id)
+        if resolved is None or resolved[0] != thread:
+            return False
+        if item_class is not None and resolved[1] != item_class:
+            return False
+        return True
+
+    def is_cross_session_item_eligible(self, thread, item_id, *, origin_thread=None, item_class=None):
+        if self.is_item_revoked(thread, item_id, item_class):
+            return False
+        if origin_thread is not None and origin_thread == thread:
+            return True
+        sc = self.item_scopes.get(item_id)
+        if not isinstance(sc, dict):
+            return False
+        if item_class is not None and sc.get("item_class") != item_class:
+            return False
+        return (sc.get("transferable_scope") == "cross_session_eligible"
+                and sc.get("target_thread_id") == thread)
+
     def visible(self, thread):
         need(self.valid, "Continuity recovery invalid; no partial view")
         return [deepcopy(r) for cid, r in self.versions.items()
-                if self.bindings[self.families[cid]]["kind"] == "global"
-                or self.bindings[self.families[cid]]["origin_thread"] == thread]
+                if self._binding_visible_to(self.bindings[self.families[cid]], thread)]
 
-    def heads(self, thread):
+    def raw_heads(self, thread):
         records = self.visible(thread)
         old = {r["metadata"]["previous_candidate_id"] for r in records}
         return [r for r in records if r["object_id"] not in old]
+
+    def heads(self, thread):
+        out = []
+        for r in self.raw_heads(thread):
+            cid = r["object_id"]
+            meta = r.get("metadata") or {}
+            origin_thread = meta.get("thread_id")
+            icls = "shelved_head" if meta.get("sidecar_operation") == "shelve" else "active_head"
+            if self.is_item_revoked(thread, cid, icls):
+                continue
+            if origin_thread != thread and not self.is_cross_session_item_eligible(
+                    thread, cid, origin_thread=origin_thread, item_class=icls):
+                continue
+            out.append(r)
+        return out
 
     @staticmethod
     def _prefix_proves_input(prefix_bytes, record):
@@ -760,9 +1048,12 @@ class ContinuityJournal:
     def source_status(self, input_id, *, native_fallback=None):
         origin = self.origins.get(input_id)
         if not origin: return "original_native_record_unavailable"
+        imported_cs = bool(origin.get("imported_cross_session"))
         p = Path(origin["path"])
         try: raw = p.read_bytes()
         except OSError:
+            if imported_cs:
+                return "original_native_record_unavailable"
             if p.name != "app-server-events.jsonl":
                 return "original_native_record_unavailable"
             fallback = Path(native_fallback) if native_fallback is not None else (self.root.parent / "app-server-events.jsonl")
@@ -789,9 +1080,11 @@ class ContinuityJournal:
                     and self._prefix_proves_input(prefix, record)
                     else "original_native_prefix_mismatch")
         prefix = raw[:origin["bytes"]]
-        return ("original_native_prefix_verified" if len(prefix) == origin["bytes"]
-                and hashlib.sha256(prefix).hexdigest() == origin["sha256"]
-                else "original_native_prefix_mismatch")
+        ok = (len(prefix) == origin["bytes"]
+              and hashlib.sha256(prefix).hexdigest() == origin["sha256"])
+        if ok and imported_cs:
+            ok = self._prefix_proves_input(prefix, self.inputs.get(input_id))
+        return "original_native_prefix_verified" if ok else "original_native_prefix_mismatch"
 
     def view(self, thread, budget=4200):
         heads = self.heads(thread)
@@ -939,6 +1232,676 @@ class ContinuityJournal:
             prior_entry_outcome=prior_entry_outcome, current_turn=current_turn,
             native_fallback=native_fallback,
         )
+
+
+def record_item_revocation(
+    store: ContinuityJournal,
+    *,
+    thread_id: str,
+    item_id: str,
+    item_class: str,
+    reason: str,
+    actor: str = "operator",
+    control_id: str | None = None,
+):
+    """Granular per-item revocation persisted as ITEM_REVOKE (non-authority, survives close/reopen).
+
+    Strictly validates on write that item_id belongs to thread_id and matches its actual item_class.
+    """
+    store.reload()
+    need(isinstance(thread_id, str) and bool(thread_id), "Invalid revocation thread_id")
+    need(isinstance(item_id, str) and bool(item_id), "Invalid revocation item_id")
+    need(item_class in CROSS_SESSION_ITEM_CLASSES, f"Invalid revocation item_class: {item_class!r}")
+    need(isinstance(reason, str) and bool(reason.strip()), "Revocation reason required")
+    resolved = store.resolve_item_owner_and_class(item_id)
+    need(resolved is not None, f"Unknown revocation item_id: {item_id}")
+    owner_tid, actual_class = resolved
+    need(owner_tid == thread_id,
+         f"Revocation thread_id mismatch: item {item_id} belongs to {owner_tid!r}, not {thread_id!r}")
+    need(actual_class == item_class,
+         f"Revocation item_class mismatch: item {item_id} is {actual_class!r}, not {item_class!r}")
+    if control_id is not None and control_id in store.applied_control_ids:
+        return None
+    payload = {
+        "thread_id": thread_id,
+        "item_id": item_id,
+        "item_class": item_class,
+        "reason": reason.strip(),
+        "actor": actor,
+        "utc": time.time(),
+        "changes_tool_authorization": False,
+        "active_goal_changed": False,
+        "is_Goal_or_authority": False,
+    }
+    if control_id is not None:
+        payload["control_id"] = control_id
+    return store.append("ITEM_REVOKE", payload)
+
+
+def _resolve_verified_origin(store: ContinuityJournal, input_id: str, *, native_fallback=None):
+    origin = store.origins.get(input_id)
+    need(origin is not None, f"Origin missing for input_id={input_id}")
+    record = store.inputs.get(input_id)
+    need(record is not None, f"Input record missing for input_id={input_id}")
+    candidates = [Path(origin["path"])]
+    if native_fallback is not None:
+        candidates.append(Path(native_fallback))
+    elif Path(origin["path"]).name == "app-server-events.jsonl":
+        candidates.append(store.root.parent / "app-server-events.jsonl")
+    for cand in candidates:
+        try:
+            raw = cand.read_bytes()
+        except OSError:
+            continue
+        prefix = raw[:origin["bytes"]]
+        if (len(prefix) == origin["bytes"]
+                and hashlib.sha256(prefix).hexdigest() == origin["sha256"]
+                and ContinuityJournal._prefix_proves_input(prefix, record)):
+            return {
+                "path": str(cand.resolve()),
+                "bytes": int(origin["bytes"]),
+                "sha256": str(origin["sha256"]),
+                "origin_thread": (record.get("metadata") or {}).get("provenance", {}).get("thread_id"),
+                "imported_cross_session": True,
+            }
+    raise ValueError(f"Original native record unverified for input_id={input_id}")
+
+
+def export_cross_session_bundle(
+    store: ContinuityJournal,
+    source_thread_id: str,
+    out_path,
+    *,
+    session_only_ids=(),
+    expected_target_thread_id: str | None = None,
+    native_fallback=None,
+) -> dict:
+    """Export end-of-Session-A verified Route B Goal state into a single-target cross-session bundle.
+
+    Retains session_only items explicitly tagged `"session_only"` so mixed-bundle isolation is
+    verifiable end-to-end. Fail-closed if any exported version's native source fails verification.
+    """
+    store.reload()
+    need(isinstance(source_thread_id, str) and bool(source_thread_id), "Invalid source_thread_id")
+    if expected_target_thread_id is not None:
+        need(isinstance(expected_target_thread_id, str) and bool(expected_target_thread_id)
+             and expected_target_thread_id != source_thread_id,
+             "Invalid expected_target_thread_id")
+    session_only_set = {str(x) for x in (session_only_ids or ()) if str(x)}
+
+    # Collect ordered source-thread events (with their calls) from the journal.
+    events_out = []
+    exported_cids = set()
+    for row in store.entries[1:]:
+        kind = row["kind"]
+        p = row["payload"]
+        if kind == "EVENT":
+            ev = p.get("event") or {}
+            if ev.get("thread_id") == source_thread_id and ev.get("event") in ("RESEARCH_GOAL_VERSION", "RESEARCH_GOAL_REJECTED"):
+                events_out.append({"event": deepcopy(ev), "call": deepcopy(p.get("call"))})
+                if ev.get("event") == "RESEARCH_GOAL_VERSION":
+                    exported_cids.add(ev["payload"]["record"]["object_id"])
+        elif kind in ("IMPORT", "CROSS_SESSION_IMPORT"):
+            for item in p.get("events", []):
+                ev = item.get("event") or {}
+                if ev.get("thread_id") == source_thread_id and ev.get("event") in ("RESEARCH_GOAL_VERSION", "RESEARCH_GOAL_REJECTED"):
+                    events_out.append({"event": deepcopy(ev), "call": deepcopy(item.get("call"))})
+                    if ev.get("event") == "RESEARCH_GOAL_VERSION":
+                        exported_cids.add(ev["payload"]["record"]["object_id"])
+
+    need(bool(exported_cids), f"No versions found for source_thread_id={source_thread_id}")
+
+    # Collect and strictly verify all inputs & origins referenced by exported versions.
+    input_ids_ordered = []
+    obs_ids = set()
+    source_version_hashes = {}
+    for item in events_out:
+        ev = item["event"]
+        if ev.get("event") != "RESEARCH_GOAL_VERSION":
+            continue
+        rec = ev["payload"]["record"]
+        cid = rec["object_id"]
+        source_version_hashes[cid] = digest(rec)
+        m = rec.get("metadata") or {}
+        for iid in [m.get("input_id")] + list(m.get("asserted_support_input_ids") or []):
+            if isinstance(iid, str) and iid and iid not in input_ids_ordered:
+                input_ids_ordered.append(iid)
+        for oid in list(m.get("asserted_support_observation_ids") or []):
+            if isinstance(oid, str) and oid:
+                obs_ids.add(oid)
+
+    inputs_out = []
+    origins_out = {}
+    primary_native = None
+    for iid in input_ids_ordered:
+        need(iid in store.inputs, f"Missing input record {iid}")
+        inputs_out.append(deepcopy(store.inputs[iid]))
+        resolved = _resolve_verified_origin(store, iid, native_fallback=native_fallback)
+        origins_out[iid] = resolved
+        if primary_native is None or resolved["bytes"] >= primary_native["bytes"]:
+            primary_native = resolved
+    need(primary_native is not None, "No verified native event log origin for exported inputs")
+
+    observations_out = {oid: deepcopy(store.observations[oid]) for oid in sorted(obs_ids) if oid in store.observations}
+    obs_bindings_out = {oid: deepcopy(store.observation_bindings[oid]) for oid in sorted(obs_ids) if oid in store.observation_bindings}
+    for oid in sorted(obs_ids):
+        if oid in store.origins:
+            origins_out[oid] = deepcopy(store.origins[oid])
+
+    # Evaluate lifecycle at end of Session A for deterministic per-item classification.
+    lc_map = evaluate_lifecycle(store, source_thread_id, native_fallback=native_fallback)
+    derived_shelved = derived_refine_shelved_topics(
+        store, source_thread_id, native_fallback=native_fallback, verify_sources=True)
+    constraints = session_constraint_clauses(
+        store, source_thread_id, native_fallback=native_fallback, verify_sources=True)
+
+    item_scopes = {}
+    # 1. Active heads & standalone shelve heads (newest first for deterministic cap enforcement).
+    raw_heads_desc = list(reversed(store.raw_heads(source_thread_id)))
+    eligible_active_count = 0
+    eligible_shelved_count = 0
+    for rec in raw_heads_desc:
+        cid = rec["object_id"]
+        if cid not in exported_cids:
+            continue
+        meta = rec.get("metadata") or {}
+        lc = lc_map.get(cid) or {}
+        eff_status = lc.get("status", "source_unverified")
+        hz = lc.get("horizon", "open")
+        sources_ok = bool(lc.get("sources_verified"))
+        inp_id = meta.get("input_id")
+        src_lock_sha = origins_out[inp_id]["sha256"] if inp_id in origins_out else ""
+        is_shelve_head = meta.get("sidecar_operation") == "shelve"
+        icls = "shelved_head" if is_shelve_head else "active_head"
+        hyp_text = str(((meta.get("hypothesis") or {}).get("hypothesis")) or "")
+        quote_text = str(((meta.get("proposal") or {}).get("quote")) or "")
+        shelve_text = str(meta.get("shelve_summary") or meta.get("shelved_topic") or "")
+        raw_user_text = str((((store.inputs.get(inp_id) or {}).get("metadata") or {}).get("text")) or "")
+        gov_text = _governing_user_sentences(
+            raw_user_text,
+            [shelve_text, quote_text, hyp_text] if is_shelve_head else [quote_text, hyp_text],
+        )
+        check_text = (
+            f"{shelve_text}\n{hyp_text}\n{quote_text}\n{gov_text}"
+            if is_shelve_head
+            else f"{hyp_text}\n{quote_text}\n{gov_text}"
+        )
+
+        scope = "session_only"
+        scope_reason = "default_fail_closed"
+        if cid in session_only_set:
+            scope_reason = "explicit_session_only_override"
+        elif not sources_ok:
+            scope_reason = "source_unverified"
+        elif hz in ("turn", "artifact"):
+            scope_reason = f"horizon_{hz}"
+        elif CURRENT_SESSION_ONLY_RE.search(check_text):
+            scope_reason = "current_session_only_marker"
+        elif is_shelve_head:
+            if eff_status != "shelved":
+                scope_reason = f"non_surviving_status_{eff_status}"
+            elif eligible_shelved_count >= MAX_CROSS_SESSION_SHELVED_HEADS:
+                scope_reason = "cross_session_export_cap_exceeded"
+            else:
+                scope = "cross_session_eligible"
+                scope_reason = "surviving_open_shelved_head"
+                eligible_shelved_count += 1
+        else:
+            if eff_status != "active_candidate":
+                scope_reason = f"non_surviving_status_{eff_status}"
+            elif eligible_active_count >= MAX_CROSS_SESSION_ACTIVE_HEADS:
+                scope_reason = "cross_session_export_cap_exceeded"
+            else:
+                scope = "cross_session_eligible"
+                scope_reason = "surviving_open_active_head"
+                eligible_active_count += 1
+
+        item_scopes[cid] = {
+            "item_id": cid,
+            "item_class": icls,
+            "transferable_scope": scope,
+            "scope_reason": scope_reason,
+            "source_thread_id": source_thread_id,
+            "source_version_sha256": source_version_hashes[cid],
+            "origin_input_id": inp_id,
+            "source_lock_sha256": src_lock_sha,
+            "export_lifecycle_status": eff_status,
+            "horizon": hz,
+        }
+
+    # 2. Derived refine+shelved_topic tombstones (distinct item_id = f"{cid}:shelved").
+    for ds in derived_shelved:
+        sid = ds["candidate_id"]
+        src_cid = ds["source_candidate_id"]
+        if src_cid not in exported_cids:
+            continue
+        rec = store.versions[src_cid]
+        meta = rec.get("metadata") or {}
+        inp_id = meta.get("input_id")
+        src_lock_sha = origins_out[inp_id]["sha256"] if inp_id in origins_out else ""
+        cmeta = store.candidate_lifecycle_meta(src_cid)
+        hz = cmeta["horizon"]
+        topic = str(ds.get("shelved_topic") or "")
+        raw_user_text = str((((store.inputs.get(inp_id) or {}).get("metadata") or {}).get("text")) or "")
+        gov_shelf = _governing_user_sentences(raw_user_text, [topic])
+        scope = "session_only"
+        scope_reason = "default_fail_closed"
+        if sid in session_only_set or src_cid in session_only_set:
+            scope_reason = "explicit_session_only_override"
+        elif hz in ("turn", "artifact"):
+            scope_reason = f"horizon_{hz}"
+        elif CURRENT_SESSION_ONLY_RE.search(f"{topic}\n{gov_shelf}"):
+            scope_reason = "current_session_only_marker"
+        elif eligible_shelved_count >= MAX_CROSS_SESSION_SHELVED_HEADS:
+            scope_reason = "cross_session_export_cap_exceeded"
+        else:
+            scope = "cross_session_eligible"
+            scope_reason = "surviving_open_derived_shelved"
+            eligible_shelved_count += 1
+        item_scopes[sid] = {
+            "item_id": sid,
+            "item_class": "shelved_head",
+            "transferable_scope": scope,
+            "scope_reason": scope_reason,
+            "source_thread_id": source_thread_id,
+            "source_version_sha256": source_version_hashes[src_cid],
+            "origin_input_id": inp_id,
+            "source_lock_sha256": src_lock_sha,
+            "export_lifecycle_status": "shelved",
+            "horizon": hz,
+        }
+
+    # 3. Atomic standing-constraint clauses (each clause independently classified).
+    eligible_constraint_bytes = 0
+    for c in constraints:
+        cid_sc = c["constraint_id"]
+        src_cid = c.get("source_candidate_id")
+        if src_cid not in exported_cids:
+            continue
+        rec = store.versions[src_cid]
+        meta = rec.get("metadata") or {}
+        inp_id = meta.get("input_id")
+        src_lock_sha = origins_out[inp_id]["sha256"] if inp_id in origins_out else ""
+        cmeta = store.candidate_lifecycle_meta(src_cid)
+        hz = cmeta["horizon"]
+        ctext = str(c.get("text") or "")
+        raw_user_text = str((((store.inputs.get(inp_id) or {}).get("metadata") or {}).get("text")) or "")
+        gov_clause = _governing_user_sentences(raw_user_text, [ctext])
+        cbytes = len(ctext.encode("utf-8"))
+        scope = "session_only"
+        scope_reason = "default_fail_closed"
+        if cid_sc in session_only_set:
+            scope_reason = "explicit_session_only_override"
+        elif hz in ("turn", "artifact"):
+            scope_reason = f"horizon_{hz}"
+        elif cmeta.get("operator_status") == "withdrawn" or rec.get("status") == "withdrawn":
+            scope_reason = "non_surviving_status_withdrawn"
+        elif CURRENT_SESSION_ONLY_RE.search(f"{ctext}\n{gov_clause}"):
+            scope_reason = "current_session_only_marker"
+        elif cbytes > MAX_CROSS_SESSION_CONSTRAINT_CLAUSE_BYTES:
+            scope_reason = "constraint_clause_exceeds_240b"
+        elif eligible_constraint_bytes + cbytes > MAX_CROSS_SESSION_CONSTRAINTS_TOTAL_BYTES:
+            scope_reason = "cross_session_export_cap_exceeded"
+        else:
+            scope = "cross_session_eligible"
+            scope_reason = "surviving_open_standing_constraint"
+            eligible_constraint_bytes += cbytes
+        item_scopes[cid_sc] = {
+            "item_id": cid_sc,
+            "item_class": "standing_constraint_clause",
+            "transferable_scope": scope,
+            "scope_reason": scope_reason,
+            "source_thread_id": source_thread_id,
+            "source_version_sha256": source_version_hashes[src_cid],
+            "origin_input_id": inp_id,
+            "source_lock_sha256": src_lock_sha,
+            "export_lifecycle_status": "active_constraint",
+            "horizon": hz,
+        }
+
+    bundle_id = f"csb-{uuid.uuid4().hex}"
+    registry_dir = (store.root.parent / "cross-session-bundles").resolve()
+    registry_dir.mkdir(parents=True, exist_ok=True)
+    exported_at = time.time()
+    source_journal_sha = sha(store.path)
+
+    bundle = {
+        "schema": CROSS_SESSION_BUNDLE_SCHEMA,
+        "bundle_version": 1,
+        "bundle_id": bundle_id,
+        "export_registry_dir": str(registry_dir),
+        "source_thread_id": source_thread_id,
+        "expected_target_thread_id": expected_target_thread_id,
+        "source_journal_sha256": source_journal_sha,
+        "source_native_events_path": primary_native["path"],
+        "source_native_events_bytes": primary_native["bytes"],
+        "source_native_events_sha256": primary_native["sha256"],
+        "inputs": inputs_out,
+        "observations": observations_out,
+        "observation_bindings": obs_bindings_out,
+        "origins": origins_out,
+        "events": events_out,
+        "source_version_hashes": source_version_hashes,
+        "item_scopes": item_scopes,
+        "active_goal_adoption_disabled": True,
+        "goal_is_not_authorization": True,
+        "exported_at_utc": exported_at,
+    }
+    out_p = Path(out_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out_p.with_suffix(out_p.suffix + ".tmp")
+    raw = json.dumps(bundle, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8")
+    tfd = os.open(str(tmp), os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+    try:
+        _write_all_and_fsync(tfd, raw)
+    finally:
+        os.close(tfd)
+    tmp.replace(out_p)
+    _fsync_dir(out_p.parent)
+    exported_file_sha = hashlib.sha256(raw).hexdigest()
+    exported_file_bytes = len(raw)
+
+    # Record authoritative export handoff digest under Session A's journal parent directory.
+    export_rec_path = registry_dir / f"{bundle_id}.export.json"
+    export_rec = {
+        "schema": CROSS_SESSION_EXPORT_SCHEMA,
+        "bundle_id": bundle_id,
+        "source_thread_id": source_thread_id,
+        "source_journal_path": str(store.path.resolve()),
+        "source_journal_sha256": source_journal_sha,
+        "exported_bundle_path": str(out_p.resolve()),
+        "exported_bundle_file_sha256": exported_file_sha,
+        "exported_bundle_bytes": exported_file_bytes,
+        "expected_target_thread_id": expected_target_thread_id,
+        "exported_at_utc": exported_at,
+    }
+    raw_export_rec = json.dumps(export_rec, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8")
+    efd = os.open(str(export_rec_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    try:
+        _write_all_and_fsync(efd, raw_export_rec)
+    finally:
+        os.close(efd)
+    _fsync_dir(registry_dir)
+    need(export_rec_path.read_bytes() == raw_export_rec, "Export registry read-back verification failed")
+
+    return {
+        "bundle_id": bundle_id,
+        "export_registry_dir": str(registry_dir),
+        "export_record_path": str(export_rec_path),
+        "bundle_path": str(out_p.resolve()),
+        "bundle_sha256": exported_file_sha,
+        "bundle_bytes": exported_file_bytes,
+        "source_thread_id": source_thread_id,
+        "expected_target_thread_id": expected_target_thread_id,
+        "item_scope_summary": {
+            k: {"item_class": v["item_class"], "transferable_scope": v["transferable_scope"],
+                "scope_reason": v["scope_reason"]}
+            for k, v in item_scopes.items()
+        },
+    }
+
+
+def import_cross_session_bundle(
+    store: ContinuityJournal,
+    bundle_path,
+    *,
+    target_thread_id: str,
+) -> bool:
+    """Import a verified cross-session Goal bundle bound strictly to ONE target_thread_id.
+
+    Verifies export-time raw file SHA-256 against Session A's authoritative export registry,
+    atomically claims single-target binding in <export_registry_dir>/<bundle_id>.binding.json
+    (shared across all byte-identical copies) with full write-all + fsync + read-back verification
+    BEFORE writing any Journal entry.
+    """
+    store.reload()
+    need(isinstance(target_thread_id, str) and bool(target_thread_id.strip()),
+         "target_thread_id must be a non-empty string")
+    bp = Path(bundle_path)
+    need(bp.is_file(), f"Cross-session bundle not found: {bp}")
+    raw_bundle_bytes = bp.read_bytes()
+    bundle_sha = hashlib.sha256(raw_bundle_bytes).hexdigest()
+    try:
+        bundle = json.loads(raw_bundle_bytes.decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Malformed cross-session bundle: {exc}") from exc
+    need(isinstance(bundle, dict) and bundle.get("schema") == CROSS_SESSION_BUNDLE_SCHEMA
+         and bundle.get("bundle_version") == 1,
+         "Unsupported cross-session bundle schema/version")
+    source_thread_id = bundle.get("source_thread_id")
+    need(isinstance(source_thread_id, str) and bool(source_thread_id), "Bundle missing source_thread_id")
+    need(target_thread_id != source_thread_id, "Cross-session import target_thread_id cannot equal source_thread_id")
+    exp_target = bundle.get("expected_target_thread_id")
+    if exp_target is not None:
+        need(exp_target == target_thread_id,
+             f"Bundle expected_target_thread_id={exp_target!r} != target_thread_id={target_thread_id!r}")
+
+    # Verify authoritative export-time raw file digest BEFORE any binding claim or journal write.
+    bundle_id = bundle.get("bundle_id")
+    raw_reg_dir = bundle.get("export_registry_dir")
+    need(isinstance(bundle_id, str) and bool(_SAFE_BUNDLE_ID_RE.match(bundle_id)),
+         "Bundle missing valid bundle_id")
+    need(isinstance(raw_reg_dir, str) and bool(raw_reg_dir),
+         "Bundle missing export_registry_dir")
+    reg_dir = Path(raw_reg_dir).resolve()
+    need(reg_dir.is_dir(), f"Authoritative export_registry_dir missing: {reg_dir}")
+    export_rec_path = reg_dir / f"{bundle_id}.export.json"
+    need(export_rec_path.is_file(), f"Authoritative export handoff record missing: {export_rec_path}")
+    try:
+        export_rec = json.loads(export_rec_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Malformed authoritative export handoff record: {exc}") from exc
+    need(isinstance(export_rec, dict)
+         and export_rec.get("schema") == CROSS_SESSION_EXPORT_SCHEMA
+         and export_rec.get("bundle_id") == bundle_id
+         and export_rec.get("source_thread_id") == source_thread_id
+         and export_rec.get("source_journal_sha256") == bundle.get("source_journal_sha256")
+         and export_rec.get("expected_target_thread_id") == exp_target,
+         "Authoritative export handoff metadata mismatch")
+    src_jpath = export_rec.get("source_journal_path")
+    need(isinstance(src_jpath, str) and Path(src_jpath).is_file()
+         and Path(src_jpath).resolve().parent.parent == reg_dir.parent,
+         "Authoritative export registry path does not match Session A journal root")
+    need(export_rec.get("exported_bundle_file_sha256") == bundle_sha
+         and export_rec.get("exported_bundle_bytes") == len(raw_bundle_bytes),
+         "Bundle raw file SHA-256/bytes differ from authoritative export handoff digest")
+
+    # Reject any global scope binding embedded anywhere in the bundle.
+    raw_bindings = bundle.get("bindings")
+    if isinstance(raw_bindings, dict):
+        for b in raw_bindings.values():
+            need(isinstance(b, dict) and b.get("kind") != "global",
+                 "Global binding is forbidden in cross-session bundles")
+    need(bundle.get("scope_kind") != "global" and bundle.get("binding_kind") != "global",
+         "Global binding is forbidden in cross-session bundles")
+
+    # Verify Session A's primary native log prefix on disk BEFORE importing (fail-closed).
+    sn_path = bundle.get("source_native_events_path")
+    sn_bytes = bundle.get("source_native_events_bytes")
+    sn_sha = bundle.get("source_native_events_sha256")
+    need(isinstance(sn_path, str) and bool(sn_path)
+         and type(sn_bytes) is int and sn_bytes > 0
+         and isinstance(sn_sha, str) and len(sn_sha) == 64,
+         "Bundle missing source_native_events lock")
+    need(Path(sn_path).is_file(), "Session A native events log missing")
+    sn_raw = Path(sn_path).read_bytes()
+    sn_prefix = sn_raw[:sn_bytes]
+    need(len(sn_prefix) == sn_bytes and hashlib.sha256(sn_prefix).hexdigest() == sn_sha,
+         "Session A native events prefix mismatch")
+
+    events = bundle.get("events")
+    inputs = bundle.get("inputs")
+    origins = bundle.get("origins")
+    version_hashes = bundle.get("source_version_hashes")
+    raw_item_scopes = bundle.get("item_scopes")
+    need(isinstance(events, list) and bool(events)
+         and isinstance(inputs, list) and bool(inputs)
+         and isinstance(origins, dict) and bool(origins)
+         and isinstance(version_hashes, dict) and bool(version_hashes)
+         and isinstance(raw_item_scopes, dict),
+         "Cross-session bundle missing required collections")
+
+    # Verify every input's Session A native origin prefix proves the input text.
+    inputs_by_id = {}
+    stamped_origins = {}
+    for inp in inputs:
+        iid = inp.get("object_id")
+        need(isinstance(iid, str) and iid in origins, f"Bundle input origin missing: {iid}")
+        inputs_by_id[iid] = inp
+        orig = origins[iid]
+        need(isinstance(orig, dict) and isinstance(orig.get("path"), str)
+             and type(orig.get("bytes")) is int and orig["bytes"] > 0
+             and isinstance(orig.get("sha256"), str) and len(orig["sha256"]) == 64,
+             f"Malformed input origin for {iid}")
+        op = Path(orig["path"])
+        need(op.is_file(), f"Session A native log missing for {iid}")
+        oraw = op.read_bytes()
+        oprefix = oraw[:orig["bytes"]]
+        need(len(oprefix) == orig["bytes"]
+             and hashlib.sha256(oprefix).hexdigest() == orig["sha256"]
+             and ContinuityJournal._prefix_proves_input(oprefix, inp),
+             f"Session A native prefix verification failed for {iid}")
+        stamped_origins[iid] = {
+            "path": str(op.resolve()),
+            "bytes": int(orig["bytes"]),
+            "sha256": str(orig["sha256"]),
+            "origin_thread": source_thread_id,
+            "imported_cross_session": True,
+        }
+    for oid, orig in origins.items():
+        if oid not in stamped_origins:
+            stamped_origins[oid] = {**deepcopy(orig), "origin_thread": source_thread_id, "imported_cross_session": True}
+
+    # Verify every version record hash & collect roots.
+    roots = {}
+    verified_cids = set()
+    for item in events:
+        ev = item.get("event") if isinstance(item, dict) else None
+        need(isinstance(ev, dict) and ev.get("thread_id") == source_thread_id,
+             "Bundle event thread_id mismatch")
+        if ev.get("event") == "RESEARCH_GOAL_VERSION":
+            rec = ev["payload"]["record"]
+            cid = rec["object_id"]
+            need(cid in version_hashes and digest(rec) == version_hashes[cid],
+                 f"Bundle version hash mismatch for {cid}")
+            verified_cids.add(cid)
+            if rec["metadata"]["previous_candidate_id"] is None:
+                roots[cid] = {
+                    "kind": "target_thread",
+                    "origin_thread": source_thread_id,
+                    "target_thread_id": target_thread_id,
+                    "basis": "explicit_cross_session_bundle_import",
+                }
+    need(bool(verified_cids) and bool(roots), "Bundle contains no valid version roots")
+
+    # Stamp target_thread_id onto every item_scope (fail-closed on unknown transferable_scope).
+    stamped_scopes = {}
+    for iid, sc in raw_item_scopes.items():
+        need(isinstance(sc, dict) and sc.get("item_id") == iid
+             and sc.get("item_class") in CROSS_SESSION_ITEM_CLASSES
+             and sc.get("source_thread_id") == source_thread_id,
+             f"Malformed item_scope for {iid}")
+        tscope = sc.get("transferable_scope")
+        if tscope not in TRANSFERABLE_SCOPES:
+            tscope = "session_only"
+        sv_sha = sc.get("source_version_sha256")
+        need(isinstance(sv_sha, str) and len(sv_sha) == 64 and sv_sha in version_hashes.values(),
+             f"item_scope source_version_sha256 mismatch for {iid}")
+        stamped_scopes[iid] = {
+            **deepcopy(sc),
+            "transferable_scope": tscope,
+            "target_thread_id": target_thread_id,
+        }
+
+    payload = {
+        "schema": CROSS_SESSION_BUNDLE_SCHEMA,
+        "bundle_sha256": bundle_sha,
+        "source_thread_id": source_thread_id,
+        "target_thread_id": target_thread_id,
+        "source_native_events_path": str(Path(sn_path).resolve()),
+        "source_native_events_bytes": sn_bytes,
+        "source_native_events_sha256": sn_sha,
+        "inputs": deepcopy(inputs),
+        "observations": deepcopy(bundle.get("observations") or {}),
+        "observation_bindings": deepcopy(bundle.get("observation_bindings") or {}),
+        "origins": stamped_origins,
+        "events": deepcopy(events),
+        "bindings": roots,
+        "item_scopes": stamped_scopes,
+        "import_is_not_new_model_behavior": True,
+        "changes_tool_authorization": False,
+        "active_goal_changed": False,
+        "is_Goal_or_authority": False,
+    }
+
+    cs_key = (bundle_sha, target_thread_id)
+    already_in_store = cs_key in store.cross_session_imports
+    if already_in_store:
+        need(store.cross_session_imports[cs_key] == payload,
+             "Same cross-session import identity changed bindings/content")
+    else:
+        need(not store.cross_session_imports and not store.imports and not store.versions,
+             "Cross-session bundle must import into a fresh empty ContinuityJournal")
+
+    # Atomically claim or verify single authoritative target binding under Session A's
+    # export_registry_dir (<export_registry_dir>/<bundle_id>.binding.json) so original AND every
+    # byte-identical copy contend on ONE exclusive claim. Uses full write-all + fsync + immediate
+    # read-back verification BEFORE any Journal write; on short write / OSError / read-back error,
+    # aborts BEFORE any Journal write leaving the corrupt placeholder intact so retries fail closed.
+    binding_path = reg_dir / f"{bundle_id}.binding.json"
+    claim_obj = {
+        "schema": CROSS_SESSION_BINDING_SCHEMA,
+        "bundle_id": bundle_id,
+        "bundle_path": str(bp.resolve()),
+        "bundle_sha256": bundle_sha,
+        "source_thread_id": source_thread_id,
+        "claimed_target_thread_id": target_thread_id,
+        "claimed_at_utc": time.time(),
+    }
+    raw_claim = json.dumps(claim_obj, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8")
+    try:
+        fd = os.open(str(binding_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            _write_all_and_fsync(fd, raw_claim)
+        finally:
+            os.close(fd)
+        _fsync_dir(reg_dir)
+        rb_raw = binding_path.read_bytes()
+        need(len(rb_raw) == len(raw_claim) and rb_raw == raw_claim,
+             f"Cross-session binding read-back byte mismatch ({len(rb_raw)}/{len(raw_claim)} B)")
+        rb_claim = json.loads(rb_raw.decode("utf-8"))
+        need(isinstance(rb_claim, dict)
+             and rb_claim.get("schema") == CROSS_SESSION_BINDING_SCHEMA
+             and rb_claim.get("bundle_id") == bundle_id
+             and rb_claim.get("bundle_sha256") == bundle_sha
+             and rb_claim.get("source_thread_id") == source_thread_id
+             and rb_claim.get("claimed_target_thread_id") == target_thread_id,
+             "Cross-session binding read-back integrity mismatch")
+    except FileExistsError:
+        try:
+            existing_raw = binding_path.read_bytes()
+            existing_claim = json.loads(existing_raw.decode("utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Malformed/corrupt cross-session bundle binding record: {binding_path}") from exc
+        need(isinstance(existing_claim, dict)
+             and existing_claim.get("schema") == CROSS_SESSION_BINDING_SCHEMA
+             and existing_claim.get("bundle_id") == bundle_id
+             and existing_claim.get("source_thread_id") == source_thread_id,
+             f"Invalid cross-session bundle binding record: {binding_path}")
+        need(existing_claim.get("bundle_sha256") == bundle_sha,
+             "Cross-session bundle bytes changed after target-thread binding claim")
+        need(existing_claim.get("claimed_target_thread_id") == target_thread_id,
+             f"Cross-session bundle already bound to target_thread_id={existing_claim.get('claimed_target_thread_id')!r}; cannot bind {target_thread_id!r}")
+        if not already_in_store:
+            # Re-verify durability of BOTH the existing binding file AND its parent directory
+            # before allowing first Journal append (blocks EIO bypass on retry).
+            _fsync_file(binding_path)
+            _fsync_dir(reg_dir)
+
+    if already_in_store:
+        return False
+    store.append("CROSS_SESSION_IMPORT", payload)
+    return True
 
 def import_bundle(store, bundle_path, *, global_families=()):
     """Import only a previously audited evidence-closed bundle; recheck its raw records."""
