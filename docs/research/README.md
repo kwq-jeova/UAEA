@@ -4,7 +4,16 @@ Status: RESEARCH_FOUNDATION
 Role: 研究导航，不是实现授权
 
 
-## 最新进度：2026-11-15（已有记录同步）
+## 最新进度：2026-12-11（Plan A 收口、`s11:T11` 诊断与 `M5` 跨会话预注册冻结）
+
+- **Gate G1 (`eec8609`) & Step 2 Plan A (`24×3 = 72` 配对盲评)**：在 `step2_s02..s06`（`24` 检查点）上完成 `OFF` / `ON-actual` / `Ablation-Sources-Only` 配对回放（双盲一致率 `Dir 98.61%` / $\kappa=0.7931$，`Y 100.0%` / $\kappa=1.0$）：`OFF` 已达同会话天花板（`Dir 24/24`, `Y 23/24`），`ON-actual` 为 `Dir 23/24, Y 22/24`（`m4_replay_unblinded_report.json` `cc5bc99f...`、`m4_replay_erratum_20261210.json` `fa4feb6d...`）。
+- **`s11:T11` (+ `T12`) `36` 次诊断**：证实 `S1_ON_fixed` 搁置遵守 `5/5`（对比 `S1_OFF` 复燃 `4/5`），同时诚实记录单请求重开局限与 `S11B-001` 冗长负例；`s11_t11_erratum_20261211.json`（`9cfc6c24...`）通过外部独立审计。
+- **`M5` 跨会话研究基线（`dcff7fb78cb8f0e459551580448002f75a33bf71`）**：在不改动 `daily_goal_sidecar.py`（`157720fa...`）与 `daily_cf3_projection.py`（`bc353d06...`）前提下，落地按项可迁移作用域、权威导出摘要、跨副本单目标原子绑定、按 `(thread_id, item_class)` 细粒度撤销与严格空目录隔离，通过外部审计纯 CPU Gate G2（`15/15` M5、`397/397` Daily、`819` repo、双 `validate.py` PASS），并冻结 `M5_PREREGISTRATION.{json,md}`（`ac291559...` / `0aabdf0a...`，`FROZEN_LAUNCH_BASELINE`，`N=8` 对抗平衡配对、严格 ITT 与 Anchor A 可执行解析器）。
+- **诚实研究评级**：维持 **`Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`、`Memory: Research Reserved`**；`M5` 尚待实机 GPU 实验，不提前宣称任何决策增益。
+
+*(以下历史日期段原样保留，仅作过程证据索引。)*
+
+## 历史进度：2026-11-15（已有记录同步）
 
 [Goal、镜子与交接证据近况](goal-evidence-handoff-status-20261115.md)：Mirror已收尾；候选权限核对与一次真实方向修订成立；临时例外在交接后可能被错误延续；三供应商执行完成但早期证据、进度和最终表仍会失真。
 最新交付提醒B改善熟题覆盖/回查对象，但AMD资产缺口误报未解决、最终3072输出上限截断；A摘要异常，迁移点上一问已完成，不计合格迁移成功。实际出站/Goal状态核对保留，未获新独立Audit AI认可。

@@ -62,14 +62,14 @@ uaea status   # 随时查看受保护模型与会话状态
 
 ---
 
-## 当前真实状态（截至 2026-12-01）
+## 当前真实状态（截至 2026-12-11）
 
 | 模块 / 里程碑 | 当前状态 | 说明 |
 |---|---|---|
-| **N1X Daily 日常入口** | 可用（持续打磨） | 基于本地 **Codex Harness `0.170`** + **Nemotron Bolt 74B (vLLM `0.32.0`，正式 `32K` 启动口径不变)**；已完成中断封存、空候选 CPU 应答器独立恢复验证（4 新轮 0 旧调用重放），以及非空 Goal 候选独立恢复离线 CPU 修复核验（`test_daily_session_capsule.py` 8/8）；真实长程人类日用稳定性仍在持续观察 |
+| **N1X Daily 日常入口** | 可用（Path B1 `8 GiB` KV / Guard `v5`） | 基于本地 **Codex Harness `0.170`** + **Nemotron Bolt 74B (vLLM `0.32.0`)**；已完成中断封存、独立恢复包验证与 Route B post-turn Goal sidecar / CF3 尾置投影基线（`eec8609` Gate G1 + `dcff7fb` M5 Gate G2）；真实长程跨会话决策增益待 `M5` 实测 |
 | **Harness Runtime 基线** | `CLOSED` | 权威边界与失败恢复契约已冻结，无需 fork Codex Core |
 | **Phase-1 语义契约** | `FROZEN` | 子模块锁定 `1f311291`，仅复用其语义对象与边界抽象，不启用旧执行循环 |
-| **Goal Hypothesis (`M1–M5`)** | `M2` 限定存在性 / `M3 PARTIAL` / `M4–M5 UNKNOWN` | 候选修订、保存与跨会话送达已有实例；**Track B (`2026-11-27 ～ 2026-12-01`)** 在 Stage 2A `E2 v1.3` 与 `64K CUDA Graph v1.4–v1.6` 按热红线/工程门禁中止后，转为隔离 `64K Eager (900s) v1.1` 完成 **24/24 首尝试全交付工程 PASS**；并列原判与补充统一 D3 双盲复核一致选定 `SELECT_COT_MEDIUM`，严格统一复核门禁收口为 `STOP_ALL_NO_STAGE_2B`（维持 `M3 = PARTIAL, M4/M5 = UNKNOWN` 且正式 `32K` 启动口径不变），详见 [研究全景地图](docs/research/research-foundation-map.md) 与 [2026-11 月志](docs/research/CHANGELOG-202611.md) |
+| **Goal Hypothesis (`M1–M5`)** | `Gate 2 = FAIL` / `M2` 限定存在性 / `M3 PARTIAL` / `M4 UNKNOWN` / `M5 UNKNOWN` | `eec8609`（Gate G1 外部审计 PASS）上完成 Step 2 Plan A `24×3`（`72` 次）盲评回放（`OFF` 已达同会话天花板 `Dir 24/24, Y 23/24`、`ON-actual` `Dir 23/24, Y 22/24`，勘误 `m4_replay_erratum_20261210.json` `fa4feb6d...`）及 `s11:T11`（+`T12`）`36` 次诊断（`S1_ON_fixed` 搁置遵守 `5/5`，`S1_OFF` 复燃 `4/5`，单轮 `max_requests=1` 边界与勘误 `s11_t11_erratum_20261211.json` `9cfc6c24...` 通过外部审计）；研究焦点已转向跨会话 **`M5`**，基线提交 `dcff7fb`（`dcff7fb78cb8f0e459551580448002f75a33bf71`，`5` 文件，A6/A7 `daily_goal_sidecar.py` 与 `daily_cf3_projection.py` 零改动）通过外部审计纯 CPU Gate G2（`15/15` M5、`397/397` Daily、`819` repo、双 `validate.py` PASS），`M5_PREREGISTRATION.{json,md}` 已冻结为 `FROZEN_LAUNCH_BASELINE`（`ac291559...` / `0aabdf0a...`）；诚实维持 **`Gate 2 = FAIL, M3: PARTIAL, M4: UNKNOWN, M5: UNKNOWN`** |
 | **Memory 长期记忆** | `Research Reserved` | 预留研究方向：保留来源存储资产，不开放自动 Memory Admission |
 | **认知 LoRA 训练** | `Planned`（未实装） | 规划中的研究方向，当前尚未落地实现与训练闭环（现阶段聚焦 Goal 预测研究） |
 

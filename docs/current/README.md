@@ -4,7 +4,24 @@ Status: CURRENT
 Role: 当前基线导航；无独立新 contract
 
 
-## 最新进度：2026-11-15（已有记录同步）
+## 最新进度：2026-12-11（Gate G1 `eec8609` → `s11:T11` 诊断 → `M5` Gate G2 `dcff7fb` 基线冻结）
+
+- **Gate G1（`eec8609d627128fd932a41c552849e276bcfac2f`）与 Step 2 Plan A 配对盲评收口**：在 `5` 场正式 `v5` 留出会话（`step2_s02..s06`，`24` 检查点）上完成 `24×3`（`72` 次）配对回放（`OFF` / `ON-actual` / `Ablation-Sources-Only`）与双盲评审（`Dir` 一致率 `98.61%`, $\kappa=0.7931$；`Y` 一致率 `100.0%`, $\kappa=1.0$）：`OFF` 在同会话近距历史下已达天花板（`Dir 24/24`, `Y 23/24`），`ON-actual` 为 `Dir 23/24, Y 22/24`，勘误归档于 `m4_replay_erratum_20261210.json`（`sha256=fa4feb6d1a1e3c2afccc8ab50b3a5d8c856e52dd77cfaf8db577c2e14b835f32`）。
+- **`s11:T11`（+ `T12`）`36` 次诊断与勘误闭环**：于 `eec8609` 实测搁置边界控制，`S1_OFF` 复燃 `4/5`、`S1_ON_no_shelve` `3/5`、`S1_ON_fixed` `0/5`（搁置遵守 `5/5`，`2/5` `tool_call_only`）；重开控制组（`S2_REOPEN_*`）与同会话 `T12` 暴露了单请求 `max_requests=1` 的局限并锁定风格负例 `S11B-001`（`5,108` 字 / `12` 标题 / `2` 表 = `0`）。勘误 `s11_t11_erratum_20261211.json`（`sha256=9cfc6c2488be309ba521fe51c2e0b442ebf7fdf5fdf8de5807fa24a5233d5289`）获外部独立审计 **PASS & CLOSED**。
+- **`M5` 跨会话按项暴露与单目标绑定基线（`dcff7fb78cb8f0e459551580448002f75a33bf71`）**：仅改 `5` 文件（`goal_continuity.py`、`goal_lifecycle.py`、`study.py`、`pilot.py`、`test_daily_m5_cross_session.py`），`daily_goal_sidecar.py`（`157720fa...`）与 `daily_cf3_projection.py`（`bc353d06...`）零改动；外部审计纯 CPU Gate G2 全部通过（`15/15` M5、`397/397` Daily、`819` repo `0` 失败、双 `validate.py` PASS）；`M5_PREREGISTRATION.json`（`sha256=ac291559010b0554886ade43715eab9f674bcdae5655496611a6e4dce2744828`）与 `.md`（`sha256=0aabdf0a56a772d9b987b645f5128aba0d716678dc53c7926ea6d3d61c065d2f`）已冻结为 `FROZEN_LAUNCH_BASELINE`。
+
+| 里程碑 / 门控 | 当前状态 | 诚实边界说明 |
+|---|---|---|
+| `Gate 2` (49 轮离线 Sidecar) | `FAIL` | 维持 `C∪R` 误触率超阈值的原始诚实判定，未修改历史语料或回放门控 |
+| `M1` / `M2` | `PARTIAL` / 限定存在性 | 沿用既有受反馈修订存在性证据，非正式采纳 |
+| `M3` | `PARTIAL` | 跨会话导出/单目标绑定/按项撤销纯 CPU Gate G2 已过，真实长程在线效用未升级 |
+| `M4` | `UNKNOWN` | Step 2 Plan A 显示同会话 `OFF` 天花板，未证明同会话自主维护增益 |
+| `M5` | `UNKNOWN` | 仅完成纯 CPU Gate G2 与 `N=8` 预注册冻结，尚未执行 `M5` 实机 GPU 配对实验 |
+| `Memory` | `Research Reserved` | 无自动 Memory Admission；不触及 `ActiveGoal` 与工具授权 |
+
+*(以下历史日期段原样保留，仅作历史截面参考，不覆盖上述最新状态。)*
+
+## 历史进度：2026-11-15（已有记录同步）
 
 [Goal、镜子与交接证据近况](../research/goal-evidence-handoff-status-20261115.md)：Mirror已收尾；候选权限核对与一次真实方向修订成立；临时例外在交接后可能被错误延续；三供应商任务执行完成但早期证据、进度和最终表仍会失真。
 最新交付提醒B改善熟题覆盖/回查对象，但AMD资产缺口误报未解决、最终3072输出上限截断；A摘要异常，迁移点上一问已完成，不计合格迁移成功。实际请求与Goal状态核对保留，未获新独立审计通过。

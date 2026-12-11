@@ -61,6 +61,25 @@ python3 -B session_capsule.py continue "$pack" --data "$data" --profile my_sessi
 
 交互前按平常方式启动受 Guard 保护的模型。恢复工具在私有 Linux 命名空间中按历史路径核验来源。普通会话继续使用启动器原入口；研究包的制作参数可用 `python3 -B session_capsule.py build --help` 查看。
 
+### 跨会话 `M5` Goal 导出与单目标导入（`dcff7fb` 纯 CPU Gate G2 基线）
+
+从 `dcff7fb`（`dcff7fb78cb8f0e459551580448002f75a33bf71`，基于 `eec8609` Gate G1，保持 `daily_goal_sidecar.py` 与 `daily_cf3_projection.py` 零改动）起，`pilot.py` 与 `goal_continuity.py` 支持纯 CPU 跨会话 Goal 导出与单目标隔离导入（严格非权威：`active_goal_id == ""`、`adoption_eligible == False`、`<= 1,600 B`、`developer = 0 B`）：
+
+```bash
+# 1. 纯 CPU 从已封存的 Session A profile 导出带按项作用域标签的不可变 Goal 包（不启模型）
+python3 -B pilot.py --profile session_a --export-goal-bundle /path/to/session_a_bundle.json \
+  --session-only-ids "<optional_comma_separated_ids>"
+
+# 2. 在全新严格空 profile 启动 Session B 并绑定唯一目标 Thread（必须同时开启 --goal-sidecar，
+#    与 --branch-from 及任何非空目录/既有 workspace 文件互斥，失败即闭环拒绝）
+python3 -B pilot.py --profile session_b_on \
+  --goal-projection-mode guarded_projection --goal-sidecar \
+  --import-goal-bundle /path/to/session_a_bundle.json
+```
+
+- **安全边界**：导入包在导出端登记权威文件摘要（`<source_journal_parent>/cross-session-bundles/<bundle_id>.export.json`），首次导入时以 `O_CREAT|O_EXCL` + 全量写入/`fsync`/回读校验原子认领唯一目标绑定（`<bundle_id>.binding.json`，跨副本生效，禁止 `"global"` 绑定），并硬禁用跨会话来源的 `native_fallback`。
+- **专项回归入口**：`test_daily_m5_cross_session.py`（`15/15`，覆盖 `G2-01..G2-10` 与全部 5 项外部审计边界用例；随全量 `test_daily_*.py` 自动发现，`397/397` PASS）。当前研究里程碑诚实保持 `Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`。
+
 ### 检查点存储和测试入口
 
 Daily 把每一代检查点的五份状态文件按原字节计算 SHA-256。同一轮内，同名且逐字节相同的快照共享只读硬链接。每一代仍有独立目录、清单和事件游标，最后发布恢复指针。活跃 Journal、日志、下一轮的工作副本分别写入。复制检查点到其他介质时，普通复制也能恢复相同的文件内容，但可能占用更多空间。若文件系统明确不支持硬链接，清单的 `storage_copy_fallbacks` 记录哪些文件作了完整复制。数据损坏或 I/O 错误会中止发布。
