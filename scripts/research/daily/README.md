@@ -1,6 +1,6 @@
 # N1X Daily
 
-Daily 由这个目录的 pilot.py 启动，使用主仓库的 Harness Bridge、Goal Continuity 和恢复校验。原机上的 Harness 0.170 二进制、终端编辑依赖、受保护的 Bolt 环境以及操作员自己的联网配置仍是运行依赖。实时模型使用 64K Context、1 GiB KV 和单并发。
+Daily 由这个目录的 pilot.py 启动，使用主仓库的 Harness Bridge、Goal Continuity 和恢复校验。原机上的 **Harness `0.177.0`** 二进制（`93a63a1`，由本机 `daily.local.json` 指定；旧版 `0.170.0` 原位冻结保留）、终端编辑依赖、受保护的 Bolt 环境以及操作员自己的联网配置仍是运行依赖。当前默认实时模型配置为 **Path B1 `8 GiB KV`**（`bolt-64k-b1-launch/`，64K Context、单并发、Guard Thermal Policy `v5`；原 `1 GiB KV` 启动包 `bolt-64k-launch/` 冻结保留作历史对照）。
 
 ### Windows PowerShell 日常入口
 
@@ -13,8 +13,8 @@ Daily 由这个目录的 pilot.py 启动，使用主仓库的 Harness Bridge、G
 在 N1X 的 WSL 中，从本目录分两个终端运行。
 
 ```bash
-# 终端一。已有受保护的服务运行时可直接使用它。
-bash bolt-64k-launch/start.sh
+# 终端一。当前默认 Path B1 8 GiB KV 启动（已有受保护服务运行时可直接使用；历史 1 GiB 对照为 bolt-64k-launch/start.sh）。
+bash bolt-64k-b1-launch/start.sh
 
 # 终端二。列出已有会话，按实际名称启动或恢复。
 bash start_runtime.sh --list
@@ -29,7 +29,7 @@ Daily 的唯一源码入口是本仓的 `scripts/research/daily/`。在仓库根
 
 新安装按 `daily.local.json.example` 填写；备用安装可通过 `UAEA_DAILY_CONFIG` 指定配置。`UAEA_RUNTIME_BASE` 和 `UAEA_HARNESS_BIN` 可分别覆盖存储位置和 Harness 可执行文件。没有本地配置时，通用配置使用 `~/.local/share/uaea/daily`；运行前必须提供已核验的 Harness。交互终端还需安装 `prompt_toolkit` 及其依赖，或指定独立的 `terminal_packages`。配置无效会报错。
 
-Bolt 启动包读取 `bolt-64k-launch/isolated-launch/` 下的本地 `config.json` 与 `bolt-serve-args.json`。Git 只跟踪同名的 `.example` 模板。将模板复制为对应文件并填入已验证的模型、环境、适配器、容量和安全参数后，用 `bash bolt-64k-launch/start.sh --print-args` 离线核对。现有 N1X 已有匹配配置。
+当前默认 Path B1 `8 GiB KV` 启动包读取 `bolt-64k-b1-launch/isolated-launch/` 下的本地 `config.json` 与 `bolt-serve-args.json`（历史 `1 GiB KV` 对照读取 `bolt-64k-launch/isolated-launch/`）。Git 只跟踪同名的 `.example` 模板。将模板复制为对应文件并填入已验证的模型、环境、适配器、容量和安全参数后，用 `bash bolt-64k-b1-launch/start.sh --print-args` 与 `isolated-launch/validate.py` 离线核对。现有 N1X 已有匹配配置。
 
 ```bash
 # 只校验指定旧会话能否作为新分支的起点
@@ -38,13 +38,13 @@ bash start_runtime.sh new_work --from daily_cont_v6 --dry-run
 # 回归使用本机 Harness、CPU 测试响应和临时目录
 UAEA_RUNTIME_BASE="$(mktemp -d)" python3 -B daily_acceptance.py cpu
 
-# 仅核查 Guard 启动条件
-bash bolt-64k-launch/start.sh --check
+# 仅核查 Path B1 8 GiB KV Guard 启动条件（零 GPU 分配）
+bash bolt-64k-b1-launch/start.sh --check
 ```
 
 隔离 CPU 运行会跳过需要本机 daily_cont_v4、v5 原件的两项只读回放。这两项可在原数据目录下按各自的测试方法单独运行。
 
-本机选用 `bolt-74b` 适配，它为普通请求设 8 个名额，另给压缩 1 个专用名额，普通输出上限 6144 tokens。软预算为 300 秒，硬上限为 3600 秒。网络授权、Guard 和 Host 照常独立校验。Daily 对纯工具调用文字、未执行的检索预告、阶段性答复和真实工具回执分别记录。技术层的完整答复仍需要另行判断内容是否对用户有用。
+本机选用 `bolt-74b` 适配，它为普通请求设 8 个名额，另给压缩 1 个专用名额，普通输出上限 `12,288` tokens（`e2b52a2` 起，由 vLLM 在 64K 窗口内自动夹紧）。软预算为 300 秒，硬上限为 3600 秒。网络授权、Guard 和 Host 照常独立校验。Daily 对纯工具调用文字、未执行的检索预告、阶段性答复和真实工具回执分别记录。技术层的完整答复仍需要另行判断内容是否对用户有用。
 
 通用流程负责授权、传输失败的有限重试、回执投影、预算和可信检查点。`generic` 使用 6 个普通请求，收尾说明用 developer 角色；`bolt-74b` 在出站副本上改用 user 角色，并在禁用工具时附加对应模型的停止序列。两者都保留 Host 检查与注册输入。预算实现统一在 `../budget_policy.py`。校验旧轮时，缺少压缩配额字段等同于当时的零配额。
 
@@ -61,9 +61,9 @@ python3 -B session_capsule.py continue "$pack" --data "$data" --profile my_sessi
 
 交互前按平常方式启动受 Guard 保护的模型。恢复工具在私有 Linux 命名空间中按历史路径核验来源。普通会话继续使用启动器原入口；研究包的制作参数可用 `python3 -B session_capsule.py build --help` 查看。
 
-### 跨会话 `M5` Goal 导出与单目标导入（`dcff7fb` 纯 CPU Gate G2 基线）
+### 跨会话 `M5` Goal 导出与单目标导入（`dcff7fb` Gate G2 → `93a63a1` `0.177.0` → `3d7178d`）
 
-从 `dcff7fb`（`dcff7fb78cb8f0e459551580448002f75a33bf71`，基于 `eec8609` Gate G1，保持 `daily_goal_sidecar.py` 与 `daily_cf3_projection.py` 零改动）起，`pilot.py` 与 `goal_continuity.py` 支持纯 CPU 跨会话 Goal 导出与单目标隔离导入（严格非权威：`active_goal_id == ""`、`adoption_eligible == False`、`<= 1,600 B`、`developer = 0 B`）：
+自 `dcff7fb`（`dcff7fb78cb8f0e459551580448002f75a33bf71`，基于 `eec8609` Gate G1）经 `93a63a1`（`codex-cli 0.177.0` + `M5_LAUNCH_BASELINE_ADDENDUM_20261211`）至 `3d7178d`（`daily_goal_sidecar.py` `56692d7a...` 伪 `REPLACE:` 前缀安全追加修复，`SIDECAR_STATIC_CONTRACT_SHA256 = 3dfe544f...` 与 `daily_cf3_projection.py` `bc353d06...` 100% 未动），`pilot.py` 与 `goal_continuity.py` 支持纯 CPU 跨会话 Goal 导出与单目标隔离导入（严格非权威：`active_goal_id == ""`、`adoption_eligible == False`、`<= 1,600 B`、`developer = 0 B`）：
 
 ```bash
 # 1. 纯 CPU 从已封存的 Session A profile 导出带按项作用域标签的不可变 Goal 包（不启模型）
@@ -78,7 +78,7 @@ python3 -B pilot.py --profile session_b_on \
 ```
 
 - **安全边界**：导入包在导出端登记权威文件摘要（`<source_journal_parent>/cross-session-bundles/<bundle_id>.export.json`），首次导入时以 `O_CREAT|O_EXCL` + 全量写入/`fsync`/回读校验原子认领唯一目标绑定（`<bundle_id>.binding.json`，跨副本生效，禁止 `"global"` 绑定），并硬禁用跨会话来源的 `native_fallback`。
-- **专项回归入口**：`test_daily_m5_cross_session.py`（`15/15`，覆盖 `G2-01..G2-10` 与全部 5 项外部审计边界用例；随全量 `test_daily_*.py` 自动发现，`397/397` PASS）。当前研究里程碑诚实保持 `Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`。
+- **专项回归入口**：`test_daily_m5_cross_session.py`（`15/15`，覆盖 `G2-01..G2-10` 与全部 5 项外部审计边界用例；随全量 `test_daily_*.py` 自动发现，`402/402` PASS；全仓 `tests/` `824` PASS）。`m5_p01_a` 启动前诊断永久排除，正式 `M5` 分母 `0/8`；研究里程碑诚实保持 `Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`、`Memory: Research Reserved`。
 
 ### 检查点存储和测试入口
 

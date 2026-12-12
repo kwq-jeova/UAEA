@@ -4,11 +4,12 @@ Status: CURRENT
 Role: 当前基线导航；无独立新 contract
 
 
-## 最新进度：2026-12-11（Gate G1 `eec8609` → `s11:T11` 诊断 → `M5` Gate G2 `dcff7fb` 基线冻结）
+## 最新进度：2026-12-12（`eec8609` → `dcff7fb` → `codex-cli 0.177.0` `93a63a1` → `m5_p01_a` 诊断 → `3d7178d`）
 
-- **Gate G1（`eec8609d627128fd932a41c552849e276bcfac2f`）与 Step 2 Plan A 配对盲评收口**：在 `5` 场正式 `v5` 留出会话（`step2_s02..s06`，`24` 检查点）上完成 `24×3`（`72` 次）配对回放（`OFF` / `ON-actual` / `Ablation-Sources-Only`）与双盲评审（`Dir` 一致率 `98.61%`, $\kappa=0.7931$；`Y` 一致率 `100.0%`, $\kappa=1.0$）：`OFF` 在同会话近距历史下已达天花板（`Dir 24/24`, `Y 23/24`），`ON-actual` 为 `Dir 23/24, Y 22/24`，勘误归档于 `m4_replay_erratum_20261210.json`（`sha256=fa4feb6d1a1e3c2afccc8ab50b3a5d8c856e52dd77cfaf8db577c2e14b835f32`）。
-- **`s11:T11`（+ `T12`）`36` 次诊断与勘误闭环**：于 `eec8609` 实测搁置边界控制，`S1_OFF` 复燃 `4/5`、`S1_ON_no_shelve` `3/5`、`S1_ON_fixed` `0/5`（搁置遵守 `5/5`，`2/5` `tool_call_only`）；重开控制组（`S2_REOPEN_*`）与同会话 `T12` 暴露了单请求 `max_requests=1` 的局限并锁定风格负例 `S11B-001`（`5,108` 字 / `12` 标题 / `2` 表 = `0`）。勘误 `s11_t11_erratum_20261211.json`（`sha256=9cfc6c2488be309ba521fe51c2e0b442ebf7fdf5fdf8de5807fa24a5233d5289`）获外部独立审计 **PASS & CLOSED**。
-- **`M5` 跨会话按项暴露与单目标绑定基线（`dcff7fb78cb8f0e459551580448002f75a33bf71`）**：仅改 `5` 文件（`goal_continuity.py`、`goal_lifecycle.py`、`study.py`、`pilot.py`、`test_daily_m5_cross_session.py`），`daily_goal_sidecar.py`（`157720fa...`）与 `daily_cf3_projection.py`（`bc353d06...`）零改动；外部审计纯 CPU Gate G2 全部通过（`15/15` M5、`397/397` Daily、`819` repo `0` 失败、双 `validate.py` PASS）；`M5_PREREGISTRATION.json`（`sha256=ac291559010b0554886ade43715eab9f674bcdae5655496611a6e4dce2744828`）与 `.md`（`sha256=0aabdf0a56a772d9b987b645f5128aba0d716678dc53c7926ea6d3d61c065d2f`）已冻结为 `FROZEN_LAUNCH_BASELINE`。
+- **Gate G1（`eec8609d627128fd932a41c552849e276bcfac2f`）与 Step 2 Plan A 配对盲评收口**：在 `5` 场正式 `v5` 留出会话（`step2_s02..s06`，`24` 检查点）上完成 `24×3`（`72` 次）配对回放与双盲评审（`Dir` 一致率 `98.61%`, $\kappa=0.7931$；`Y` 一致率 `100.0%`, $\kappa=1.0$）：`OFF` 已达同会话天花板（`Dir 24/24`, `Y 23/24`），`ON-actual` 为 `Dir 23/24, Y 22/24`，勘误归档于 `m4_replay_erratum_20261210.json`（`fa4feb6d...`）。
+- **`s11:T11`（+ `T12`）`36` 次诊断与勘误闭环**：于 `eec8609` 实测搁置边界控制，`S1_ON_fixed` 复燃 `0/5`（对比 `S1_OFF` `4/5`），并锁定单请求 `max_requests=1` 边界与风格负例 `S11B-001`；勘误 `s11_t11_erratum_20261211.json`（`9cfc6c24...`）获外部独立审计 **PASS & CLOSED**。
+- **`M5` 跨会话 Gate G2（`dcff7fb`）与 Harness `codex-cli 0.177.0` 迁移（`93a63a1`）**：`dcff7fb78cb8f0e459551580448002f75a33bf71` 通过纯 CPU Gate G2 并冻结 `M5_PREREGISTRATION.{json,md}`（`ac291559...` / `0aabdf0a...`，保持 100% 未动）；`93a63a12da948c7e38317d97c2610d8daa138c03`（`13` 文件，外部审计 PASS）升级 N1X Daily 至官方 `codex-cli 0.177.0`（`c103dc24...`，旧 `0.170.0` `6a95492c...` 冻结保留），在 Path B1 `8 GiB KV` + Thermal Policy `v5` 下通过实机冒烟（`SMOKE_SUMMARY.json` `0bffc22e...`）并登记 `M5_LAUNCH_BASELINE_ADDENDUM_20261211.{json,md}`（`5f0b626f...` / `04d0357d...`）。
+- **`m5_p01_a` 启动前诊断与 `3d7178d` 伪 `REPLACE:` 修复**：`m5_p01_a`（3 轮完成，未启 Session B，**永久排除于正式 `0/8` 分母**）暴露实机 Bolt `enable_thinking=False` 在新约束轮次误加 `REPLACE:` 前缀。`3d7178dc022c9734467a5788574593cd2da78fdc`（精确 `3` 文件：`daily_goal_sidecar.py` `56692d7a...`、`test_daily_goal_sidecar.py` `cf450c5d...`、`test_daily_m5_cross_session.py` `87e7063d...`；`SIDECAR_STATIC_CONTRACT_SHA256 = 3dfe544f...` 与 `daily_cf3_projection.py = bc353d06...` 100% 不变）通过 R1–R9 审计收敛与 `PRE-FLIGHT PASS`（`443/443` 正式 A→B 反例、`40/40` 旧 A7 1:1 回归、`4/4` 冻结隔离回放、`402/402` Daily、`824` repo、双 `validate.py` PASS）。
 
 | 里程碑 / 门控 | 当前状态 | 诚实边界说明 |
 |---|---|---|
@@ -16,7 +17,7 @@ Role: 当前基线导航；无独立新 contract
 | `M1` / `M2` | `PARTIAL` / 限定存在性 | 沿用既有受反馈修订存在性证据，非正式采纳 |
 | `M3` | `PARTIAL` | 跨会话导出/单目标绑定/按项撤销纯 CPU Gate G2 已过，真实长程在线效用未升级 |
 | `M4` | `UNKNOWN` | Step 2 Plan A 显示同会话 `OFF` 天花板，未证明同会话自主维护增益 |
-| `M5` | `UNKNOWN` | 仅完成纯 CPU Gate G2 与 `N=8` 预注册冻结，尚未执行 `M5` 实机 GPU 配对实验 |
+| `M5` | `UNKNOWN` | `m5_p01_a` 诊断永久排除；正式 `N=8` 配对分母仍为 `0/8`，尚待实机 GPU 配对实验 |
 | `Memory` | `Research Reserved` | 无自动 Memory Admission；不触及 `ActiveGoal` 与工具授权 |
 
 *(以下历史日期段原样保留，仅作历史截面参考，不覆盖上述最新状态。)*

@@ -57,19 +57,19 @@ uaea status   # 随时查看受保护模型与会话状态
 ### 两套并存运行环境
 | 环境 | 路径与模型配置 | 定位与入口 |
 |---|---|---|
-| **N1X 环境（当前主维护）** | `/home/wqkan_wsl/uaea-n1x/` · `nemotron-3.5-bolt-74b-24gb`（vLLM `0.32.0`, `:8003`）+ Codex Harness `0.170` | **当前本机主维护与在研环境**；仓外存放 `models/`、`vllm_env/`、`nemotron-bolt/`、`research-records/`、`archive/`，详见 `/home/wqkan_wsl/uaea-n1x/README.md` |
+| **N1X 环境（当前主维护）** | `/home/wqkan_wsl/uaea-n1x/` · `nemotron-3.5-bolt-74b-24gb`（vLLM `0.32.0`, `:8003`, Path B1 `8 GiB KV`）+ Codex Harness `0.177.0`（冻结保留 `0.170.0`） | **当前本机主维护与在研环境**；仓外存放 `models/`、`vllm_env/`、`nemotron-bolt/`、`research-records/`、`archive/`，详见 `/home/wqkan_wsl/uaea-n1x/README.md` |
 | **PC + RTX 5090D 环境（并存独立环境）** | `/mnt/d/UAEA` · `Qwen2.5-14B-Instruct-AWQ`（vLLM, `:8001`–`:8002`） | **仍在存在的另一套独立物理环境**；保留配置与人工启动入口见 [PC + RTX 5090D 并存环境操作记录](docs/research/CHANGELOG-202611.md#pc--rtx-5090d-并存环境基线与操作记录非当前-n1x-维护上下文) |
 
 ---
 
-## 当前真实状态（截至 2026-12-11）
+## 当前真实状态（截至 2026-12-12）
 
 | 模块 / 里程碑 | 当前状态 | 说明 |
 |---|---|---|
-| **N1X Daily 日常入口** | 可用（Path B1 `8 GiB` KV / Guard `v5`） | 基于本地 **Codex Harness `0.170`** + **Nemotron Bolt 74B (vLLM `0.32.0`)**；已完成中断封存、独立恢复包验证与 Route B post-turn Goal sidecar / CF3 尾置投影基线（`eec8609` Gate G1 + `dcff7fb` M5 Gate G2）；真实长程跨会话决策增益待 `M5` 实测 |
-| **Harness Runtime 基线** | `CLOSED` | 权威边界与失败恢复契约已冻结，无需 fork Codex Core |
+| **N1X Daily 日常入口** | 可用（Path B1 `8 GiB` KV / Guard `v5` / `codex-cli 0.177.0`） | 基于本地 **Codex Harness `0.177.0`**（`93a63a1`，旧 `0.170.0` 冻结保留）+ **Nemotron Bolt 74B (vLLM `0.32.0`)**；已完成中断封存、独立恢复包验证、Route B post-turn Goal sidecar / CF3 尾置投影基线（`eec8609` Gate G1 + `dcff7fb` M5 Gate G2 + `3d7178d` 伪 `REPLACE:` 安全追加护栏）；真实长程跨会话决策增益待 `M5` 实测 |
+| **Harness Runtime 基线** | `CLOSED` | 权威边界与失败恢复契约已冻结，无需 fork Codex Core（`93a63a1` 迁移至 `codex-cli 0.177.0` 通过外部审计并完成 B1 `8 GiB KV` 实机冒烟） |
 | **Phase-1 语义契约** | `FROZEN` | 子模块锁定 `1f311291`，仅复用其语义对象与边界抽象，不启用旧执行循环 |
-| **Goal Hypothesis (`M1–M5`)** | `Gate 2 = FAIL` / `M2` 限定存在性 / `M3 PARTIAL` / `M4 UNKNOWN` / `M5 UNKNOWN` | `eec8609`（Gate G1 外部审计 PASS）上完成 Step 2 Plan A `24×3`（`72` 次）盲评回放（`OFF` 已达同会话天花板 `Dir 24/24, Y 23/24`、`ON-actual` `Dir 23/24, Y 22/24`，勘误 `m4_replay_erratum_20261210.json` `fa4feb6d...`）及 `s11:T11`（+`T12`）`36` 次诊断（`S1_ON_fixed` 搁置遵守 `5/5`，`S1_OFF` 复燃 `4/5`，单轮 `max_requests=1` 边界与勘误 `s11_t11_erratum_20261211.json` `9cfc6c24...` 通过外部审计）；研究焦点已转向跨会话 **`M5`**，基线提交 `dcff7fb`（`dcff7fb78cb8f0e459551580448002f75a33bf71`，`5` 文件，A6/A7 `daily_goal_sidecar.py` 与 `daily_cf3_projection.py` 零改动）通过外部审计纯 CPU Gate G2（`15/15` M5、`397/397` Daily、`819` repo、双 `validate.py` PASS），`M5_PREREGISTRATION.{json,md}` 已冻结为 `FROZEN_LAUNCH_BASELINE`（`ac291559...` / `0aabdf0a...`）；诚实维持 **`Gate 2 = FAIL, M3: PARTIAL, M4: UNKNOWN, M5: UNKNOWN`** |
+| **Goal Hypothesis (`M1–M5`)** | `Gate 2 = FAIL` / `M2` 限定存在性 / `M3: PARTIAL` / `M4: UNKNOWN` / `M5: UNKNOWN` | `eec8609`（Gate G1 PASS）完成 Step 2 Plan A `24×3`（`72` 次）盲评回放与 `s11:T11`（+`T12`）`36` 次诊断；`dcff7fb` 通过纯 CPU Gate G2 并冻结 `M5_PREREGISTRATION.{json,md}`（`ac291559...` / `0aabdf0a...`）；`93a63a1` 升级 `codex-cli 0.177.0` 并附 `M5_LAUNCH_BASELINE_ADDENDUM_20261211.{json,md}`（`5f0b626f...` / `04d0357d...`）；`m5_p01_a` 启动前诊断（永久排除于正式 `0/8` 分母）暴露实机 `REPLACE:` 误加问题，已由 **`3d7178d`**（`daily_goal_sidecar.py` `56692d7a...`、`SIDECAR_STATIC_CONTRACT_SHA256 = 3dfe544f...` 与 `daily_cf3_projection.py` `bc353d06...` 均 100% 不变；`443/443` 正式 A→B 反例、`402/402` Daily、`824` repo、`4/4` 冻结隔离回放、双 `validate.py` PASS）闭环；诚实维持 **`Gate 2 = FAIL, M3: PARTIAL, M4: UNKNOWN, M5: UNKNOWN`**（正式 `M5` 分母 `0/8`） |
 | **Memory 长期记忆** | `Research Reserved` | 预留研究方向：保留来源存储资产，不开放自动 Memory Admission |
 | **认知 LoRA 训练** | `Planned`（未实装） | 规划中的研究方向，当前尚未落地实现与训练闭环（现阶段聚焦 Goal 预测研究） |
 
@@ -86,6 +86,9 @@ python3 -B -m unittest discover -s tests -t .
 
 # Phase-1 脚本化契约基准
 python3 -B runtime/phase1-runtime/tests/runtime_benchmark/phase1_runtime_benchmark.py --mode scripted --level all
+
+# SSOT 文档路径与版本注册表只读新鲜度核查（< 3s）
+python3 -B scripts/research/check_ssot_docs.py
 ```
 
 **操作红线（必须遵守）**：

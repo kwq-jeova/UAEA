@@ -4,6 +4,9 @@
   "upstream": "https://github.com/openai/codex",
   "active_version": "rust-v0.163.0",
   "baseline_version": "rust-v0.154.0",
+  "n1x_daily_active_version": "rust-v0.177.0",
+  "n1x_daily_frozen_previous_version": "rust-v0.170.0",
+  "active_version_scope_note": "active_version ('rust-v0.163.0') and versions{} remain pinned for legacy H3 glibc selected_harness()/verify_binary_platform() compatibility without modifying runtime harness/version_manifest.py. N1X Daily production runs official prebuilt musl releases tracked in n1x_daily_releases{} and configured via scripts/research/daily/daily.local.json.",
   "versions": {
     "rust-v0.154.0": {
       "commit": "6b9826e3aa83b1a5947db50f4332cb9c65f1b340",
@@ -73,6 +76,40 @@
           "integration_entrypoint": "scripts/start_h3_harness_interactive.sh"
         }
       }
+    }
+  },
+  "n1x_daily_releases": {
+    "rust-v0.170.0": {
+      "status": "frozen_prior_n1x_daily",
+      "commit": "29eb79e9866b3262a777fdf8195c1b9e63684c91",
+      "tag_object": "72f97c309fb0f78b6f35cce455adf416e6a51571",
+      "official_release": "https://github.com/openai/codex/releases/tag/rust-v0.170.0",
+      "binary": "/home/wqkan_wsl/uaea-n1x/tools/codex/rust-v0.170.0-aarch64-linux-musl/bin/codex",
+      "binary_bytes": 293412120,
+      "build_target": "aarch64-unknown-linux-musl",
+      "build_profile": "official-release",
+      "binary_sha256": "6a95492ca9d85ee76bd9fc5a4d8f72dd98a6130d1bb409bcfc50e61573106616",
+      "bwrap_relative_to_binary": "../codex-resources/bwrap",
+      "bwrap_sha256": "c547cbdc762a70ed216789ffaa4c6c0e7d2beabe32245a498f8e365a9fc8dab4",
+      "binary_reported_version": "codex-cli 0.170.0",
+      "staged_manifest": "/home/wqkan_wsl/uaea-n1x/research-records/harness-170-m3-20261118-v1/staged-version.json"
+    },
+    "rust-v0.177.0": {
+      "status": "active_n1x_daily",
+      "published_at": "2026-12-11T00:32:06Z",
+      "official_release": "https://github.com/openai/codex/releases/tag/rust-v0.177.0",
+      "binary": "/home/wqkan_wsl/uaea-n1x/tools/codex/rust-v0.177.0-aarch64-linux-musl/bin/codex",
+      "binary_bytes": 296758304,
+      "build_target": "aarch64-unknown-linux-musl",
+      "build_profile": "official-release",
+      "binary_sha256": "c103dc244ae5de74a77eb5f429f4b3410e10a53e8956943909fa4937acee3b95",
+      "bwrap_relative_to_binary": "../codex-resources/bwrap",
+      "bwrap_sha256": "0d784834f1674ff02aee25b42f2cbcfd27c5305863806cd6475d0eac8e33c378",
+      "binary_reported_version": "codex-cli 0.177.0",
+      "migration_commit": "93a63a12da948c7e38317d97c2610d8daa138c03",
+      "staged_manifest": "/home/wqkan_wsl/uaea-n1x/research-records/harness-177-m5-20261211/staged-version.json",
+      "verification_date": "2026-12-11",
+      "verification_record": "/home/wqkan_wsl/uaea-n1x/research-records/harness-177-m5-20261211/live-smoke-20261211/SMOKE_SUMMARY.json"
     }
   }
 }

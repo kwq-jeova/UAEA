@@ -4,12 +4,13 @@ Status: RESEARCH_FOUNDATION
 Role: 研究导航，不是实现授权
 
 
-## 最新进度：2026-12-11（Plan A 收口、`s11:T11` 诊断与 `M5` 跨会话预注册冻结）
+## 最新进度：2026-12-12（Plan A 收口 → `M5` 冻结 → `codex-cli 0.177.0` `93a63a1` → `3d7178d`）
 
 - **Gate G1 (`eec8609`) & Step 2 Plan A (`24×3 = 72` 配对盲评)**：在 `step2_s02..s06`（`24` 检查点）上完成 `OFF` / `ON-actual` / `Ablation-Sources-Only` 配对回放（双盲一致率 `Dir 98.61%` / $\kappa=0.7931$，`Y 100.0%` / $\kappa=1.0$）：`OFF` 已达同会话天花板（`Dir 24/24`, `Y 23/24`），`ON-actual` 为 `Dir 23/24, Y 22/24`（`m4_replay_unblinded_report.json` `cc5bc99f...`、`m4_replay_erratum_20261210.json` `fa4feb6d...`）。
 - **`s11:T11` (+ `T12`) `36` 次诊断**：证实 `S1_ON_fixed` 搁置遵守 `5/5`（对比 `S1_OFF` 复燃 `4/5`），同时诚实记录单请求重开局限与 `S11B-001` 冗长负例；`s11_t11_erratum_20261211.json`（`9cfc6c24...`）通过外部独立审计。
-- **`M5` 跨会话研究基线（`dcff7fb78cb8f0e459551580448002f75a33bf71`）**：在不改动 `daily_goal_sidecar.py`（`157720fa...`）与 `daily_cf3_projection.py`（`bc353d06...`）前提下，落地按项可迁移作用域、权威导出摘要、跨副本单目标原子绑定、按 `(thread_id, item_class)` 细粒度撤销与严格空目录隔离，通过外部审计纯 CPU Gate G2（`15/15` M5、`397/397` Daily、`819` repo、双 `validate.py` PASS），并冻结 `M5_PREREGISTRATION.{json,md}`（`ac291559...` / `0aabdf0a...`，`FROZEN_LAUNCH_BASELINE`，`N=8` 对抗平衡配对、严格 ITT 与 Anchor A 可执行解析器）。
-- **诚实研究评级**：维持 **`Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`、`Memory: Research Reserved`**；`M5` 尚待实机 GPU 实验，不提前宣称任何决策增益。
+- **`M5` 跨会话 Gate G2（`dcff7fb`）与 Harness `0.177.0`（`93a63a1`）**：`dcff7fb` 通过纯 CPU Gate G2 并冻结 `M5_PREREGISTRATION.{json,md}`（`ac291559...` / `0aabdf0a...`，保持 100% 未动）；`93a63a1` 升级至官方 `codex-cli 0.177.0`（`c103dc24...`，旧 `0.170.0` 冻结保留），通过 Path B1 `8 GiB KV` 实机冒烟并登记 `M5_LAUNCH_BASELINE_ADDENDUM_20261211.{json,md}`（`5f0b626f...` / `04d0357d...`）。
+- **`m5_p01_a` 启动前诊断与 Sidecar 伪 `REPLACE:` 修复（`3d7178d`）**：`m5_p01_a`（永久排除于正式 `M5` `0/8` 分母）暴露实机 Bolt `enable_thinking=False` 误加 `REPLACE:` 前缀问题；`3d7178dc022c9734467a5788574593cd2da78fdc`（仅改 3 文件，`daily_goal_sidecar.py` `56692d7a...`，`SIDECAR_STATIC_CONTRACT_SHA256 = 3dfe544f...` 与 `daily_cf3_projection.py = bc353d06...` 100% 未动）通过 R1–R9 外部审计与内部 `PRE-FLIGHT PASS`（`443/443` 正式 A→B 反例、`402/402` Daily、`824` repo、`4/4` 冻结隔离回放、双 `validate.py` PASS）。
+- **诚实研究评级**：维持 **`Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`、`Memory: Research Reserved`**；正式 `M5` 配对分母仍为 `0/8`，尚待实机 GPU 实验，不提前宣称任何决策增益。
 
 *(以下历史日期段原样保留，仅作过程证据索引。)*
 
