@@ -25,6 +25,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable
 
@@ -715,6 +716,1475 @@ def _constraint_clause_grounding(clause: str, user_request: str) -> tuple[bool, 
     return True, "grounded_persistent_scope"
 
 
+_RULE_MUTATION_NEGATION_RE = re.compile(
+    r"不要改|别改|不要修改|不改|勿改|不要动|不要遵守|别遵守|勿遵守|不要执行"
+    r"|don't change|do not change|do not follow",
+    re.I,
+)
+_RULE_MUTATION_NEGATION_TARGETED_RE = re.compile(
+    r"不要采用|不要删(?:除|掉)?|不要取消",
+    re.I,
+)
+_QUOTE_ATTRIBUTION_RE = re.compile(
+    r"(?:"
+    r"(?:(?:日志|报错|记录|提示语|旧版|消息|文档|文件|系统|用户|模型)(?:原文|信息|内容)?\s*(?:是|为|写着|写道|显示|提示|记录为|如下)?\s*[:：]|"
+    r"(?:日志|报错|记录|提示语|旧版)?原文\s*(?:是|为|如下)?\s*[:：]?|"
+    r"(?:例子|样例|示例|反例|旧版|摘录|引文)\s*(?:是|为|如下)?\s*[:：]?|"
+    r"(?:日志|报错|记录|提示语)\s*(?:是|为|写着|写道|显示为|如下)\s*[:：]?|"
+    r"(?:日志|报错|记录|提示语|旧版|示例|例子|样例|反例|原文|摘录)(?:信息|原文|内容)?(?:里|中)?(?:的|有一[句段条行])\s*[:：]?|"
+    r"(?:例如|比如|譬如|写着|写道|他说|她说|提到|引用自|摘自|原话(?:是|为)?)\s*[:：]?|"
+    r"如下\s*[:：]?|"
+    r"\b(?:for\s+example|e\.g\.|says|said|reads|quoted\s+from|excerpt\s*(?:is|:)|example\s*(?:is|:)|log\s*(?:says|reads|is|:)|original\s+text\s*(?:is|:)|written)\s*[:：]?"
+    r")\s*$"
+    r")",
+    re.I,
+)
+_UNQUOTED_EXAMPLE_FRAMING_RE = re.compile(
+    r"^\s*(?:例如|比如|譬如|示例|样例|例子|反例|旧版|摘录|日志原文|报错原文|他说|她说)",
+    re.I,
+)
+_LITERAL_OPERAND_CUE_RE = re.compile(
+    r"输出|打印|附一行|附加|附带|附上|附|标注|标记|加上|加一行|加入|添加|加|写上|写入|写|显示|展示|呈现"
+    r"|保留|包含|含有|带有|带|提及|提到|出现|采用|使用|禁用|启用|开启|关闭|允许|禁止|严禁|切勿|提供|引用"
+    r"|隐藏|省略|删除|过滤|屏蔽|列出|返回|回复|回答|只用|仅用|用"
+    r"|开头|结尾|前缀|后缀|落款|标题|标签|字样|文本|文字|字符串|内容|模板|格式|措辞|用语|逐字|原样|固定|设为|限定为|统一为|口令|暗号"
+    r"|超过|低于|高于|小于|大于|少于|多于|以内|以上|以下|上限|下限|最多|最少|至少|至多|达到|控制在|<=|>=|<|>"
+    r"|\b(?:output|print|append|prepend|include|contain|emit|write|show|display|hide|omit|remove|delete"
+    r"|filter|block|list|return|provide|allow|forbid|prohibit|enable|disable|use|adopt|mention|cite|quote|keep|add"
+    r"|prefix|suffix|start\s+with|end\s+with|verbatim|exact(?:ly)?|literal(?:ly)?|marker|label|tag|phrase|text|string"
+    r"|exceed|under|over|above|below|at\s+most|at\s+least|more\s+than|less\s+than|greater\s+than|fewer\s+than)\b",
+    re.I,
+)
+_SINGULAR_LITERAL_CUE_RE = re.compile(
+    r"只输出|仅输出|唯一输出|只附|仅附|只用|仅用|只显示|仅显示|只写|仅写"
+    r"|固定为|固定附|固定使用|固定输出|统一为|统一输出|统一使用|始终输出|始终为|始终使用"
+    r"|必须输出为|设为|限定为|开头为|结尾为|前缀为|后缀为"
+    r"|\b(?:only\s+output|only\s+emit|fixed\s+(?:to|at|as)|always\s+output|must\s+be|set\s+to)\b",
+    re.I,
+)
+_SINGULAR_CUE_NORM_RE = re.compile(r"仅输出|唯一输出|始终输出|固定输出|统一输出|必须输出为")
+_SINGULAR_ASSIGN_NORM_RE = re.compile(r"统一为|设为|限定为|始终为")
+_QUOTE_AWARE_CLAUSE_DELIM_RE = re.compile(r"[；;。\n]+")
+_DIRECTIVE_CORRECTION_RE = re.compile(
+    r"更正|修正|说错了|写错了|不对[，,。]|算了[，,。]|\bcorrection\b",
+    re.I,
+)
+# Guard `不过` identically across negation-idiom stripping and conjunction splitting so
+# `不过度/不过问/不过滤/...` remain negative predicates while conjunction `不过` stays non-negative.
+_BUGUO_IDIOM_GUARD = r"不过(?![度分长多早晚高低于滤问期载关敏夜户])"
+# Double-negation neutralization (`禁止不/不得不/不可不/不能不/不要不/并非不/无不` -> affirmative).
+_DOUBLE_NEG_RE = re.compile(
+    r"(?:"
+    r"(?:严禁|禁止|切勿|切忌|请勿|不要|不得|不可|不能|并非|并不是|决不|绝不|绝非)\s*(?:不|未|没有|无)"
+    r"|无不|无非"
+    r"|\b(?:never|do\s+not|don't|cannot|can't|must\s+not|forbid)\s+(?:not|never|omit|fail\s+to)\b"
+    r")",
+    re.I,
+)
+# General negation detector (preserving non-negative idioms like 不仅/不但/conjunction-不过/不同/不断/不少/不只/不止/不限于).
+_PURE_NON_NEG_IDIOM_RE = re.compile(
+    r"不仅|不但|不只|" + _BUGUO_IDIOM_GUARD + r"|不同|不断|不少|不限于|不止|不亚于|不逊于"
+)
+_NON_NEG_IDIOM_RE = re.compile(
+    r"不仅|不但|不只|" + _BUGUO_IDIOM_GUARD + r"|不同|不断|不少|不限于|不止|不亚于|不逊于"
+    r"|(?:严禁|禁止|切勿|切忌|请勿|不得|不要|不可|不能|勿|别|避免|不)(?:超过|低于|高于|小于|大于|少于|多于)"
+    r"|\b(?:never|do\s+not|don't|cannot|can't|must\s+not)\s+(?:[a-z]+\s+){0,2}"
+    r"(?:exceed|under|over|above|below|more\s+than|less\s+than|greater\s+than|fewer\s+than)\b",
+    re.I,
+)
+# Note: `禁用` is modeled as an inherent-negative antonym verb (polarity flip on root `use`) rather than
+# a flat syntactic negation token, so `禁止禁用「X」` cancels to affirmative while `必须禁用「X」` stays prohibitive.
+_GENERAL_NEGATION_RE = re.compile(
+    r"不要使用|不要|别|不用|不使用|不得|禁止|严禁|切勿|切忌|请勿|勿用|勿|避免|而非|而不是|不是|不再|无需|免去"
+    r"|不[\u4e00-\u9fff]|无[\u4e00-\u9fff]|非[\u4e00-\u9fff]"
+    r"|do not|don't|never|avoid|instead of|rather than|without|\bnot\b|\bno\b",
+    re.I,
+)
+_LEADING_DIRECTIVE_HEADER_RE = re.compile(
+    r"^\s*(?:(?:但是?|不过|而且|并且|同时|另外|此外|以及|并|然而)\s*)?"
+    r"(?:(?:请)?(?:记住|注意|保持)?\s*)?"
+    r"(?:(?:长期|常驻|全局|跨会话|仅限本会话|本会话|当前会话|以后|今后|后续)?\s*"
+    r"(?:规则|要求|约束|原则)(?:是|为)?\s*[:：]?|"
+    r"(?:仅限本会话|本会话|当前会话|长期|跨会话)\s*[:：]|"
+    r"(?:long[- ]term\s+rule|standing\s+rule|cross[- ]session|this\s+session\s+only|current\s+session\s+only)\s*[:：]?)\s*",
+    re.I,
+)
+_LEADING_CONJUNCTION_RE = re.compile(r"^\s*(?:但是?|不过|而且|并且|同时|另外|此外|以及|并|然而|外加|还有|连同)\s*")
+_NON_NUMERIC_CLAUSE_SEP_RE = re.compile(r"(?<!\d)[,，、](?!\d)|(?<=\d)[,，](?!\d)|(?<!\d)[,，](?=\d)")
+_NUMBER_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z_])(?<![0-9A-Za-z_][-−])[-−]?\d+(?:[,，]\d{3})*(?:[\.．]\d+)?")
+_TRAILING_UNIT_RE = re.compile(
+    r"^(?:个|张|条|段|句|行|次|轮)?("
+    r"TiB|GiB|MiB|KiB|TB|GB|MB|KB|B|GW|MW|kW|mW|uW|µW|μW|nW|W"
+    r"|GHz|MHz|kHz|Hz|ms|us|µs|μs|ns|min|hr|h|s|d|°C|°F|℃|℉|%"
+    r"|USD|EUR|RMB|CNY|HKD|JPY|GBP"
+    r"|人民币|美元|美金|欧元|日元|英镑|港元|港币|元|块|￥|¥|\$|€|£"
+    r"|分钟|小时|标题|秒|天|日|周|月|年|字|表|条|段|句|行|次|轮|页|列"
+    r"|[A-Za-zµμ]{1,5}"
+    r")(?![A-Za-z0-9])"
+)
+_PREFIX_CURRENCY_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9])(USD|EUR|RMB|CNY|HKD|JPY|GBP)|([\$€¥￥£]|人民币|美元|美金|欧元|日元|英镑|港元|港币))\s*$"
+)
+_PREFIX_CURRENCY_AMOUNT_RE = re.compile(
+    r"(?:(?<![A-Za-z_])(USD|CNY|RMB|EUR|JPY|GBP|HKD)|([\$€¥￥£]|人民币|美元|美金|欧元|日元|英镑|港元|港币))"
+    r"\s*([-−]?\d+(?:[,，]\d{3})*(?:[\.．]\d+)?)(?![0-9A-Za-z_])"
+)
+_UNIT_CANONICAL: dict[str, str] = {
+    "℃": "°C", "℉": "°F",
+    "CNY": "CNY", "RMB": "CNY", "人民币": "CNY", "元": "CNY", "块": "CNY", "¥": "CNY", "￥": "CNY",
+    "USD": "USD", "美元": "USD", "美金": "USD", "$": "USD",
+    "EUR": "EUR", "欧元": "EUR", "€": "EUR",
+    "JPY": "JPY", "日元": "JPY",
+    "GBP": "GBP", "英镑": "GBP", "£": "GBP",
+    "HKD": "HKD", "港元": "HKD", "港币": "HKD",
+}
+_UNIT_FAMILY: dict[str, str] = {
+    "nW": "power", "uW": "power", "µW": "power", "μW": "power", "mW": "power",
+    "W": "power", "kW": "power", "MW": "power", "GW": "power",
+    "ns": "time", "us": "time", "µs": "time", "μs": "time", "ms": "time", "s": "time",
+    "min": "time", "hr": "time", "h": "time", "d": "time",
+    "秒": "time", "分钟": "time", "小时": "time", "天": "time", "日": "time",
+    "B": "bytes", "KB": "bytes", "KiB": "bytes", "MB": "bytes", "MiB": "bytes",
+    "GB": "bytes", "GiB": "bytes", "TB": "bytes", "TiB": "bytes",
+    "Hz": "freq", "kHz": "freq", "MHz": "freq", "GHz": "freq",
+    "USD": "currency", "EUR": "currency", "CNY": "currency", "RMB": "currency",
+    "JPY": "currency", "GBP": "currency", "HKD": "currency",
+    "人民币": "currency", "美元": "currency", "美金": "currency", "欧元": "currency",
+    "日元": "currency", "英镑": "currency", "港元": "currency", "港币": "currency",
+    "元": "currency", "块": "currency",
+    "$": "currency", "€": "currency", "¥": "currency", "￥": "currency", "£": "currency",
+}
+_UNIT_SCALE: dict[str, Decimal] = {
+    "nW": Decimal("1e-9"), "uW": Decimal("1e-6"), "µW": Decimal("1e-6"), "μW": Decimal("1e-6"), "mW": Decimal("1e-3"),
+    "W": Decimal("1"), "kW": Decimal("1e3"), "MW": Decimal("1e6"), "GW": Decimal("1e9"),
+    "ns": Decimal("1e-9"), "us": Decimal("1e-6"), "µs": Decimal("1e-6"), "μs": Decimal("1e-6"),
+    "ms": Decimal("1e-3"), "s": Decimal("1"), "秒": Decimal("1"),
+    "min": Decimal("60"), "分钟": Decimal("60"), "hr": Decimal("3600"), "h": Decimal("3600"), "小时": Decimal("3600"),
+    "d": Decimal("86400"), "天": Decimal("86400"), "日": Decimal("86400"),
+    "B": Decimal("1"), "KB": Decimal("1000"), "KiB": Decimal("1024"),
+    "MB": Decimal("1000000"), "MiB": Decimal("1048576"),
+    "GB": Decimal("1000000000"), "GiB": Decimal("1073741824"),
+    "TB": Decimal("1000000000000"), "TiB": Decimal("1099511627776"),
+    "Hz": Decimal("1"), "kHz": Decimal("1e3"), "MHz": Decimal("1e6"), "GHz": Decimal("1e9"),
+}
+_UNIT_TOKEN_STRIP_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:TiB|GiB|MiB|KiB|TB|GB|MB|KB|GW|MW|kW|mW|uW|µW|μW|nW|GHz|MHz|kHz|Hz|ms|us|µs|μs|ns|min|hr|USD|EUR|RMB|CNY|HKD|JPY|GBP)(?![A-Za-z0-9])"
+    r"|°C|°F|℃|℉|人民币|美元|美金|欧元|日元|英镑|港元|港币|\$|€|¥|￥|£"
+)
+_NUM_ADJACENT_UNIT_STRIP_RE = re.compile(r"(?<=\d)\s*(?:°C|°F|℃|℉|元|块)")
+_CONFLICT_WRAPPER_RE = re.compile(
+    r"长期规则|长期要求|长期约束|常驻规则|跨会话规则|仅限本会话|本会话|当前会话|长期|以后|今后|后续|往后"
+    r"|每次|每轮|所有|全部|一律|统一|始终|一直|保持|全程|整个会话|必须|务必|应该|应当|需要|需|请|可以|规则|要求|约束|原则"
+    r"|不要使用|不要|不得|禁止|严禁|切勿|切忌|请勿|勿用|勿|别|不用|不使用|不再|无需|避免|禁用|而非|而不是|不是|不"
+    r"|不超过|不低于|不高于|不少于|不多于|超过|低于|高于|小于|大于|少于|多于|达到|维持|控制在|控制"
+    r"|上限|下限|峰值|阈值|底线|最多|最少|至少|至多|以内|以下|以上|区间|范围|介于"
+    r"|一张|一个|一条|一段|一句|一行|一些|任何|一|的|了|着|在|把|将|给|用|使用|包含|含有",
+    re.I,
+)
+_EXCLUSIVE_ATTR_PAIRS: tuple[tuple[str, str], ...] = (
+    ("中文", "英文"),
+    ("短答", "长答"),
+    ("简洁", "详尽"),
+    ("精炼", "冗长"),
+    ("chinese", "english"),
+    ("brief", "detailed"),
+)
+_OUTPUT_TARGET_RE = re.compile(r"回答|回复|输出|汇报|答复|response|answer|reply|output", re.I)
+_RETRIEVAL_TARGET_RE = re.compile(r"检索|搜索|查|抓取|资料|文献|来源|search|fetch|retrieve|source", re.I)
+_ASCII_ARROW_DIR_RE = re.compile(
+    r"(?<![A-Za-z0-9])([A-Za-z0-9][A-Za-z0-9._-]{0,15})\s*(?:→|->|=>|⟶)\s*([A-Za-z0-9][A-Za-z0-9._-]{0,15})(?![A-Za-z0-9])"
+)
+_CJK_ARROW_DIR_RE = re.compile(
+    r"([\u4e00-\u9fff]{1,16})\s*(?:→|->|=>|⟶)\s*([\u4e00-\u9fff]{1,12})"
+)
+_MIXED_ARROW_DIR_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9])([A-Za-z0-9][A-Za-z0-9._-]{0,15})|([\u4e00-\u9fff]{1,16}))\s*(?:→|->|=>|⟶)\s*"
+    r"(?:([A-Za-z0-9][A-Za-z0-9._-]{0,15})(?![A-Za-z0-9])|([\u4e00-\u9fff]{1,12}))"
+)
+
+
+def _split_constraint_clauses_quote_aware(text: str) -> list[str]:
+    """Split a standing-constraint string on `[；;。\\n]+` ONLY outside quoted literal spans."""
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    quoted = _compute_quoted_intervals(raw)
+    unquoted = _mask_quoted_intervals(raw, quoted)
+    out: list[str] = []
+    pos = 0
+    for m in _QUOTE_AWARE_CLAUSE_DELIM_RE.finditer(unquoted):
+        seg = raw[pos : m.start()].strip()
+        if seg:
+            out.append(seg)
+        pos = m.end()
+    tail = raw[pos:].strip()
+    if tail:
+        out.append(tail)
+    return out
+
+
+def _has_general_negation(text: str) -> bool:
+    cleaned = _DOUBLE_NEG_RE.sub(" ", text or "")
+    cleaned = _NON_NEG_IDIOM_RE.sub(" ", cleaned)
+    return bool(_GENERAL_NEGATION_RE.search(cleaned))
+
+
+def _merge_quote_intervals(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    merged: list[tuple[int, int]] = []
+    for qs, qe in sorted(intervals):
+        if merged and qs < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], qe))
+        else:
+            merged.append((qs, qe))
+    return merged
+
+
+def _normalize_additive_clause_exact(text: str) -> str:
+    """Safe punctuation-only normalization for exact additive-clause comparison.
+
+    Strictly preserves:
+    - EVERY character verbatim inside protected quoted literal spans (`「...」`, `“...”`, `『...』`,
+      `\"...\"`, `'...'`), including internal `。`, `，`, `,`, spaces, and ASCII case
+      (`「A，B」` != `「A,B」`, `“未经核实。”` != `“未经核实”`),
+    - Exact ASCII case (`5 mW` != `5 MW`),
+    - Every negation token (`不`, `不要`, `不得`, `not`, `no`, ...),
+    - Every number and digit-internal punctuation (`1,000`, `1，000`, `1.5%`, `2500`, `5`, `1`),
+    - Exact token order and directional arrows (`USD → EUR` != `EUR → USD`).
+    Only trims outer UNQUOTED sentence punctuation and canonicalizes UNQUOTED non-numeric separators.
+    """
+    s = (text or "").strip()
+    if not s:
+        return ""
+    while s:
+        merged_q = _merge_quote_intervals(_compute_quoted_intervals(s))
+        if merged_q and merged_q[-1][1] == len(s):
+            break
+        s2 = _TRAILING_SENT_PUNCT_RE.sub("", s).strip()
+        if s2 == s:
+            break
+        s = s2
+    if not s:
+        return ""
+    merged = _merge_quote_intervals(_compute_quoted_intervals(s))
+    parts: list[str] = []
+    pos = 0
+    for qs, qe in merged:
+        if qs > pos:
+            seg = s[pos:qs]
+            seg = _NON_NUMERIC_CLAUSE_SEP_RE.sub(",", seg)
+            seg = re.sub(r"\s*,\s*", ",", seg)
+            seg = _WS_RUN_RE.sub(" ", seg)
+            parts.append(seg)
+        parts.append(s[qs:qe])
+        pos = qe
+    if pos < len(s):
+        seg = s[pos:]
+        seg = _NON_NUMERIC_CLAUSE_SEP_RE.sub(",", seg)
+        seg = re.sub(r"\s*,\s*", ",", seg)
+        seg = _WS_RUN_RE.sub(" ", seg)
+        parts.append(seg)
+    return "".join(parts).strip()
+
+
+def _classify_quoted_spans_for_additive(
+    raw_req: str,
+    quoted_intervals: list[tuple[int, int]],
+) -> tuple[str, list[tuple[int, int]], list[tuple[int, int]]]:
+    """Classify each top-level quoted span into `external`, `literal`, or `ambiguous` (fail closed).
+
+    - `external`: preceded by explicit external-quote attribution framing (e.g. `日志原文是`, `示例为`,
+      `例如`, `引用`, `记录为`, `写着`, `他说`) or standalone with zero unquoted text -> masked out.
+    - `literal`: operand of an active directive verb/noun (`输出`, `禁止输出`, `附一行`, `逐字`,
+      `标注`, `包含`, `开头`, `结尾`, `前缀`, `后缀`, ...) with ZERO external-quote attribution
+      and properly closed delimiters -> preserved verbatim (NOT masked, even if containing `。`/`，`).
+    - `ambiguous`: cannot be cleanly classified (e.g., unclosed quote or no literal-operand cue) ->
+      recorded so any directive clause containing it fails closed (never stripped into a truncated stub).
+    """
+    merged = _merge_quote_intervals(quoted_intervals)
+    if not merged:
+        return raw_req, [], []
+    unquoted = _mask_quoted_intervals(raw_req, merged)
+    sent_spans = _iter_delimited_spans(unquoted, _USER_SENTENCE_DELIM_RE)
+    external_spans: list[tuple[int, int]] = []
+    ambiguous_spans: list[tuple[int, int]] = []
+    open_to_close = {"“": "”", "‘": "’", "「": "」", "『": "』", "《": "》", '"': '"', "'": "'"}
+    for qs, qe in merged:
+        # Unclosed quote span -> strictly ambiguous (fail closed)
+        opener = raw_req[qs] if qs < len(raw_req) else ""
+        closer = open_to_close.get(opener)
+        is_closed = bool(closer and qe - qs >= 2 and raw_req[qe - 1] == closer)
+        # Find enclosing sentence & clause prefix/suffix in unquoted text
+        sent_u = ""
+        cl_prefix = ""
+        cl_suffix = ""
+        for ss, se in sent_spans:
+            if ss <= qs < se:
+                sent_u = unquoted[ss:se]
+                for cs, ce in _iter_delimited_spans(sent_u, _USER_CLAUSE_DELIM_RE):
+                    gs, ge = ss + cs, ss + ce
+                    if gs <= qs < ge:
+                        cl_prefix = unquoted[gs:qs]
+                        cl_suffix = unquoted[qe:ge]
+                        break
+                break
+        if not sent_u.strip():
+            external_spans.append((qs, qe))
+            continue
+        if _QUOTE_ATTRIBUTION_RE.search(cl_prefix):
+            external_spans.append((qs, qe))
+            continue
+        if not is_closed:
+            ambiguous_spans.append((qs, qe))
+            continue
+        if _LITERAL_OPERAND_CUE_RE.search(cl_prefix) or _LITERAL_OPERAND_CUE_RE.search(cl_suffix):
+            continue  # Protected verbatim inline literal!
+        ambiguous_spans.append((qs, qe))
+    effective = _mask_quoted_intervals(raw_req, external_spans)
+    return effective, external_spans, ambiguous_spans
+
+
+def _extract_scoped_directive_clauses(
+    raw_req: str,
+    unquoted_full: str,
+    effective_full: str,
+    external_quote_spans: list[tuple[int, int]],
+    ambiguous_quote_spans: list[tuple[int, int]],
+) -> list[dict[str, Any]]:
+    """Extract exact unquoted scoped directive clauses across the entire `user_request`."""
+    directives: list[dict[str, Any]] = []
+    for s, e in _iter_delimited_spans(unquoted_full, _USER_SENTENCE_DELIM_RE):
+        u_seg = unquoted_full[s:e].strip()
+        e_seg = effective_full[s:e].strip()
+        if not u_seg or not e_seg:
+            continue
+        u_seg_body = _LEADING_DIRECTIVE_HEADER_RE.sub("", u_seg).strip()
+        if ("？" in u_seg or "?" in u_seg
+                or _TRAILING_INTERROGATIVE_RE.search(u_seg)
+                or _META_QUESTION_RE.search(u_seg)
+                or _RULE_MUTATION_NEGATION_RE.search(u_seg)
+                or (_RULE_MUTATION_NEGATION_TARGETED_RE.search(u_seg) and _CONSTRAINT_TARGET_RE.search(u_seg_body))
+                or _REPLACE_UNDECIDED_RHS_RE.search(u_seg)):
+            continue
+        if not (_PERSISTENT_SCOPE_RE.search(u_seg) or _STANDING_RULE_RE.search(u_seg)):
+            continue
+
+        u_cl_spans = _iter_delimited_spans(unquoted_full[s:e], _USER_CLAUSE_DELIM_RE)
+        cl_infos: list[tuple[int, int, str, str, bool, bool]] = []
+        for cs, ce in u_cl_spans:
+            gs, ge = s + cs, s + ce
+            u_cl = unquoted_full[gs:ge].strip()
+            e_cl = effective_full[gs:ge].strip()
+            if not u_cl or not e_cl:
+                continue
+            # Fail closed on any clause containing an ambiguous quoted span OR an external attributed quote.
+            has_ambig = any(qs < ge and qe > gs for qs, qe in ambiguous_quote_spans)
+            has_ext_q = any(qs < ge and qe > gs for qs, qe in external_quote_spans)
+            if has_ambig or has_ext_q or ((_QUOTE_ATTRIBUTION_RE.search(u_cl) or _UNQUOTED_EXAMPLE_FRAMING_RE.search(u_cl)) and not (_PERSISTENT_SCOPE_RE.search(u_cl) or _STANDING_RULE_RE.search(u_cl))):
+                cl_infos.append((gs, ge, u_cl, e_cl, False, True))
+                continue
+            is_turn = bool(_TURN_SCOPE_RE.search(u_cl)) and not bool(_PERSISTENT_SCOPE_RE.search(u_cl))
+            is_scoped = (not is_turn) and bool(_PERSISTENT_SCOPE_RE.search(u_cl) or _STANDING_RULE_RE.search(u_cl))
+            cl_infos.append((gs, ge, u_cl, e_cl, is_scoped, is_turn))
+        if not cl_infos:
+            continue
+
+        groups: list[tuple[int, int]] = []
+        idx = 0
+        while idx < len(cl_infos):
+            gs, ge, _uc, _ec, is_scoped, is_excl = cl_infos[idx]
+            if not is_scoped or is_excl:
+                idx += 1
+                continue
+            g_start = gs
+            g_end = ge
+            j = idx + 1
+            while j < len(cl_infos):
+                _, ge2, _uc2, _ec2, is_scoped2, is_excl2 = cl_infos[j]
+                if is_excl2 or is_scoped2:
+                    break
+                g_end = ge2
+                j += 1
+            groups.append((g_start, g_end))
+            idx = j
+
+        span_pairs: list[tuple[int, int]] = list(groups)
+        if len(groups) >= 2 and all(not info[5] for info in cl_infos) and cl_infos[0][4]:
+            span_pairs.append((groups[0][0], groups[-1][1]))
+
+        seen_spans: set[tuple[int, int]] = set()
+        for gs, ge in span_pairs:
+            if (gs, ge) in seen_spans:
+                continue
+            seen_spans.add((gs, ge))
+            raw_dir = effective_full[gs:ge].strip()
+            u_dir = unquoted_full[gs:ge].strip()
+            if _TURN_SCOPE_RE.search(u_dir) and not _PERSISTENT_SCOPE_RE.search(u_dir):
+                continue
+            variants: set[str] = set()
+            norm_full = _normalize_additive_clause_exact(raw_dir)
+            if norm_full:
+                variants.add(norm_full)
+            no_conj = _LEADING_CONJUNCTION_RE.sub("", raw_dir).strip()
+            if no_conj:
+                norm_nc = _normalize_additive_clause_exact(no_conj)
+                if norm_nc:
+                    variants.add(norm_nc)
+            stripped = _LEADING_DIRECTIVE_HEADER_RE.sub("", raw_dir).strip()
+            if stripped:
+                norm_st = _normalize_additive_clause_exact(stripped)
+                if norm_st:
+                    variants.add(norm_st)
+            if variants:
+                directives.append({
+                    "span": (gs, ge),
+                    "sent_span": (s, e),
+                    "raw": stripped or raw_dir,
+                    "effective": raw_dir,
+                    "unquoted": u_dir,
+                    "variants": variants,
+                })
+    return directives
+
+
+def _conflict_core_units(text: str) -> tuple[set[str], set[str]]:
+    """Return `(bigrams_and_ascii, content_chars)` stripped of scope/negation/quantifier/unit wrappers."""
+    cleaned = _NON_NEG_IDIOM_RE.sub(" ", text or "")
+    cleaned = _CONFLICT_WRAPPER_RE.sub(" ", cleaned)
+    cleaned = _PREFIX_CURRENCY_AMOUNT_RE.sub(" ", cleaned)
+    cleaned = _NUM_ADJACENT_UNIT_STRIP_RE.sub(" ", cleaned)
+    cleaned = _NUMBER_TOKEN_RE.sub(" ", cleaned)
+    cleaned = _UNIT_TOKEN_STRIP_RE.sub(" ", cleaned)
+    cleaned = cleaned.replace("回复", "回答").replace("答复", "回答").replace("表格", "表")
+    units = _extract_structural_content_units(cleaned)
+    chars = set(re.findall(r"[\u4e00-\u9fff]", cleaned)) | set(_CONTENT_ASCII_TOKEN_RE.findall(cleaned.lower()))
+    return units, chars
+
+
+def _numeric_unit_constraints(text: str) -> list[dict[str, Any]]:
+    """Extract numeric+unit bindings with exact case-sensitive unit and span offsets.
+
+    Matches registered prefix-currency amounts FIRST (including tightly attached ASCII prefixes like
+    `USD1001`, `USD1,001`, `USD1001.00`, `CNY1001`, `EUR1001`, ...) and skips consumed spans so
+    `_NUMBER_TOKEN_RE` never fragments prefix amounts while still ignoring ASCII identifiers (`GLP-1`).
+    """
+    out: list[dict[str, Any]] = []
+    consumed: list[tuple[int, int]] = []
+    src = text or ""
+    for pm in _PREFIX_CURRENCY_AMOUNT_RE.finditer(src):
+        unit = pm.group(1) or pm.group(2)
+        num = pm.group(3).replace("−", "-").replace(",", "").replace("，", "").replace("．", ".")
+        span = (pm.start(), pm.end())
+        out.append({
+            "num": num,
+            "unit": unit,
+            "family": _UNIT_FAMILY.get(unit),
+            "span": span,
+        })
+        consumed.append(span)
+    for m in _NUMBER_TOKEN_RE.finditer(src):
+        ms, me = m.start(), m.end()
+        if any(cs < me and ms < ce for cs, ce in consumed):
+            continue
+        num = m.group(0).replace("−", "-").replace(",", "").replace("，", "").replace("．", ".")
+        tail = src[me:]
+        tail_stripped = tail.lstrip()
+        ws_lead = len(tail) - len(tail_stripped)
+        um = _TRAILING_UNIT_RE.match(tail_stripped)
+        if um:
+            unit = um.group(1)
+            out.append({
+                "num": num,
+                "unit": unit,
+                "family": _UNIT_FAMILY.get(unit),
+                "span": (ms, me + ws_lead + um.end()),
+            })
+            continue
+        head = src[max(0, ms - 8) : ms]
+        pm = _PREFIX_CURRENCY_RE.search(head)
+        if pm:
+            unit = pm.group(1) or pm.group(2)
+            out.append({
+                "num": num,
+                "unit": unit,
+                "family": _UNIT_FAMILY.get(unit),
+                "span": (max(0, ms - 8) + pm.start(), me),
+            })
+            continue
+        out.append({"num": num, "unit": "", "family": None, "span": (ms, me)})
+    out.sort(key=lambda b: b["span"][0])
+    return out
+
+
+def _quantity_family_frame(text: str, bindings: list[dict[str, Any]]) -> str:
+    """Mask numbers (and family-typed units like power/currency/time/bytes) while preserving distinct nouns (`字`/`标题`/`表`)."""
+    raw = _LEADING_DIRECTIVE_HEADER_RE.sub("", text or "").strip()
+    raw = _TRAILING_SENT_PUNCT_RE.sub("", raw).strip()
+    local_bindings = _numeric_unit_constraints(raw)
+    if not local_bindings:
+        return _WS_RUN_RE.sub(" ", raw)
+    out: list[str] = []
+    pos = 0
+    for b in local_bindings:
+        s0, s1 = b["span"]
+        if s0 < pos:
+            continue
+        out.append(raw[pos:s0])
+        if b["family"]:
+            out.append(f"#{b['family']}#")
+            pos = s1
+        elif b["unit"] and re.fullmatch(r"(?:°C|°F|℃|℉|%|[A-Za-zµμ]{1,5})", b["unit"]):
+            # Generic ASCII/symbol measurement unit (e.g. `mA`/`MA`, `g`/`kg`, `°C`/`°F`): mask unit in template frame.
+            out.append("#unit#")
+            pos = s1
+        else:
+            # Keep distinct Chinese dimension nouns (`字`/`标题`/`表`) intact so `5个标题` != `1张表`.
+            nm = _NUMBER_TOKEN_RE.search(raw, s0, s1)
+            if nm:
+                out.append(raw[s0 : nm.start()] + "#" + raw[nm.end() : s1])
+            else:
+                out.append("#")
+            pos = s1
+    out.append(raw[pos:])
+    return _WS_RUN_RE.sub(" ", "".join(out)).strip()
+
+
+def _extract_arrow_pairs(text: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Return `(ascii_pairs, cjk_or_mixed_pairs)` cleanly separated from adjacent CJK verbs."""
+    src = text or ""
+    ascii_pairs = [(m.group(1), m.group(2)) for m in _ASCII_ARROW_DIR_RE.finditer(src)]
+    cjk_pairs: list[tuple[str, str]] = []
+    for m in _CJK_ARROW_DIR_RE.finditer(src):
+        cjk_pairs.append((m.group(1), m.group(2)))
+    for m in _MIXED_ARROW_DIR_RE.finditer(src):
+        lhs = m.group(1) or m.group(2)
+        rhs = m.group(3) or m.group(4)
+        if lhs and rhs:
+            if (m.group(1) and m.group(3)):
+                if (lhs, rhs) not in ascii_pairs:
+                    ascii_pairs.append((lhs, rhs))
+            else:
+                if (lhs, rhs) not in cjk_pairs:
+                    cjk_pairs.append((lhs, rhs))
+    return ascii_pairs, cjk_pairs
+
+
+def _unwrap_protected_literal_delimiters(text: str) -> str:
+    """Replace ONLY outer quote delimiters of protected literal spans with spaces so numeric/unit
+    and directional-arrow extractors inspect values inside protected literals (e.g. `“5 mW”`, `「USD → EUR」`)
+    while external attributed quotes remain already masked in `effective_full`."""
+    raw = text or ""
+    merged = _merge_quote_intervals(_compute_quoted_intervals(raw))
+    if not merged:
+        return raw
+    chars = list(raw)
+    n = len(chars)
+    for qs, qe in merged:
+        if 0 <= qs < n:
+            chars[qs] = " "
+        if 0 <= qe - 1 < n and qe - 1 > qs:
+            chars[qe - 1] = " "
+    return _WS_RUN_RE.sub(" ", "".join(chars)).strip()
+
+
+_POSITION_SLOT_PAIRS: tuple[tuple[str, str], ...] = (
+    ("开头", "结尾"),
+    ("开头", "末尾"),
+    ("前缀", "后缀"),
+    ("第一行", "最后一行"),
+    ("首行", "末行"),
+    ("头部", "尾部"),
+    ("顶部", "底部"),
+    ("标题", "落款"),
+    ("表头", "表尾"),
+    ("表头", "脚注"),
+    ("正文", "脚注"),
+    ("摘要", "正文"),
+    ("start", "end"),
+    ("prefix", "suffix"),
+    ("header", "footer"),
+)
+
+_LEADING_SCOPE_PREFIX_RE = re.compile(r"^(?:(?:以后|今后|后续|每次|每轮|之后|长期|一律|请|还)\s*)+")
+
+
+_POSITION_TOKEN_RE = re.compile(
+    r"开头|首部|文首|段首|句首|头部|顶部"
+    r"|结尾|末尾|文末|段尾|句尾|尾部|底部"
+    r"|第一行|首行|最后一行|末行"
+    r"|前缀|后缀|标题|落款|表头|表尾|脚注|正文|摘要"
+    r"|\b(?:start|beginning|end|prefix|suffix|header|footer|first\s+line|last\s+line|title|signature|body|footnote|summary)\b",
+    re.I,
+)
+_POSITION_CANONICAL: dict[str, str] = {
+    "开头": "start", "首部": "start", "文首": "start", "段首": "start", "句首": "start",
+    "头部": "start", "顶部": "start", "start": "start", "beginning": "start",
+    "结尾": "end", "末尾": "end", "文末": "end", "段尾": "end", "句尾": "end",
+    "尾部": "end", "底部": "end", "end": "end",
+    "第一行": "first_line", "首行": "first_line", "first line": "first_line",
+    "最后一行": "last_line", "末行": "last_line", "last line": "last_line",
+    "前缀": "prefix", "prefix": "prefix",
+    "后缀": "suffix", "suffix": "suffix",
+    "header": "header", "footer": "footer",
+    "标题": "title", "title": "title",
+    "落款": "signature", "signature": "signature",
+    "表头": "table_header", "表尾": "table_footer",
+    "脚注": "footnote", "footnote": "footnote",
+    "正文": "body", "body": "body",
+    "摘要": "summary", "summary": "summary",
+}
+
+
+_POSITION_REGIONS: frozenset[str] = frozenset({
+    "body", "summary", "title", "footnote", "signature", "table_header", "table_footer", "header", "footer",
+})
+_LEADING_EDGES: frozenset[str] = frozenset({"start", "prefix", "first_line"})
+_TRAILING_EDGES: frozenset[str] = frozenset({"end", "suffix", "last_line"})
+# Complete C(9, 2) = 36 partition of `_POSITION_REGIONS`: 29 disjoint + 7 overlapping = 36/36.
+_DISJOINT_REGION_PAIRS: frozenset[frozenset[str]] = frozenset({
+    frozenset({"title", "body"}),
+    frozenset({"title", "summary"}),
+    frozenset({"title", "footnote"}),
+    frozenset({"title", "signature"}),
+    frozenset({"title", "table_header"}),
+    frozenset({"title", "table_footer"}),
+    frozenset({"title", "footer"}),
+    frozenset({"header", "body"}),
+    frozenset({"header", "summary"}),
+    frozenset({"header", "footnote"}),
+    frozenset({"header", "signature"}),
+    frozenset({"header", "table_footer"}),
+    frozenset({"header", "footer"}),
+    frozenset({"body", "summary"}),
+    frozenset({"body", "footnote"}),
+    frozenset({"body", "signature"}),
+    frozenset({"body", "footer"}),
+    frozenset({"summary", "footnote"}),
+    frozenset({"summary", "signature"}),
+    frozenset({"summary", "table_header"}),
+    frozenset({"summary", "table_footer"}),
+    frozenset({"summary", "footer"}),
+    frozenset({"footnote", "signature"}),
+    frozenset({"footnote", "table_header"}),
+    frozenset({"footnote", "table_footer"}),
+    frozenset({"signature", "table_header"}),
+    frozenset({"signature", "table_footer"}),
+    frozenset({"table_header", "table_footer"}),
+    frozenset({"table_header", "footer"}),
+})
+_OVERLAPPING_REGION_PAIRS: frozenset[frozenset[str]] = frozenset({
+    frozenset({"body", "table_header"}),
+    frozenset({"body", "table_footer"}),
+    frozenset({"header", "title"}),
+    frozenset({"header", "table_header"}),
+    frozenset({"footer", "footnote"}),
+    frozenset({"footer", "signature"}),
+    frozenset({"footer", "table_footer"}),
+})
+_TOP_ANCHORED_REGIONS: frozenset[str] = frozenset({"title", "header"})
+_BOTTOM_ANCHORED_REGIONS: frozenset[str] = frozenset({"footnote", "signature", "footer"})
+
+
+def _canonical_positions(text: str) -> set[str]:
+    """Return canonical position IDs extracted from `text` (`第一行/首行 -> first_line`, `最后一行/末行 -> last_line`, etc.)."""
+    out: set[str] = set()
+    for tok in _POSITION_TOKEN_RE.findall((text or "").lower()):
+        norm = _WS_RUN_RE.sub(" ", tok).strip()
+        out.add(_POSITION_CANONICAL.get(norm, norm))
+    return out
+
+
+def _position_relation(outer_a: str, outer_b: str) -> str:
+    """Classify the positional scope relation between two directives into `"same" | "overlap" | "disjoint" | "unknown"`.
+
+    Splits canonical positions into orthogonal `(regions, edges)` with a complete `C(9,2) = 36` region
+    partition (29 disjoint + 7 overlapping), anchored top/bottom regions vs global edges, and directional
+    edge zones `LEADING = {start, prefix, first_line}` vs `TRAILING = {end, suffix, last_line}`:
+      - Unpositioned vs unpositioned -> `"same"`; global vs positioned -> `"overlap"`.
+      - Two non-empty regions: all pairs disjoint -> `"disjoint"`; any overlapping pair -> `"overlap"`.
+      - Shared regions (`reg_a == reg_b`): opposite edge zones -> `"disjoint"`; same edge zone -> `"same"`/`"overlap"`;
+        parent vs child edge (`body` vs `body+start`) -> `"overlap"`.
+      - Region vs global edge: top-anchored (`title`/`header`) vs trailing edge -> `"disjoint"` (vs leading -> `"overlap"`);
+        bottom-anchored (`footnote`/`signature`/`footer`) vs leading edge -> `"disjoint"` (vs trailing -> `"overlap"`);
+        `body` + edge vs opposite global edge -> `"disjoint"`; same edge zone or missing edge -> `"overlap"`.
+      - All other unclassified combinations -> `"unknown"` (handled fail-closed by `pos_rel != "disjoint"`).
+    """
+    cpos_a = _canonical_positions(outer_a)
+    cpos_b = _canonical_positions(outer_b)
+    if not cpos_a and not cpos_b:
+        return "same"
+    if not cpos_a or not cpos_b:
+        return "overlap"
+
+    reg_a = cpos_a & _POSITION_REGIONS
+    edge_a = cpos_a - _POSITION_REGIONS
+    reg_b = cpos_b & _POSITION_REGIONS
+    edge_b = cpos_b - _POSITION_REGIONS
+
+    if reg_a and reg_b:
+        if reg_a == reg_b:
+            if not edge_a and not edge_b:
+                return "same"
+            if not edge_a or not edge_b:
+                return "overlap"
+            a_lead, a_trail = edge_a <= _LEADING_EDGES, edge_a <= _TRAILING_EDGES
+            b_lead, b_trail = edge_b <= _LEADING_EDGES, edge_b <= _TRAILING_EDGES
+            if (a_lead and b_trail) or (a_trail and b_lead):
+                return "disjoint"
+            if (a_lead and b_lead) or (a_trail and b_trail):
+                return "same" if edge_a == edge_b else "overlap"
+            return "overlap" if (edge_a & edge_b) else "unknown"
+        if all(frozenset({r1, r2}) in _DISJOINT_REGION_PAIRS for r1 in reg_a for r2 in reg_b):
+            return "disjoint"
+        if any(frozenset({r1, r2}) in _OVERLAPPING_REGION_PAIRS for r1 in reg_a for r2 in reg_b):
+            return "overlap"
+        if reg_a & reg_b:
+            if not edge_a or not edge_b or (edge_a & edge_b):
+                return "overlap"
+            a_lead, a_trail = edge_a <= _LEADING_EDGES, edge_a <= _TRAILING_EDGES
+            b_lead, b_trail = edge_b <= _LEADING_EDGES, edge_b <= _TRAILING_EDGES
+            if (a_lead and b_lead) or (a_trail and b_trail):
+                return "overlap"
+        return "unknown"
+
+    if not reg_a and not reg_b:
+        a_lead, a_trail = edge_a <= _LEADING_EDGES, edge_a <= _TRAILING_EDGES
+        b_lead, b_trail = edge_b <= _LEADING_EDGES, edge_b <= _TRAILING_EDGES
+        if (a_lead and b_trail) or (a_trail and b_lead):
+            return "disjoint"
+        if (a_lead and b_lead) or (a_trail and b_trail):
+            return "same" if edge_a == edge_b else "overlap"
+        return "overlap" if (edge_a & edge_b) else "unknown"
+
+    # Exactly one side has region(s) and the other has global edge(s) only.
+    reg, r_edge, g_edge = (reg_a, edge_a, edge_b) if reg_a else (reg_b, edge_b, edge_a)
+    g_lead, g_trail = g_edge <= _LEADING_EDGES, g_edge <= _TRAILING_EDGES
+    if reg <= _TOP_ANCHORED_REGIONS:
+        if g_trail:
+            return "disjoint"
+        if g_lead:
+            return "overlap"
+    if reg <= _BOTTOM_ANCHORED_REGIONS:
+        if g_lead:
+            return "disjoint"
+        if g_trail:
+            return "overlap"
+    if reg == {"body"} and r_edge:
+        r_lead, r_trail = r_edge <= _LEADING_EDGES, r_edge <= _TRAILING_EDGES
+        if (r_lead and g_trail) or (r_trail and g_lead):
+            return "disjoint"
+    if not r_edge:
+        return "overlap"
+    r_lead, r_trail = r_edge <= _LEADING_EDGES, r_edge <= _TRAILING_EDGES
+    if (r_lead and g_lead) or (r_trail and g_trail):
+        return "overlap"
+    return "unknown"
+
+
+def _has_distinct_positional_slots(outer_a: str, outer_b: str) -> bool:
+    """Return True iff `outer_a` and `outer_b` explicitly address disjoint positional scopes."""
+    return _position_relation(outer_a, outer_b) == "disjoint"
+
+
+def _canonicalize_outer_slot_frame(text: str) -> str:
+    """Normalize ONLY the outer non-literal slot frame (never altering protected literal contents).
+
+    Strips optional leading scope prefixes (`以后`/`每次`/`一律`/`还`), canonicalizes positional aliases
+    (`第一行/首行 -> #first_line#`, `最后一行/末行 -> #last_line#`, `开头/首部 -> #start#`, ...), strips
+    generic reply framing before canonical position or singular output tokens, and removes optional colons
+    (`:` / `：`) and CJK/`#`-adjacent whitespace.
+    """
+    frame = _TRAILING_SENT_PUNCT_RE.sub("", text or "").strip()
+    frame = _LEADING_SCOPE_PREFIX_RE.sub("", frame).strip()
+    frame = frame.replace("回复", "回答").replace("答复", "回答").replace("表格", "表")
+    frame = _SINGULAR_CUE_NORM_RE.sub("只输出", frame)
+    frame = _SINGULAR_ASSIGN_NORM_RE.sub("固定为", frame)
+    frame = _POSITION_TOKEN_RE.sub(
+        lambda m: f"#{_POSITION_CANONICAL.get(_WS_RUN_RE.sub(' ', m.group(0).lower()).strip(), m.group(0).lower())}#",
+        frame,
+    )
+    frame = re.sub(r"[:：]+", " ", frame)
+    frame = re.sub(r"(?<=[\u4e00-\u9fff#])\s+|\s+(?=[\u4e00-\u9fff#])", "", frame)
+    frame = re.sub(r"^(?:回答(?:时|中)?)(?=只输出|#[a-z_]+#)", "", frame)
+    frame = _WS_RUN_RE.sub(" ", frame).strip().lower()
+    return frame
+
+
+def _extract_protected_literals_and_frame(text: str) -> tuple[list[str], str, str]:
+    """Return `(literal_inner_texts, canonical_non_literal_frame, outer_unquoted_text)`."""
+    raw = _LEADING_DIRECTIVE_HEADER_RE.sub("", text or "").strip()
+    raw = _TRAILING_SENT_PUNCT_RE.sub("", raw).strip()
+    merged = _merge_quote_intervals(_compute_quoted_intervals(raw))
+    if not merged:
+        return [], _canonicalize_outer_slot_frame(raw), raw
+    lits: list[str] = []
+    frame_parts: list[str] = []
+    outer_parts: list[str] = []
+    pos = 0
+    for qs, qe in merged:
+        if qs > pos:
+            seg = raw[pos:qs]
+            frame_parts.append(seg)
+            outer_parts.append(seg)
+        inner = raw[qs + 1 : qe - 1] if qe - qs >= 2 else raw[qs:qe]
+        lits.append(inner)
+        frame_parts.append("#LIT#")
+        outer_parts.append(" ")
+        pos = qe
+    if pos < len(raw):
+        seg = raw[pos:]
+        frame_parts.append(seg)
+        outer_parts.append(seg)
+    frame = _canonicalize_outer_slot_frame("".join(frame_parts))
+    outer = _WS_RUN_RE.sub(" ", "".join(outer_parts)).strip()
+    return lits, frame, outer
+
+
+def _split_compound_quote_aware(text: str, sep_pattern: str) -> list[str]:
+    """Split `text` on `sep_pattern` ONLY outside protected quoted spans."""
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    unq = _mask_quoted_intervals(raw, _merge_quote_intervals(_compute_quoted_intervals(raw)))
+    out: list[str] = []
+    pos = 0
+    for m in re.finditer(sep_pattern, unq):
+        seg = raw[pos : m.start()].strip()
+        if seg:
+            out.append(seg)
+        pos = m.end()
+    tail = raw[pos:].strip()
+    if tail:
+        out.append(tail)
+    return out
+
+
+_CONJUNCT_SPLIT_PATTERN = (
+    r"(?:"
+    r"(?:而且|并且|同时|此外|另外|" + _BUGUO_IDIOM_GUARD + r"|但是?|(?<![而并])且)还?"
+    r"|然而|外加|还有|连同|以及"
+    r"|加上(?!(?:一行)?\s*[「“『\"'《‘])"
+    r"|(?<![合兼吞归并])并(?![列行发存排联购且非不未无重驾])"
+    r"|(?<!\d)[,，、](?!\d)|(?<=\d)[,，](?!\d)|(?<!\d)[,，](?=\d)"
+    r")"
+)
+
+_CONTRASTIVE_SPLIT_PATTERN = r"(?:而非|而不是|\binstead\s+of\b|\brather\s+than\b)"
+
+_BOUND_COMPARATOR_RE = re.compile(
+    r"超过|低于|高于|小于|大于|少于|多于|以内|以上|以下|上限|下限|最多|最少|至少|至多|区间|范围|介于|达到|控制在"
+    r"|<=|>=|<|>|≤|≥"
+    r"|\b(?:at\s+most|at\s+least|no\s+more\s+than|no\s+less\s+than|more\s+than|less\s+than|greater\s+than|fewer\s+than"
+    r"|exceed|under|over|above|below|min(?:imum)?|max(?:imum)?|limit|cap|floor|ceiling)\b",
+    re.I,
+)
+
+_ALL_LITERAL_ACTION_VERBS = (
+    r"输出|包含|含有|带有|带|出现|附一行|附加|附带|附上|附|标注|标记|写入|写上|写|显示|展示|呈现"
+    r"|保留|提及|提到|引用|使用|采用|用|启用|开启|关闭|允许|提供|打印|回复|回答|加一行|加入|添加|加上|加"
+    r"|列出|返回|删除|省略|隐藏|过滤|屏蔽|禁用"
+)
+
+_DIRECT_LITERAL_PROHIB_RE = re.compile(
+    r"(?:"
+    r"(?:禁止|严禁|切勿|切忌|请勿|不要再?|不得|不可再?|不能|勿|别|避免|不用|不使用|免于?|无须|无需|不再)"
+    r"(?:在(?:[\u4e00-\u9fff]{1,6}|#[a-z_]+#)(?:中|里|内)?)?"
+    r"(?:" + _ALL_LITERAL_ACTION_VERBS + r")?#lit#"
+    r"|"
+    r"(?:禁用|隐藏|省略|过滤|屏蔽|关闭|删除)(?:在(?:[\u4e00-\u9fff]{1,6}|#[a-z_]+#)(?:中|里|内)?)?#lit#"
+    r"|"
+    r"#lit#(?:禁止|严禁|切勿|切忌|请勿|不要再?|不得|不可再?|不能|勿|别|避免|禁用|不用|不使用|免于?|不再)"
+    r"(?:" + _ALL_LITERAL_ACTION_VERBS + r")?"
+    r"|"
+    r"\b(?:never|do\s+not|don't|avoid|forbid|prohibit)\s+"
+    r"(?:output|emit|include|contain|print|append|prepend|write|show|display|mention|use|adopt|provide|allow|enable|list|return|cite|keep|add|delete|remove|omit|hide|filter|block)\s*#lit#"
+    r"|"
+    r"\b(?:disable|hide|omit|filter|block|delete|remove)\s*#lit#"
+    r")",
+    re.I,
+)
+
+_GENERIC_ACTION_CHARS: frozenset[str] = frozenset(
+    "只仅唯一始终固定统一为输出打印附写显示展示呈现保留包含含有带回复回答用使采提供列出返回引用提及"
+)
+
+_PRESENCE_VERB_RE = re.compile(
+    r"(?:include|show|keep|use|allow|输出|打印|写|附|标注|提及|出现|列出|返回|提供|加|回复|回答|引用"
+    r"|固定为|设为|限定为|统一为"
+    r"|\b(?:output|emit|print|write|append|prepend|mention|list|return|provide|cite|add"
+    r"|fixed\s+(?:to|at|as)|must\s+be|set\s+to)\b)",
+    re.I,
+)
+
+_ANTONYM_NEG_VERB_RE = re.compile(
+    r"禁用|关闭|隐藏|屏蔽|省略|删除|过滤|\b(?:disable|hide|omit|remove|delete|filter|block)\b",
+    re.I,
+)
+
+_POLARITY_MODAL_STRIP_RE = re.compile(
+    r"(?:"
+    r"严禁|禁止|切勿|切忌|请勿|不要再?|不得|不可再?|不能|勿|别|避免|免于?|无须|无需|不再|不"
+    r"|必须|务必|始终|一定|应当|应该|需要|需|要|请|都|均|保证|确保|坚持|一直|只|仅|唯一|一律"
+    r"|在?(?:回答|回复|输出|内容|全文)(?:中|里|内)"
+    r"|^(?:回答|回复)"
+    r"|\b(?:never|do\s+not|don't|avoid|forbid|prohibit|must|always|should|please|only)\b"
+    r")",
+    re.I,
+)
+
+# 1D numeric bound comparators (structural negation + comparator parsing, suffix precedence over neutral `控制在`).
+_BOUND_NEG_PREFIX_RE = re.compile(
+    r"(?:严禁|禁止|切勿|切忌|请勿|不要再?|不得|不可再?|不能|勿|别|避免|不"
+    r"|\b(?:never|do\s+not|don't|cannot|can't|must\s+not|no)\b)",
+    re.I,
+)
+_BOUND_EXACT_RE = re.compile(r"固定为|设为|限定为|统一为|等于|\b(?:fixed\s+(?:to|at|as)|set\s+to|equal(?:s|\s+to)?)\b", re.I)
+_BOUND_EXPLICIT_LE_PREFIX_RE = re.compile(r"<=|≤|最多|至多|上限|\b(?:at\s+most|max(?:imum)?)\b", re.I)
+_BOUND_EXPLICIT_GE_PREFIX_RE = re.compile(r">=|≥|至少|最少|下限|达到|\b(?:at\s+least|min(?:imum)?)\b", re.I)
+_BOUND_LE_SUFFIX_RE = re.compile(r"^(?:\s*)(?:以内|以下)")
+_BOUND_GE_SUFFIX_RE = re.compile(r"^(?:\s*)(?:以上)")
+_BOUND_GT_PREFIX_RE = re.compile(r"超过|高于|大于|多于|(?<![-=])>(?!=)|\b(?:exceed|over|above|more\s+than|greater\s+than)\b", re.I)
+_BOUND_LT_PREFIX_RE = re.compile(r"低于|小于|少于|<(?!=)|\b(?:under|below|less\s+than|fewer\s+than)\b", re.I)
+
+
+def _effective_polarity_and_canonical_frame(lit_frame: str, outer_text: str) -> tuple[bool, str]:
+    """Return `(effective_negation, canonical_root_frame)` combining syntactic negation parity
+    (with double-negation neutralization) AND inherent-negative lexical antonym verb flips:
+      - `启用/开启/使用/采用/用` (+1) <-> `禁用/关闭` (-1)  -> root `use`
+      - `显示/展示/呈现` (+1)        <-> `隐藏/屏蔽` (-1)  -> root `show`
+      - `保留` (+1)                  <-> `删除/省略` (-1)  -> root `keep`
+      - `包含/含有/带有` (+1)        <-> `过滤` (-1)       -> root `include`
+      - `允许` (+1)                  <-> standalone `禁止` (-1) -> root `allow`
+    """
+    syn_neg = _has_general_negation(outer_text)
+    has_antonym_neg = bool(_ANTONYM_NEG_VERB_RE.search(outer_text or ""))
+    eff_neg = (not syn_neg) if has_antonym_neg else syn_neg
+
+    s = (lit_frame or "").strip()
+    if not s:
+        return eff_neg, ""
+    s = _DOUBLE_NEG_RE.sub("", s)
+    # Collapse compound `禁用使用` -> `禁用` before stripping polarity modals.
+    s = s.replace("禁用使用", "禁用").replace("禁用采用", "禁用")
+    # Preserve standalone `禁止#lit#` as `allow#lit#` before stripping `禁止`.
+    s = re.sub(r"(?:严禁|禁止|切勿|避免)#lit#", "allow#lit#", s)
+    s = _POLARITY_MODAL_STRIP_RE.sub("", s)
+    # Canonicalize antonym & synonym verb roots while preserving positional slots (`开头`/`结尾`/...).
+    s = re.sub(r"启用|开启|禁用|关闭|使用|采用|用|\b(?:enable|disable|use|adopt)\b", "use", s)
+    s = re.sub(r"显示|展示|呈现|隐藏|屏蔽|\b(?:show|display|hide|block)\b", "show", s)
+    s = re.sub(r"保留|删除|省略|\b(?:keep|delete|remove|omit)\b", "keep", s)
+    s = re.sub(r"包含|含有|带有|过滤|\b(?:include|contain|filter)\b", "include", s)
+    s = re.sub(r"允许|\b(?:allow)\b", "allow", s)
+    s = s.replace("标记", "标注")
+    s = s.replace("写入", "写").replace("写上", "写")
+    s = s.replace("附一行", "附").replace("附加", "附").replace("附带", "附").replace("附上", "附")
+    s = s.replace("加一行", "加").replace("加入", "加").replace("添加", "加").replace("加上", "加")
+    s = s.replace("提到", "提及")
+    s = _WS_RUN_RE.sub(" ", s).strip()
+    return eff_neg, s
+
+
+def _is_direct_literal_prohibition(
+    lits: list[str],
+    lit_frame: str,
+    outer_text: str,
+    has_unquoted_operands: bool,
+) -> bool:
+    """Return True iff an atomic directive directly prohibits emitting/including/acting on `#lit#`
+    with ZERO bound comparators, ZERO singular assignment cues, ZERO double-negations, and ZERO
+    unquoted numeric/arrow operands."""
+    if not lits or has_unquoted_operands:
+        return False
+    if _DOUBLE_NEG_RE.search(outer_text):
+        return False
+    if _BOUND_COMPARATOR_RE.search(outer_text):
+        return False
+    if _SINGULAR_LITERAL_CUE_RE.search(outer_text):
+        return False
+    return bool(_DIRECT_LITERAL_PROHIB_RE.search(lit_frame))
+
+
+def _parse_numeric_bound(unw_text: str, binding: dict[str, Any]) -> tuple[str, Decimal | None]:
+    """Return `(op, normalized_value)` where `op` in `{'<=', '<', '>=', '>', '=='}` and
+    `normalized_value` is an exact `Decimal` scaled by `_UNIT_SCALE` when available (zero binary float error).
+
+    Parses negation + comparator structurally over full double-negation-stripped `unw_text[:s0]`
+    (no 14-char truncation) and checks explicit directional suffixes (`以内/以下` vs `以上`) before
+    neutral framing like `控制在`.
+    """
+    try:
+        raw_val = Decimal(binding["num"])
+    except (InvalidOperation, ValueError, TypeError):
+        return "==", None
+    unit = binding.get("unit") or ""
+    scale = _UNIT_SCALE.get(unit, Decimal("1"))
+    val = raw_val * scale
+
+    s0, s1 = binding["span"]
+    clean_pre = _DOUBLE_NEG_RE.sub(" ", unw_text[:s0])
+    suffix = unw_text[s1 : min(len(unw_text), s1 + 8)]
+
+    def _is_negated(seg: str) -> bool:
+        return bool(_BOUND_NEG_PREFIX_RE.search(_PURE_NON_NEG_IDIOM_RE.sub(" ", seg)))
+
+    if _BOUND_EXACT_RE.search(clean_pre):
+        return "==", val
+
+    gt_matches = list(_BOUND_GT_PREFIX_RE.finditer(clean_pre))
+    lt_matches = list(_BOUND_LT_PREFIX_RE.finditer(clean_pre))
+    if gt_matches or lt_matches:
+        last_gt = gt_matches[-1] if gt_matches else None
+        last_lt = lt_matches[-1] if lt_matches else None
+        if last_gt is not None and (last_lt is None or last_gt.end() >= last_lt.end()):
+            return ("<=" if _is_negated(clean_pre[: last_gt.start()]) else ">"), val
+        assert last_lt is not None
+        return (">=" if _is_negated(clean_pre[: last_lt.start()]) else "<"), val
+
+    if _BOUND_LE_SUFFIX_RE.match(suffix):
+        return (">" if _is_negated(clean_pre) else "<="), val
+    if _BOUND_GE_SUFFIX_RE.match(suffix):
+        return ("<" if _is_negated(clean_pre) else ">="), val
+    le_matches = list(_BOUND_EXPLICIT_LE_PREFIX_RE.finditer(clean_pre))
+    ge_matches = list(_BOUND_EXPLICIT_GE_PREFIX_RE.finditer(clean_pre))
+    if le_matches or ge_matches:
+        last_le = le_matches[-1] if le_matches else None
+        last_ge = ge_matches[-1] if ge_matches else None
+        if last_le is not None and (last_ge is None or last_le.end() >= last_ge.end()):
+            return (">" if _is_negated(clean_pre[: last_le.start()]) else "<="), val
+        assert last_ge is not None
+        return ("<" if _is_negated(clean_pre[: last_ge.start()]) else ">="), val
+    return "==", val
+
+
+def _bounds_1d_infeasible(op_a: str, val_a: Decimal, op_b: str, val_b: Decimal) -> bool:
+    """Return True iff the exact `Decimal` 1D interval intersection of `(op_a, val_a)` and `(op_b, val_b)` is EMPTY."""
+    neg_inf = Decimal("-Infinity")
+    pos_inf = Decimal("Infinity")
+
+    def _to_interval(op: str, v: Decimal) -> tuple[Decimal, bool, Decimal, bool]:
+        if op == "<=":
+            return (neg_inf, False, v, True)
+        if op == "<":
+            return (neg_inf, False, v, False)
+        if op == ">=":
+            return (v, True, pos_inf, False)
+        if op == ">":
+            return (v, False, pos_inf, False)
+        return (v, True, v, True)
+
+    lo1, lc1, hi1, hc1 = _to_interval(op_a, val_a)
+    lo2, lc2, hi2, hc2 = _to_interval(op_b, val_b)
+
+    if lo1 > lo2:
+        lo, lc = lo1, lc1
+    elif lo2 > lo1:
+        lo, lc = lo2, lc2
+    else:
+        lo, lc = lo1, (lc1 and lc2)
+
+    if hi1 < hi2:
+        hi, hc = hi1, hc1
+    elif hi2 < hi1:
+        hi, hc = hi2, hc2
+    else:
+        hi, hc = hi1, (hc1 and hc2)
+
+    if hi < lo:
+        return True
+    if hi == lo and not (lc and hc):
+        return True
+    return False
+
+
+def _expand_contrastive_atoms(atom: str) -> list[str]:
+    """Decompose unquoted contrastive `X 而非 Y` / `X 而不是 Y` / `X instead of Y` into
+    `[affirmative_head_X, negated_tail_Y]` so the affirmative singular head `X` keeps `eff_neg=False`
+    while the rejected alternative `Y` is still checked against positive demands for `Y`."""
+    parts = _split_compound_quote_aware(atom, _CONTRASTIVE_SPLIT_PATTERN)
+    if len(parts) < 2:
+        return [atom]
+    head = parts[0].strip()
+    out = [head] if head else []
+    # Extract trailing verb before first literal in head (e.g. `输出` in `以后每次只输出「通过」`)
+    _, _, outer_h = _extract_protected_literals_and_frame(head)
+    verb_m = re.search(r"(" + _ALL_LITERAL_ACTION_VERBS + r")\s*[:：]?\s*$", outer_h)
+    head_verb = verb_m.group(1) if verb_m else ""
+    for tail in parts[1:]:
+        t = tail.strip()
+        if not t:
+            continue
+        if _compute_quoted_intervals(t) and head_verb and not re.search(_ALL_LITERAL_ACTION_VERBS, _mask_quoted_intervals(t, _compute_quoted_intervals(t))):
+            out.append(f"禁止{head_verb}{t}")
+        else:
+            out.append(f"不要{t}")
+    return out or [atom]
+
+
+def _atomic_clauses_conflict(clause_a: str, clause_b: str) -> bool:
+    """Detect unresolved contradiction between two atomic classified effective directive conjuncts.
+
+    Structural rule-relationship-first ordering:
+      1. Effective opposite polarity (`eff_neg_a != eff_neg_b`, combining syntactic double-negation-aware
+         negation with lexical antonym verb polarity flips):
+         - 1a. Same protected literal + matching canonical polarity-stripped root frame -> immediate True
+               (covers ALL verbs including `包含/含有/使用/禁用/启用/关闭/显示/隐藏/保留/省略/删除/提及/...`).
+         - 1b. Core-unit subject overlap on unquoted/mixed directives.
+      2. Strictly scoped coexisting direct literal prohibitions (`禁止输出「5 mW」` + `「5 MW」`,
+         `禁用「5 mW」` + `「5 MW」`, `「5 mW」禁止输出` + `「5 MW」禁止输出`, `禁止带有「5 mW」` + `「5 MW」`)
+         -> return False before unwrapped checks (never triggered by bounds or double-negations).
+      3. Mutually exclusive outer-frame attributes (e.g. `中文` vs `英文`, both positive) on outer text ONLY.
+      4. Positive literal-only slot relationship (`not eff_neg_a and not eff_neg_b` with literal operands and
+         zero unquoted numeric/arrow constraints):
+           - Same canonical outer frame + singular cue + `lits_a != lits_b` -> return True;
+           - Distinct positional slots (`开头附「5 mW」` + `结尾附「5 MW」`) -> return False;
+           - Distinct non-positional outer frames with `any_singular` & overlapping target (`ov_o >= 0.5`)
+             and `lits_a != lits_b` (e.g. `每次回复只输出「通过」` vs `每次只输出「未通过」`,
+             `开头固定为「A」` vs `开头统一为「B」`) -> return True;
+           - Unrelated non-singular distinct slots -> return False.
+      5. Numeric / unit / unit-family & exact 1D bound-interval feasibility (`[lo, hi]`, closed/strict,
+         SI unit-family scales, `\u3000` whitespace, elided-subject conjunct support).
+      6. Directional arrow conflict (unquoted, mixed, & same-target unwrapped literals).
+    """
+    if not clause_a.strip() or not clause_b.strip():
+        return False
+
+    lits_full_a, lit_frame_a, outer_full_a = _extract_protected_literals_and_frame(clause_a)
+    lits_full_b, lit_frame_b, outer_full_b = _extract_protected_literals_and_frame(clause_b)
+    eff_neg_a, root_frame_a = _effective_polarity_and_canonical_frame(lit_frame_a, outer_full_a)
+    eff_neg_b, root_frame_b = _effective_polarity_and_canonical_frame(lit_frame_b, outer_full_b)
+
+    unw_a = _unwrap_protected_literal_delimiters(clause_a)
+    unw_b = _unwrap_protected_literal_delimiters(clause_b)
+    na = _numeric_unit_constraints(unw_a)
+    nb = _numeric_unit_constraints(unw_b)
+
+    def _is_pure_numeric_bound(unw: str, bindings: list[dict[str, Any]]) -> bool:
+        if not bindings or not _BOUND_COMPARATOR_RE.search(unw):
+            return False
+        if re.search(r"当|如果|若|\b(?:when|if|whenever)\b", unw, re.I):
+            return False
+        tail = unw[bindings[-1]["span"][1] :]
+        return (
+            not _conflict_core_units(tail)[1]
+            and not _has_general_negation(tail)
+            and not _ANTONYM_NEG_VERB_RE.search(tail)
+        )
+
+    both_pure_numeric_bounds = _is_pure_numeric_bound(unw_a, na) and _is_pure_numeric_bound(unw_b, nb)
+
+    # 1. Opposite-polarity conflict on the same target/subject or overlapping literal.
+    if eff_neg_a != eff_neg_b:
+        # Explicitly disjoint positional scopes (`回复开头禁止包含「A」` + `回复结尾必须附「A」`,
+        # `正文开头禁止包含「A」` + `正文结尾必须附「A」`, `第一行禁止附表` + `末行必须附表`) never conflict;
+        # ONLY `pos_rel == "disjoint"` may early-return False (`"same" | "overlap" | "unknown"` never skip!).
+        pos_rel = _position_relation(outer_full_a, outer_full_b)
+        if pos_rel == "disjoint":
+            return False
+        # 1a. Structural opposite-polarity same-literal check (NEVER skipped):
+        #     Same/overlapping positional scopes (`start/prefix`, `first_line/start`, `last_line/end`,
+        #     `body` vs `body+start`, global vs positioned) return True immediately!
+        if lits_full_a and lits_full_b and (set(lits_full_a) & set(lits_full_b)):
+            if root_frame_a and root_frame_b and root_frame_a == root_frame_b:
+                return True
+            if _PRESENCE_VERB_RE.search(root_frame_a) and _PRESENCE_VERB_RE.search(root_frame_b):
+                if pos_rel != "disjoint":
+                    return True
+        # 1b. Core-unit subject overlap (deferring pure paired numeric bounds to Step 5 1D feasibility).
+        ua, ca = _conflict_core_units(outer_full_a)
+        ub, cb = _conflict_core_units(outer_full_b)
+        if ca and cb and not both_pure_numeric_bounds:
+            skip_opp = False
+            if lits_full_a and lits_full_b and not (set(lits_full_a) & set(lits_full_b)):
+                skip_opp = True
+            elif bool(lits_full_a) != bool(lits_full_b):
+                lit_lits, lit_ca, other_outer, other_cb = (
+                    (lits_full_a, ca, outer_full_b, cb)
+                    if lits_full_a
+                    else (lits_full_b, cb, outer_full_a, ca)
+                )
+                if (
+                    not any(lit and lit in other_outer for lit in lit_lits)
+                    and not (lit_ca - _GENERIC_ACTION_CHARS)
+                    and bool(other_cb - _GENERIC_ACTION_CHARS)
+                ):
+                    skip_opp = True
+            if not skip_opp:
+                min_c = min(len(ca), len(cb))
+                char_ov = (len(ca & cb) / min_c) if min_c else 0.0
+                unit_ov = (len(ua & ub) / min(len(ua), len(ub))) if (ua and ub) else 0.0
+                if (min_c >= 2 and char_ov >= 0.6) or (ua and ub and unit_ov >= 0.5) or (
+                    lits_full_a and lits_full_b and (set(lits_full_a) & set(lits_full_b))
+                    and (char_ov >= 0.5 or unit_ov >= 0.5)
+                ):
+                    return True
+
+    oa_num = _numeric_unit_constraints(outer_full_a)
+    ob_num = _numeric_unit_constraints(outer_full_b)
+    oa_arr = _extract_arrow_pairs(outer_full_a)
+    ob_arr = _extract_arrow_pairs(outer_full_b)
+    has_unq_a = bool(oa_num or oa_arr[0] or oa_arr[1])
+    has_unq_b = bool(ob_num or ob_arr[0] or ob_arr[1])
+    both_literal_only = bool(lits_full_a and lits_full_b and not has_unq_a and not has_unq_b)
+
+    # 2. Strictly scoped coexisting direct literal prohibitions (`禁止输出「5 mW」` + `「5 MW」`, etc.).
+    if (
+        eff_neg_a == eff_neg_b
+        and _is_direct_literal_prohibition(lits_full_a, lit_frame_a, outer_full_a, has_unq_a)
+        and _is_direct_literal_prohibition(lits_full_b, lit_frame_b, outer_full_b, has_unq_b)
+    ):
+        return False
+
+    # 3. Mutually exclusive outer-frame attribute conflict (e.g. 中文短答 vs 英文长答) on the SAME target action
+    #    when BOTH clauses are positive (affirming Chinese + negating English agree rather than conflict).
+    if not eff_neg_a and not eff_neg_b:
+        same_output = bool(_OUTPUT_TARGET_RE.search(outer_full_a)) and bool(_OUTPUT_TARGET_RE.search(outer_full_b))
+        same_retrieval = bool(_RETRIEVAL_TARGET_RE.search(outer_full_a)) and bool(_RETRIEVAL_TARGET_RE.search(outer_full_b))
+        cross_action = (
+            (bool(_RETRIEVAL_TARGET_RE.search(outer_full_a)) and not bool(_OUTPUT_TARGET_RE.search(outer_full_a))
+             and bool(_OUTPUT_TARGET_RE.search(outer_full_b)) and not bool(_RETRIEVAL_TARGET_RE.search(outer_full_b)))
+            or
+            (bool(_OUTPUT_TARGET_RE.search(outer_full_a)) and not bool(_RETRIEVAL_TARGET_RE.search(outer_full_a))
+             and bool(_RETRIEVAL_TARGET_RE.search(outer_full_b)) and not bool(_OUTPUT_TARGET_RE.search(outer_full_b)))
+        )
+        if not cross_action and (same_output or same_retrieval):
+            low_a, low_b = outer_full_a.lower(), outer_full_b.lower()
+            for v1, v2 in _EXCLUSIVE_ATTR_PAIRS:
+                if (v1 in low_a and v2 in low_b and v2 not in low_a and v1 not in low_b) or (
+                    v2 in low_a and v1 in low_b and v1 not in low_a and v2 not in low_b
+                ):
+                    return True
+
+    # 4. Positive literal-only directives (excluding bound comparators, which always go to Step 5):
+    if (
+        not eff_neg_a
+        and not eff_neg_b
+        and both_literal_only
+        and not _BOUND_COMPARATOR_RE.search(outer_full_a)
+        and not _BOUND_COMPARATOR_RE.search(outer_full_b)
+    ):
+        if lit_frame_a == lit_frame_b:
+            if lits_full_a != lits_full_b and (
+                _SINGULAR_LITERAL_CUE_RE.search(outer_full_a) or _SINGULAR_LITERAL_CUE_RE.search(outer_full_b)
+            ):
+                return True
+        else:
+            pos_rel = _position_relation(outer_full_a, outer_full_b)
+            if pos_rel == "disjoint":
+                return False
+            any_singular = bool(_SINGULAR_LITERAL_CUE_RE.search(outer_full_a)) or bool(
+                _SINGULAR_LITERAL_CUE_RE.search(outer_full_b)
+            )
+            both_positioned = bool(_canonical_positions(outer_full_a)) and bool(_canonical_positions(outer_full_b))
+            _, ca_o = _conflict_core_units(outer_full_a)
+            _, cb_o = _conflict_core_units(outer_full_b)
+            min_o = min(len(ca_o), len(cb_o)) if (ca_o and cb_o) else 0
+            ov_o = (len(ca_o & cb_o) / min_o) if min_o else 0.0
+            if lits_full_a != lits_full_b and any_singular and (
+                (both_positioned and pos_rel != "disjoint")
+                or ov_o >= 0.5
+                or (root_frame_a and root_frame_a == root_frame_b)
+            ):
+                return True
+            if not (ov_o >= 0.65):
+                return False
+
+    # 5. Numeric / case-sensitive unit / unit-family & 1D bound-interval feasibility check.
+    if na and nb:
+        def _canonical_quantity_sig(b: dict[str, Any]) -> tuple[str, Decimal | str]:
+            unit = b.get("unit") or ""
+            c_unit = _UNIT_CANONICAL.get(unit, unit)
+            fam = b.get("family")
+            try:
+                dec = Decimal(b["num"])
+            except (InvalidOperation, ValueError, TypeError):
+                return (c_unit, str(b.get("num", "")))
+            if fam and unit in _UNIT_SCALE:
+                return (f"family:{fam}", dec * _UNIT_SCALE[unit])
+            return (c_unit, dec)
+
+        sig_a = [_canonical_quantity_sig(b) for b in na]
+        sig_b = [_canonical_quantity_sig(b) for b in nb]
+        frame_a = _quantity_family_frame(unw_a, na)
+        frame_b = _quantity_family_frame(unw_b, nb)
+        if frame_a == frame_b and sig_a != sig_b:
+            return True
+        _, ca_all = _conflict_core_units(unw_a)
+        _, cb_all = _conflict_core_units(unw_b)
+        min_c = min(len(ca_all), len(cb_all)) if (ca_all and cb_all) else 0
+        ov_all = (len(ca_all & cb_all) / min_c) if min_c else 0.0
+        # Allow elided-subject conjuncts (`not ca_all` or `not cb_all` after stripping comparators)
+        # when both bindings share the same unit or unit family.
+        target_compatible = (ov_all >= 0.5) or (not ca_all) or (not cb_all)
+        for ba in na:
+            for bb in nb:
+                canon_a = _UNIT_CANONICAL.get(ba["unit"], ba["unit"])
+                canon_b = _UNIT_CANONICAL.get(bb["unit"], bb["unit"])
+                same_unit = bool(canon_a) and canon_a == canon_b
+                same_family = bool(ba["family"]) and ba["family"] == bb["family"]
+                if not ((same_unit or same_family) and target_compatible):
+                    continue
+                diff_quant = _canonical_quantity_sig(ba) != _canonical_quantity_sig(bb)
+                op_a, val_a = _parse_numeric_bound(unw_a, ba)
+                op_b, val_b = _parse_numeric_bound(unw_b, bb)
+                linearly_comparable = same_unit or (
+                    same_family and ba["unit"] in _UNIT_SCALE and bb["unit"] in _UNIT_SCALE
+                )
+                if linearly_comparable and val_a is not None and val_b is not None:
+                    if _bounds_1d_infeasible(op_a, val_a, op_b, val_b):
+                        return True
+                    # Opposite-direction bounds with non-empty intersection (e.g. >= 5 mW AND <= 5 MW,
+                    # >= 500 字 AND <= 2500 字) form a valid feasible range and coexist cleanly.
+                    opp_dir = (
+                        (op_a in (">=", ">") and op_b in ("<=", "<"))
+                        or (op_a in ("<=", "<") and op_b in (">=", ">"))
+                    )
+                    if opp_dir:
+                        continue
+                    if diff_quant:
+                        return True
+                else:
+                    opp_dir = (
+                        (op_a in (">=", ">") and op_b in ("<=", "<"))
+                        or (op_a in ("<=", "<") and op_b in (">=", ">"))
+                    )
+                    if ba["family"] == "currency" and bb["family"] == "currency" and canon_a != canon_b and opp_dir:
+                        continue
+                    if diff_quant:
+                        return True
+
+    # 6. Directional arrow conflict (unquoted, mixed, & same-target unwrapped literals).
+    ascii_a, cjk_a = _extract_arrow_pairs(unw_a)
+    ascii_b, cjk_b = _extract_arrow_pairs(unw_b)
+    for x1, y1 in ascii_a:
+        for x2, y2 in ascii_b:
+            if x1 == y2 and y1 == x2 and x1 != y1:
+                return True
+            if x1 == x2 and y1 != y2:
+                return True
+    for x1, y1 in cjk_a:
+        for x2, y2 in cjk_b:
+            if y1 != y2 and x1.endswith(y2) and x2.endswith(y1):
+                return True
+            if x1 == x2 and y1 != y2:
+                return True
+    return False
+
+
+def _clauses_conflict(clause_a: str, clause_b: str) -> bool:
+    """Detect unresolved contradiction across atomic conjunct pairs (scoping negation & contrastive `而非`)."""
+    if not clause_a.strip() or not clause_b.strip():
+        return False
+    raw_a = _split_compound_quote_aware(clause_a, _CONJUNCT_SPLIT_PATTERN) or [clause_a.strip()]
+    raw_b = _split_compound_quote_aware(clause_b, _CONJUNCT_SPLIT_PATTERN) or [clause_b.strip()]
+    atoms_a: list[str] = []
+    for a in raw_a:
+        atoms_a.extend(_expand_contrastive_atoms(a))
+    atoms_b: list[str] = []
+    for b in raw_b:
+        atoms_b.extend(_expand_contrastive_atoms(b))
+    for aa in atoms_a:
+        for ab in atoms_b:
+            if _atomic_clauses_conflict(aa, ab):
+                return True
+    return False
+
+
+def _has_unresolved_message_conflict(
+    matched_directive: dict[str, Any],
+    all_directives: list[dict[str, Any]],
+    unquoted_full: str,
+    effective_full: str,
+) -> bool:
+    """Check whether `matched_directive` conflicts internally OR with ANY other classified effective clause/sentence."""
+    if _DIRECTIVE_CORRECTION_RE.search(unquoted_full):
+        return True
+    cand_eff = matched_directive["effective"]
+    cand_span = matched_directive["span"]
+    cand_sent_span = matched_directive["sent_span"]
+
+    # 1. Internal contradiction within a compound OR single contrastive (`X 而非 X`) directive.
+    inner_parts = _split_compound_quote_aware(cand_eff, _CONJUNCT_SPLIT_PATTERN)
+    for part in inner_parts:
+        c_atoms = _expand_contrastive_atoms(part)
+        for ci in range(len(c_atoms)):
+            for cj in range(ci + 1, len(c_atoms)):
+                if _atomic_clauses_conflict(c_atoms[ci], c_atoms[cj]):
+                    return True
+    for i in range(len(inner_parts)):
+        for j in range(i + 1, len(inner_parts)):
+            if _clauses_conflict(inner_parts[i], inner_parts[j]):
+                return True
+
+    # 2. Compare against all disjoint extracted directive clauses (both cross-sentence AND same-sentence comma).
+    cs0, cs1 = cand_span
+    for other in all_directives:
+        os0, os1 = other["span"]
+        if os1 > cs0 and cs1 > os0:
+            continue
+        if _clauses_conflict(cand_eff, other["effective"]):
+            return True
+
+    # 3. Compare against ALL disjoint effective sentences/clauses across the ENTIRE message
+    #    (using `unquoted_full` boundaries so quotes never split sentences, and `effective_full` content
+    #    so external attributed quotes stay masked while protected literal operands remain visible).
+    for s, e in _iter_delimited_spans(unquoted_full, _USER_SENTENCE_DELIM_RE):
+        u_sent = unquoted_full[s:e].strip()
+        e_sent = effective_full[s:e].strip()
+        if not u_sent or not e_sent or "？" in u_sent or "?" in u_sent or _META_QUESTION_RE.search(u_sent):
+            continue
+        if _TURN_SCOPE_RE.search(u_sent) and not _PERSISTENT_SCOPE_RE.search(u_sent):
+            continue
+        if (s, e) != cand_sent_span and _clauses_conflict(cand_eff, e_sent):
+            return True
+        for cl_s, cl_e in _iter_delimited_spans(unquoted_full[s:e], _USER_CLAUSE_DELIM_RE):
+            gs, ge = s + cl_s, s + cl_e
+            if ge > cs0 and cs1 > gs:
+                continue
+            u_cl = unquoted_full[gs:ge].strip()
+            e_cl = effective_full[gs:ge].strip()
+            if not u_cl or not e_cl or (_TURN_SCOPE_RE.search(u_cl) and not _PERSISTENT_SCOPE_RE.search(u_cl)):
+                continue
+            if _clauses_conflict(cand_eff, e_cl):
+                return True
+    return False
+
+
+def _spurious_replace_additive_grounding(
+    clause: str,
+    user_request: str,
+    unquoted_full: str,
+) -> tuple[bool, str]:
+    """Strict exact-clause grounding for a model-spurious `REPLACE:` prefix in a zero-replace/zero-revoke turn.
+
+    Enforces exact full-clause equality against the user's classified effective directive clauses
+    (preserving protected inline literals verbatim while masking external attributed quotes and
+    failing closed on ambiguous quotes), plus unified effective-text whole-message conflict detection.
+    """
+    norm_prop = _normalize_additive_clause_exact(clause)
+    if not norm_prop:
+        return False, "clause_has_no_content_units"
+    unquoted_clause = _mask_quoted_intervals(clause, _compute_quoted_intervals(clause))
+    if _TURN_SCOPE_RE.search(unquoted_clause):
+        return False, "turn_scoped_clause_not_promoted"
+    if _REPLACE_DEFERRED_RE.search(unquoted_full):
+        return False, "deferred_or_undecided_clause_not_promoted"
+
+    quoted_intervals = _compute_quoted_intervals(user_request or "")
+    effective_full, ext_spans, ambig_spans = _classify_quoted_spans_for_additive(user_request or "", quoted_intervals)
+    directives = _extract_scoped_directive_clauses(
+        user_request or "", unquoted_full, effective_full, ext_spans, ambig_spans
+    )
+    if not directives:
+        return False, "no_unquoted_persistent_directive_in_user_request"
+
+    matched = [d for d in directives if norm_prop in d["variants"]]
+    if not matched:
+        return False, "spurious_replace_clause_not_exact_match"
+
+    for mdir in matched:
+        if _has_unresolved_message_conflict(mdir, directives, unquoted_full, effective_full):
+            return False, "conflicting_directive_in_user_request"
+    return True, "exact_unquoted_directive_match"
+
 def _chronological_clauses(prior: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Order clauses oldest-turn-first while preserving intra-turn `[C1, C2, ...]` document order."""
     groups: list[list[dict[str, Any]]] = []
@@ -802,6 +2272,64 @@ def resolve_session_constraints(
         if not texts:
             decision.update(action="ignored", reason="replace_not_grounded_in_user_request")
             return prior, decision
+        # Treat a model-spurious `REPLACE:` prefix as a non-destructive additive candidate under strict
+        # grounding whenever `user_request` has ZERO grounded unquoted rule-mutation cues (ignoring quoted
+        # literal content / external log text and non-rule-targeting verbs like `禁止删除「A」`).
+        has_grounded_revoke_cue = any(
+            _CONSTRAINT_TARGET_RE.search(_LEADING_DIRECTIVE_HEADER_RE.sub("", unquoted_full[s0:s1]).strip())
+            for _raw_s, s0, s1 in _grounded_action_sentence_spans(raw_req, _REVOKE_ACTION_RE)
+        )
+        has_replace_or_revoke_cue = bool(
+            _REPLACE_ASSIGN_OP_RE.search(unquoted_full)
+            or _grounded_action_sentence_spans(raw_req, _REPLACE_ACTION_RE)
+            or has_grounded_revoke_cue
+        )
+        if not has_replace_or_revoke_cue:
+            if horizon != "open":
+                decision.update(action="ignored", reason="non_open_horizon_not_promoted")
+                return prior, decision
+            additive_texts = _split_constraint_clauses_quote_aware(sc.split(":", 1)[1])
+            existing = {c["text"] for c in prior}
+            keep: list[str] = []
+            for t in additive_texts:
+                if t in existing:
+                    continue
+                ok, why = _spurious_replace_additive_grounding(t, raw_req, unquoted_full)
+                if ok:
+                    keep.append(t)
+                else:
+                    decision["rejected"].append({"text": t, "reason": why})
+            added = _new(keep)
+            if added:
+                decision.update(
+                    action="append",
+                    reason="spurious_replace_prefix_treated_as_append",
+                    added_ids=[c["constraint_id"] for c in added],
+                )
+                return added + prior, decision
+            if decision["rejected"]:
+                # Preserve exact 1:1 old-A7 reason code when raw text carried quoted/ungrounded replace/revoke
+                # cues and zero unquoted persistent directive existed in user_request.
+                raw_had_mutation_word = bool(
+                    _REPLACE_ACTION_RE.search(raw_req)
+                    or _REPLACE_ASSIGN_OP_RE.search(raw_req)
+                    or _REVOKE_ACTION_RE.search(raw_req)
+                    or _RULE_MUTATION_NEGATION_RE.search(raw_req)
+                )
+                if (
+                    raw_had_mutation_word
+                    and all(r["reason"] == "no_unquoted_persistent_directive_in_user_request" for r in decision["rejected"])
+                ):
+                    decision["rejected"] = []
+                else:
+                    decision.update(
+                        action="ignored",
+                        reason=decision["rejected"][0]["reason"],
+                    )
+                    return prior, decision
+            else:
+                decision.update(action="inherit", reason="spurious_replace_prefix_already_present")
+                return prior, decision
         if len(list(_REPLACE_ASSIGN_OP_RE.finditer(unquoted_full))) >= 2:
             decision.update(action="ignored", reason="replace_body_not_grounded_in_user_request")
             return prior, decision

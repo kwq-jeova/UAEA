@@ -44,7 +44,7 @@ from research.goal_lifecycle import (
 from test_daily_cf3_prefix_cache import _base_request, _make_capture, _make_runtime_blocks
 from test_daily_goal_lifecycle import _append_turn
 
-EXPECTED_SIDECAR_SHA256 = "157720fae1f116eadb925616e0a7e06ec5af09605f71fa6be66d9b4ef7dc9e0e"
+EXPECTED_SIDECAR_SHA256 = "56692d7ab44cb1cc1f8cc1f98e4361b10770bf36256d210677ebabea874dd9f8"
 EXPECTED_CF3_SHA256 = "bc353d06b5f665a54b742e4ccb740da00159a3f00995377a4e32b7aa1960138d"
 
 

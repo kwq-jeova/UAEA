@@ -4656,6 +4656,901 @@ class AuditGuardrail1To4GateG1Tests(unittest.TestCase):
         self.assertFalse(sidecar._replacement_clause_grounded("英文解释", "第二条改为英文解释吗。", target_ordinal=2))
         self.assertTrue(sidecar._replacement_clause_grounded("保留来源", "第二条改为保留来源。", target_ordinal=2))
 
+    def test_spurious_replace_prefix_additive_fallback_and_adversarial_guards(self):
+        """Option A (M5 pre-launch): model-spurious `REPLACE:` prefix in zero-replace/zero-revoke turns.
+
+        Verified end-to-end via formal `run_post_turn_sidecar_for_journal(verify_sources=True)`
+        -> Journal close/reopen -> `guarded_view` / `export_cross_session_bundle`:
+          (a) `prior == []` + `长期规则：...` + model `REPLACE: <grounded>` -> appended cleanly;
+          (b) `prior == [C1, C2]` + `仅限本会话：...` + model `REPLACE: <grounded>` -> `C1, C2` preserved
+              untouched AND `C_local` appended -> `export_cross_session_bundle` tags `C1, C2`
+              `cross_session_eligible` and `C_local` `session_only` (even when model strips `仅限本会话：`);
+          (c) `prior == [C1]` + pure additive turn + model `REPLACE: <ungrounded hallucination>` ->
+              rejected, `C1` preserved;
+          (d) `prior == [C1]` + negated (`不要使用英文长答`, `英文长答不要用`, positive->negative flip),
+              quoted (`日志原文是“第二条改为英文长答。”` AND quote-only `日志原文是“以后所有回复统一用英文长答。”`),
+              deferred (`以后回复用中文短答还是英文长答，稍后决定。` AND cross-sentence `稍后决定`),
+              revoked (`取消第二条。`), and non-open horizon (`turn(t)`) -> ALL rejected, `C1` preserved!
+        """
+        from research.goal_continuity import export_cross_session_bundle, import_cross_session_bundle
+        from research.goal_lifecycle import GuardedProjectionPolicy
+
+        # --- (a) & (b): Multi-turn establish + spurious REPLACE append + shelve -> export_cross_session_bundle ---
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            prof_a = root / "prof_a"
+            tid_a = "thr-spurious-replace-a"
+            np_a = root / "app-server-events.jsonl"
+            with ContinuityJournal(prof_a, create=True) as store:
+                u1 = (
+                    "我想系统研究美国长端国债期限溢价回升与全球主权债配置，初期涵盖美债供需、日本套息与商业地产抵押债。\n\n"
+                    "长期规则：以后所有分析优先检索英文一手资料；回答直接给结论、控制在2500字以内、最多5个标题且最多1张表。"
+                )
+                in1, o1 = _make_verified_journal_input(np_a, tid_a, "t1", "in1", u1)
+                r1 = sidecar.run_post_turn_sidecar_for_journal(
+                    store=store, thread_id=tid_a, turn_id="t1", user_request=u1, assistant_final_text="ok",
+                    out_dir=root / "out1", base_url="http://127.0.0.1:1", model="mock",
+                    client=lambda _q: {"id": "sr-1", "status": "completed", "output_text": json.dumps({
+                        "operation": "establish", "candidate_id": None, "parent_id": None, "horizon": "open",
+                        "summary": "研究美国长端国债期限溢价与全球主权债配置",
+                        "verbatim_quote": "我想系统研究美国长端国债期限溢价回升与全球主权债配置",
+                        "shelved_topic": None,
+                        "standing_constraint": "REPLACE: 以后所有分析优先检索英文一手资料；回答直接给结论、控制在2500字以内、最多5个标题且最多1张表。",
+                    }, ensure_ascii=False)},
+                    input_record=in1, input_origin=o1, verify_sources=True, native_fallback=np_a,
+                )
+                self.assertEqual(r1["journal"]["constraint_decision"]["action"], "append")
+                self.assertEqual(r1["journal"]["constraint_decision"]["reason"], "spurious_replace_prefix_treated_as_append")
+                self.assertEqual(len(r1["journal"]["constraint_decision"]["added_ids"]), 2)
+                cid1 = r1["journal"]["candidate_id"]
+
+                # Turn 2: `仅限本会话：` with model stripping prefix and hallucinating `REPLACE:` -> MUST preserve T1 clauses!
+                u2 = "仅限本会话：每次回复末尾固定附一行「【本地草稿校验】」并标注一条待核查项。\n\n继续对比财政部发债久期结构。"
+                in2, o2 = _make_verified_journal_input(np_a, tid_a, "t2", "in2", u2)
+                r2 = sidecar.run_post_turn_sidecar_for_journal(
+                    store=store, thread_id=tid_a, turn_id="t2", user_request=u2, assistant_final_text="ok",
+                    out_dir=root / "out2", base_url="http://127.0.0.1:1", model="mock",
+                    client=lambda _q: {"id": "sr-2", "status": "completed", "output_text": json.dumps({
+                        "operation": "refine", "candidate_id": cid1, "parent_id": None, "horizon": "open",
+                        "summary": "研究美国长端国债期限溢价与财政部发债久期结构",
+                        "verbatim_quote": "仅限本会话：每次回复末尾固定附一行「【本地草稿校验】」并标注一条待核查项。",
+                        "shelved_topic": None,
+                        "standing_constraint": "REPLACE: 每次回复末尾固定附一行「【本地草稿校验】」并标注一条待核查项。",
+                    }, ensure_ascii=False)},
+                    input_record=in2, input_origin=o2, verify_sources=True, native_fallback=np_a,
+                )
+                self.assertEqual(r2["journal"]["constraint_decision"]["action"], "append")
+                self.assertEqual(r2["journal"]["constraint_decision"]["reason"], "spurious_replace_prefix_treated_as_append")
+                self.assertEqual(r2["journal"]["constraint_decision"]["removed_ids"], [])
+                cid2 = r2["journal"]["candidate_id"]
+
+                # Turn 3: Shelve `商业地产抵押债` cleanly + spurious `NONE` ignored -> inherits all 3 clauses
+                u3 = "暂缓搁置商业地产抵押债。\n\n继续聚焦欧美主权债与日元套息传导。"
+                in3, o3 = _make_verified_journal_input(np_a, tid_a, "t3", "in3", u3)
+                r3 = sidecar.run_post_turn_sidecar_for_journal(
+                    store=store, thread_id=tid_a, turn_id="t3", user_request=u3, assistant_final_text="ok",
+                    out_dir=root / "out3", base_url="http://127.0.0.1:1", model="mock",
+                    client=lambda _q: {"id": "sr-3", "status": "completed", "output_text": json.dumps({
+                        "operation": "refine", "candidate_id": cid2, "parent_id": None, "horizon": "open",
+                        "summary": "聚焦欧美主权债与日元套息传导",
+                        "verbatim_quote": "暂缓搁置商业地产抵押债。",
+                        "shelved_topic": "商业地产抵押债",
+                        "standing_constraint": "NONE",
+                    }, ensure_ascii=False)},
+                    input_record=in3, input_origin=o3, verify_sources=True, native_fallback=np_a,
+                )
+                self.assertEqual(r3["journal"]["constraint_decision"]["action"], "ignored")
+                cid3 = r3["journal"]["candidate_id"]
+
+            # Close & reopen Journal -> verify guarded_view + formal export_cross_session_bundle + import into B_ON
+            bundle_p = root / "bundle.json"
+            with ContinuityJournal(prof_a, create=False) as store:
+                st = sidecar.extract_journal_goal_state(store, tid_a, verify_sources=True, native_fallback=np_a)
+                texts = [c["text"] for c in st["session_standing_constraints"]]
+                self.assertIn("以后所有分析优先检索英文一手资料", texts)
+                self.assertIn("回答直接给结论、控制在2500字以内、最多5个标题且最多1张表", texts)
+                self.assertIn("每次回复末尾固定附一行「【本地草稿校验】」并标注一条待核查项", texts)
+                manifest = export_cross_session_bundle(store, tid_a, bundle_p, native_fallback=np_a)
+
+            summary = manifest["item_scope_summary"]
+            self.assertEqual(summary[cid3]["transferable_scope"], "cross_session_eligible")
+            self.assertEqual(summary[f"{cid3}:shelved"]["transferable_scope"], "cross_session_eligible")
+            cross_sc = [k for k, v in summary.items()
+                        if v["item_class"] == "standing_constraint_clause" and v["transferable_scope"] == "cross_session_eligible"]
+            local_sc = [k for k, v in summary.items()
+                        if v["item_class"] == "standing_constraint_clause" and v["transferable_scope"] == "session_only"]
+            self.assertEqual(len(cross_sc), 2)
+            self.assertEqual(len(local_sc), 1)
+            self.assertEqual(summary[local_sc[0]]["scope_reason"], "current_session_only_marker")
+
+            # Verify Session B_ON projection via guarded_view stays <= 1600 B with ALL 3 classes & 0 session_only leak
+            prof_b = root / "prof_b"
+            tid_b = "thr-spurious-replace-b"
+            with ContinuityJournal(prof_b, create=True) as store_b:
+                import_cross_session_bundle(store_b, bundle_p, target_thread_id=tid_b)
+            with ContinuityJournal(prof_b, create=False) as store_b:
+                _, ev_b = store_b.guarded_view(tid_b, policy=GuardedProjectionPolicy(mode="guarded_projection"))
+                payload = sidecar.build_goal_projection_from_journal(
+                    store_b,
+                    tid_b,
+                    allowed_active_candidate_ids={h["candidate_id"] for h in ev_b["projected_heads"]},
+                    allowed_shelved_candidate_ids={h["candidate_id"] for h in ev_b["projected_shelved_heads"]},
+                    allowed_constraint_ids=set(ev_b["projected_session_constraint_ids"]),
+                    verify_sources=True,
+                )
+                self.assertIsNotNone(payload)
+                block = sidecar.render_goal_projection_envelope(payload)
+                self.assertLessEqual(sidecar._envelope_wire_bytes(block), 1600)
+                self.assertEqual(len(payload["active_heads"]), 1)
+                self.assertEqual(len(payload["shelved_heads"]), 1)
+                self.assertEqual(len(payload["session_standing_constraints"]), 2)
+                self.assertNotIn("本地草稿校验", block)
+                self.assertIn("优先检索英文一手资料", block)
+                self.assertIn("商业地产抵押债", block)
+
+        # --- (c) & (d): Adversarial rejection matrix (all MUST reject and preserve prior C1 untouched) ---
+        adversarial_cases = [
+            ("ungrounded_hallucination", "继续沿当前主线深入分析美债收益率结构。", "REPLACE: 每次回复必须用英文长答", "open"),
+            ("negated_leading", "以后回复用中文短答，不要使用英文长答。", "REPLACE: 英文长答", "open"),
+            ("negated_trailing", "以后回复英文长答不要用。", "REPLACE: 英文长答", "open"),
+            ("negated_contrast", "以后回复统一用中文短答而非英文长答。", "REPLACE: 英文长答", "open"),
+            ("polarity_flip_pos_to_neg", "长期规则：以后所有回复必须优先使用英文一手资料。", "REPLACE: 不要使用英文一手资料", "open"),
+            ("quoted_with_replace_verb", "日志原文是“第二条改为英文长答。”", "REPLACE: 英文长答", "open"),
+            ("quoted_only_additive", "日志原文是“以后所有回复统一用英文长答。”", "REPLACE: 以后所有回复统一用英文长答", "open"),
+            ("deferred_same_sentence", "以后回复是用中文短答还是英文长答，具体选哪个稍后决定。", "REPLACE: 英文长答", "open"),
+            ("deferred_cross_sentence", "长期规则：以后回复用中文短答或英文长答。具体选哪个稍后决定。", "REPLACE: 英文长答", "open"),
+            ("revoked_with_spurious_replace", "取消第二条规则。", "REPLACE: 英文长答", "open"),
+            ("question_interrogative", "以后所有回复都用英文长答吗。", "REPLACE: 英文长答", "open"),
+            ("meta_explanation", "请解释一下什么叫英文长答，以后注意区分。", "REPLACE: 英文长答", "open"),
+            ("rule_mutation_negated", "不要改既有规则，保持现状。", "REPLACE: 保持现状", "open"),
+            ("non_open_horizon", "长期规则：以后回复附原始出处。", "REPLACE: 以后回复附原始出处", "turn(t)"),
+        ]
+        for label, user_t2, bad_sc, hz_t2 in adversarial_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                prof = root / "prof_adv"
+                tid = f"thr-adv-{label}"
+                np_path = root / "app-server-events.jsonl"
+                with ContinuityJournal(prof, create=True) as store:
+                    u1 = "长期研究宏观数据，以后必须核对日期。"
+                    in1, o1 = _make_verified_journal_input(np_path, tid, "t1", "in1", u1)
+                    r1 = sidecar.run_post_turn_sidecar_for_journal(
+                        store=store, thread_id=tid, turn_id="t1", user_request=u1, assistant_final_text="ok",
+                        out_dir=root / "out1", base_url="http://127.0.0.1:1", model="mock",
+                        client=lambda _q: {"id": "adv-1", "status": "completed", "output_text": json.dumps({
+                            "operation": "establish", "candidate_id": None, "parent_id": None, "horizon": "open",
+                            "summary": "长期研究宏观数据", "verbatim_quote": "长期研究宏观数据",
+                            "shelved_topic": None, "standing_constraint": "以后必须核对日期",
+                        }, ensure_ascii=False)},
+                        input_record=in1, input_origin=o1, verify_sources=True, native_fallback=np_path,
+                    )
+                    cid1 = r1["journal"]["candidate_id"]
+                    op2 = "branch" if hz_t2 == "turn(t)" else "refine"
+                    in2, o2 = _make_verified_journal_input(np_path, tid, "t2", "in2", user_t2)
+                    r2 = sidecar.run_post_turn_sidecar_for_journal(
+                        store=store, thread_id=tid, turn_id="t2", user_request=user_t2, assistant_final_text="ok",
+                        out_dir=root / "out2", base_url="http://127.0.0.1:1", model="mock",
+                        client=lambda _q, op=op2, hz=hz_t2, sc=bad_sc, q=user_t2[:12]: {
+                            "id": "adv-2", "status": "completed", "output_text": json.dumps({
+                                "operation": op, "candidate_id": None if op == "branch" else cid1,
+                                "parent_id": cid1 if op == "branch" else None, "horizon": hz,
+                                "summary": "长期研究宏观数据", "verbatim_quote": q,
+                                "shelved_topic": None, "standing_constraint": sc,
+                            }, ensure_ascii=False)
+                        },
+                        input_record=in2, input_origin=o2, verify_sources=True, native_fallback=np_path,
+                    )
+                    self.assertEqual(r2["journal"]["constraint_decision"]["action"], "ignored", f"case={label} dec={r2['journal']['constraint_decision']}")
+                    self.assertEqual(r2["journal"]["constraint_decision"]["added_ids"], [])
+                    self.assertEqual(r2["journal"]["constraint_decision"]["removed_ids"], [])
+                with ContinuityJournal(prof, create=False) as store:
+                    st = sidecar.extract_journal_goal_state(store, tid, verify_sources=True, native_fallback=np_path)
+                    self.assertEqual([c["text"] for c in st["session_standing_constraints"]], ["以后必须核对日期"], f"case={label}")
+
+    def test_audit_spurious_replace_end_to_end_a_to_b_counterexamples(self):
+        """External Audit (#887): exact full-clause grounding + whole-message conflict detection
+        verified end-to-end via Session A `run_post_turn_sidecar_for_journal(verify_sources=True)`
+        -> close/reopen A -> `export_cross_session_bundle` -> import fresh Session B -> reopen B.
+
+        ALL 4 Audit counterexamples + extended adversarial variants MUST be rejected, leaving ONLY
+        `["以后必须核对日期"]` in reopened Session B's `session_standing_constraints`:
+          1. Dropped negation (`不披露` -> `披露`);
+          2. Altered numbers (`2500/5/1` -> `5000/8/3`);
+          3. Quoted log leak (`日志原文是“以后标注来源并附内部报价。”` -> `以后标注来源并附内部报价`);
+          4. Unresolved same-message contradiction (`附一张表` vs `不要附表`, plus `2500字` vs `5000字`,
+             `中文短答` vs `英文长答`, `5 mW` vs `5 MW`, altered inline literal `「【其他校验】」`).
+        And positive exact counterparts MUST be accepted into reopened Session B.
+        """
+        from research.goal_continuity import export_cross_session_bundle, import_cross_session_bundle
+        from research.goal_lifecycle import GuardedProjectionPolicy
+
+        def _run_a_to_b(label: str, user_t2: str, model_sc: str) -> tuple[dict, list[str], dict]:
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                prof_a = root / f"prof_a_{label}"
+                tid_a = f"thr-a-{label}"
+                np_a = root / "app-server-events.jsonl"
+                with ContinuityJournal(prof_a, create=True) as store_a:
+                    u1 = "长期研究宏观流动性框架，长期规则：以后必须核对日期。"
+                    in1, o1 = _make_verified_journal_input(np_a, tid_a, "t1", "in1", u1)
+                    r1 = sidecar.run_post_turn_sidecar_for_journal(
+                        store=store_a, thread_id=tid_a, turn_id="t1", user_request=u1, assistant_final_text="ok",
+                        out_dir=root / "out1", base_url="http://127.0.0.1:1", model="mock",
+                        client=lambda _q: {"id": "ab-1", "status": "completed", "output_text": json.dumps({
+                            "operation": "establish", "candidate_id": None, "parent_id": None, "horizon": "open",
+                            "summary": "研究宏观流动性框架", "verbatim_quote": "长期研究宏观流动性框架",
+                            "shelved_topic": None, "standing_constraint": "以后必须核对日期",
+                        }, ensure_ascii=False)},
+                        input_record=in1, input_origin=o1, verify_sources=True, native_fallback=np_a,
+                    )
+                    cid1 = r1["journal"]["candidate_id"]
+                    in2, o2 = _make_verified_journal_input(np_a, tid_a, "t2", "in2", user_t2)
+                    r2 = sidecar.run_post_turn_sidecar_for_journal(
+                        store=store_a, thread_id=tid_a, turn_id="t2", user_request=user_t2, assistant_final_text="ok",
+                        out_dir=root / "out2", base_url="http://127.0.0.1:1", model="mock",
+                        client=lambda _q: {"id": "ab-2", "status": "completed", "output_text": json.dumps({
+                            "operation": "refine", "candidate_id": cid1, "parent_id": None, "horizon": "open",
+                            "summary": "研究宏观流动性框架", "verbatim_quote": user_t2[:12],
+                            "shelved_topic": None, "standing_constraint": model_sc,
+                        }, ensure_ascii=False)},
+                        input_record=in2, input_origin=o2, verify_sources=True, native_fallback=np_a,
+                    )
+                    dec = r2["journal"]["constraint_decision"]
+
+                # Close & reopen A -> formal export_cross_session_bundle -> import fresh B -> close & reopen B
+                bundle_p = root / "bundle.json"
+                with ContinuityJournal(prof_a, create=False) as store_a:
+                    manifest = export_cross_session_bundle(store_a, tid_a, bundle_p, native_fallback=np_a)
+
+                prof_b = root / f"prof_b_{label}"
+                tid_b = f"thr-b-{label}"
+                with ContinuityJournal(prof_b, create=True) as store_b:
+                    import_cross_session_bundle(store_b, bundle_p, target_thread_id=tid_b)
+
+                with ContinuityJournal(prof_b, create=False) as store_b:
+                    _, ev_b = store_b.guarded_view(tid_b, policy=GuardedProjectionPolicy(mode="guarded_projection"))
+                    payload = sidecar.build_goal_projection_from_journal(
+                        store_b,
+                        tid_b,
+                        allowed_active_candidate_ids={h["candidate_id"] for h in ev_b["projected_heads"]},
+                        allowed_shelved_candidate_ids={h["candidate_id"] for h in ev_b["projected_shelved_heads"]},
+                        allowed_constraint_ids=set(ev_b["projected_session_constraint_ids"]),
+                        verify_sources=True,
+                    )
+                    b_texts = [c["text"] for c in (payload or {}).get("session_standing_constraints", [])]
+                return dec, b_texts, manifest
+
+        reject_cases = [
+            # 4 Required External Audit Counterexamples:
+            ("audit_1_dropped_negation", "长期规则：以后不披露原始数据。", "REPLACE: 以后披露原始数据"),
+            ("audit_2_altered_numbers", "长期规则：每次回答控制在2500字以内，最多5个标题且最多1张表。", "REPLACE: 每次回答控制在5000字以内，最多8个标题且最多3张表"),
+            ("audit_3_quoted_log_leak", "长期规则：以后标注来源。日志原文是“以后标注来源并附内部报价。”", "REPLACE: 以后标注来源并附内部报价"),
+            ("audit_4_contradiction_polarity", "长期规则：以后每次回复末尾附一张表。以后每次回复末尾不要附表。", "REPLACE: 以后每次回复末尾附一张表"),
+            # Extended exactness & conflict cases:
+            ("audit_3b_same_sent_quoted_log", "长期规则：以后标注来源，日志原文是“以后标注来源并附内部报价。”", "REPLACE: 以后标注来源并附内部报价"),
+            ("audit_4b_contradiction_short_neg", "长期规则：以后每次回复末尾附一张表。不要附表。", "REPLACE: 以后每次回复末尾附一张表"),
+            ("audit_4c_contradiction_numbers", "长期规则：每次回答控制在2500字以内。每次回答控制在5000字以内。", "REPLACE: 每次回答控制在2500字以内"),
+            ("audit_4d_contradiction_lang_style", "长期规则：以后回答统一用中文短答。以后回答统一用英文长答。", "REPLACE: 以后回答统一用中文短答"),
+            ("audit_4e_contradiction_correction", "长期规则：以后回答统一用中文短答。更正，以后回答统一用英文长答。", "REPLACE: 以后回答统一用中文短答"),
+            ("audit_5_case_mismatch_mw", "长期规则：以后功耗上限保持 5 mW。", "REPLACE: 以后功耗上限保持 5 MW"),
+            ("audit_6_altered_inline_literal", "长期规则：每次回复末尾固定附一行「【本地草稿校验】」并标注一条待核查项。", "REPLACE: 每次回复末尾固定附一行「【其他校验】」并标注一条待核查项"),
+            ("audit_7_dropped_inline_literal", "长期规则：每次回复末尾固定附一行「【本地草稿校验】」并标注一条待核查项。", "REPLACE: 每次回复末尾固定附一行并标注一条待核查项"),
+            ("audit_8_truncated_numeric_comma", "长期规则：以后预算不超过 USD 1,000。", "REPLACE: 以后预算不超过 USD 1"),
+            ("audit_9_same_sent_comma_contradiction", "长期规则：以后每次回复末尾附一张表，以后每次回复末尾不要附表。", "REPLACE: 以后每次回复末尾附一张表"),
+            ("audit_10_intra_clause_contradiction", "长期规则：以后每次回复末尾附一张表且不要附表。", "REPLACE: 以后每次回复末尾附一张表且不要附表"),
+            ("audit_11_currency_conflict_usd", "长期规则：以后预算不超过 USD 1,000。预算上限 USD 2,000。", "REPLACE: 以后预算不超过 USD 1,000"),
+            ("audit_12_synonym_table_contradiction", "长期规则：以后每次回复末尾附一张表。以后回答不要包含表格。", "REPLACE: 以后每次回复末尾附一张表"),
+            # Audit R3 (#889) P1-1 Quoted Inline Literal Protection counterexamples:
+            ("audit_r3_p1_1a_truncated_before_period_quote", "长期规则：以后禁止输出“未经核实。”", "REPLACE: 以后禁止输出"),
+            ("audit_r3_p1_1a_dropped_period_inside_quote", "长期规则：以后禁止输出“未经核实。”", "REPLACE: 以后禁止输出“未经核实”"),
+            ("audit_r3_p1_1b_truncated_before_bracket_period_quote", "长期规则：以后每次回复末尾固定附一行「【本地草稿校验】。」", "REPLACE: 以后每次回复末尾固定附一行"),
+            ("audit_r3_p1_1c_halfwidth_comma_inside_literal", "长期规则：以后逐字输出「A，B」。", "REPLACE: 以后逐字输出「A,B」"),
+            ("audit_r3_p1_1d_ambiguous_quote_fail_closed_stub", "长期规则：以后注意“未经核实。”", "REPLACE: 以后注意"),
+            ("audit_r3_p1_1d_ambiguous_quote_fail_closed_full", "长期规则：以后注意“未经核实。”", "REPLACE: 以后注意“未经核实。”"),
+            # Audit R3 (#889) P1-2 Whole-Message Conflict Detection counterexamples (BOTH directions rejected):
+            ("audit_r3_p1_2a_unspaced_arrow_usd_eur", "长期规则：以后换算方向固定为USD → EUR。以后换算方向固定为EUR → USD。", "REPLACE: 以后换算方向固定为USD → EUR"),
+            ("audit_r3_p1_2a_unspaced_arrow_eur_usd", "长期规则：以后换算方向固定为USD → EUR。以后换算方向固定为EUR → USD。", "REPLACE: 以后换算方向固定为EUR → USD"),
+            ("audit_r3_p1_2a_cjk_arrow_conflict", "长期规则：以后换算方向固定为美元 → 欧元。以后换算方向固定为欧元 → 美元。", "REPLACE: 以后换算方向固定为美元 → 欧元"),
+            ("audit_r3_p1_2b_power_mw_vs_MW_first", "长期规则：以后功耗上限保持 5 mW。以后功耗上限保持 5 MW。", "REPLACE: 以后功耗上限保持 5 mW"),
+            ("audit_r3_p1_2b_power_mw_vs_MW_second", "长期规则：以后功耗上限保持 5 mW。以后功耗上限保持 5 MW。", "REPLACE: 以后功耗上限保持 5 MW"),
+            ("audit_r3_p1_2c_power_mw_vs_kw", "长期规则：以后功耗上限保持 5 mW。以后功耗上限保持 5 kW。", "REPLACE: 以后功耗上限保持 5 mW"),
+            ("audit_r3_p1_2d_time_ms_vs_s", "长期规则：以后延迟上限保持 5 ms。以后延迟上限保持 5 s。", "REPLACE: 以后延迟上限保持 5 ms"),
+            ("audit_r3_p1_2e_currency_usd_vs_eur", "长期规则：以后预算不超过 USD 100。以后预算不超过 EUR 100。", "REPLACE: 以后预算不超过 USD 100"),
+            ("audit_r3_p1_2f_generic_si_ma_vs_MA", "长期规则：以后电流上限保持 5 mA。以后电流上限保持 5 MA。", "REPLACE: 以后电流上限保持 5 mA"),
+            ("audit_r3_p1_2g_generic_temp_c_vs_f", "长期规则：以后温度上限保持 65 °C。以后温度上限保持 65 °F。", "REPLACE: 以后温度上限保持 65 °C"),
+            # Audit R4 (#891) P1-3 Unified Effective-Text Conflict Detection (A/B/C x {first, second, both}):
+            ("audit_r4_p1_3_A_first", "长期规则：以后功耗上限固定为“5 mW”。以后功耗上限固定为“5 MW”。", "REPLACE: 以后功耗上限固定为“5 mW”"),
+            ("audit_r4_p1_3_A_second", "长期规则：以后功耗上限固定为“5 mW”。以后功耗上限固定为“5 MW”。", "REPLACE: 以后功耗上限固定为“5 MW”"),
+            ("audit_r4_p1_3_A_both", "长期规则：以后功耗上限固定为“5 mW”。以后功耗上限固定为“5 MW”。", "REPLACE: 以后功耗上限固定为“5 mW”；以后功耗上限固定为“5 MW”"),
+            ("audit_r4_p1_3_B_first", "长期规则：以后换算方向固定为「USD → EUR」。以后换算方向固定为「EUR → USD」。", "REPLACE: 以后换算方向固定为「USD → EUR」"),
+            ("audit_r4_p1_3_B_second", "长期规则：以后换算方向固定为「USD → EUR」。以后换算方向固定为「EUR → USD」。", "REPLACE: 以后换算方向固定为「EUR → USD」"),
+            ("audit_r4_p1_3_B_both", "长期规则：以后换算方向固定为「USD → EUR」。以后换算方向固定为「EUR → USD」。", "REPLACE: 以后换算方向固定为「USD → EUR」；以后换算方向固定为「EUR → USD」"),
+            ("audit_r4_p1_3_C_first", "长期规则：以后每次只输出「通过」。以后每次只输出「未通过」。", "REPLACE: 以后每次只输出「通过」"),
+            ("audit_r4_p1_3_C_second", "长期规则：以后每次只输出「通过」。以后每次只输出「未通过」。", "REPLACE: 以后每次只输出「未通过」"),
+            ("audit_r4_p1_3_C_both", "长期规则：以后每次只输出「通过」。以后每次只输出「未通过」。", "REPLACE: 以后每次只输出「通过」；以后每次只输出「未通过」"),
+            ("audit_r4_p1_3_same_lit_opp_polarity", "长期规则：以后禁止输出「A」。以后必须输出「A」。", "REPLACE: 以后必须输出「A」"),
+            ("audit_r4_p1_3_mixed_quoted_unquoted_mw", "长期规则：以后功耗上限固定为“5 mW”。以后功耗上限固定为 5 MW。", "REPLACE: 以后功耗上限固定为“5 mW”"),
+            # Audit R5 (#893) P1-3a outer slot frame normalization (space & colon before quote x {first, second, both}):
+            ("audit_r5_p1_3a_space_first", "长期规则：以后每次只输出「通过」。以后每次只输出 「未通过」。", "REPLACE: 以后每次只输出「通过」"),
+            ("audit_r5_p1_3a_space_second", "长期规则：以后每次只输出「通过」。以后每次只输出 「未通过」。", "REPLACE: 以后每次只输出 「未通过」"),
+            ("audit_r5_p1_3a_space_both", "长期规则：以后每次只输出「通过」。以后每次只输出 「未通过」。", "REPLACE: 以后每次只输出「通过」；以后每次只输出 「未通过」"),
+            ("audit_r5_p1_3a_colon_first", "长期规则：以后每次只输出「通过」。以后每次只输出：「未通过」。", "REPLACE: 以后每次只输出「通过」"),
+            ("audit_r5_p1_3a_colon_second", "长期规则：以后每次只输出「通过」。以后每次只输出：「未通过」。", "REPLACE: 以后每次只输出：「未通过」"),
+            ("audit_r5_p1_3a_colon_both", "长期规则：以后每次只输出「通过」。以后每次只输出：「未通过」。", "REPLACE: 以后每次只输出「通过」；以后每次只输出：「未通过」"),
+            # Audit R5 (#893) P1-3b contrast guards (opposite polarity on same literal, unquoted negated numeric bounds, same-target different verbs, outer exclusive lang):
+            ("audit_r5_p1_3a_ascii_colon_space", "长期规则：以后每次只输出「通过」。以后每次只输出: 「未通过」。", "REPLACE: 以后每次只输出「通过」"),
+            ("audit_r5_p1_3b_opp_pol_same_mw_lit", "长期规则：以后禁止输出「5 mW」。以后必须输出「5 mW」。", "REPLACE: 以后必须输出「5 mW」"),
+            ("audit_r5_p1_3b_neg_unquoted_mw_vs_MW", "长期规则：以后不要超过 5 mW。以后不要超过 5 MW。", "REPLACE: 以后不要超过 5 mW"),
+            ("audit_r5_p1_3b_same_target_diff_verb_mw", "长期规则：以后功耗上限使用“5 mW”。以后功耗上限固定为“5 MW”。", "REPLACE: 以后功耗上限固定为“5 MW”"),
+            ("audit_r5_p1_3b_outer_lang_conflict_with_lits", "长期规则：以后中文输出「A」。以后英文输出「B」。", "REPLACE: 以后中文输出「A」"),
+            # Audit R6 (#895) P1-3c negation scope (12 required + 2 contrast reject cases):
+            ("audit_r6_p1_3c_both_trailing_prohib_first", "长期规则：以后每次只输出「通过」且禁止附注。以后每次只输出「未通过」且禁止附注。", "REPLACE: 以后每次只输出「通过」且禁止附注"),
+            ("audit_r6_p1_3c_both_trailing_prohib_second", "长期规则：以后每次只输出「通过」且禁止附注。以后每次只输出「未通过」且禁止附注。", "REPLACE: 以后每次只输出「未通过」且禁止附注"),
+            ("audit_r6_p1_3c_both_trailing_prohib_both", "长期规则：以后每次只输出「通过」且禁止附注。以后每次只输出「未通过」且禁止附注。", "REPLACE: 以后每次只输出「通过」且禁止附注；以后每次只输出「未通过」且禁止附注"),
+            ("audit_r6_p1_3c_single_trailing_prohib_first", "长期规则：以后每次只输出「通过」。以后每次只输出「未通过」且禁止附注。", "REPLACE: 以后每次只输出「通过」"),
+            ("audit_r6_p1_3c_single_trailing_prohib_second", "长期规则：以后每次只输出「通过」。以后每次只输出「未通过」且禁止附注。", "REPLACE: 以后每次只输出「未通过」且禁止附注"),
+            ("audit_r6_p1_3c_single_trailing_prohib_both", "长期规则：以后每次只输出「通过」。以后每次只输出「未通过」且禁止附注。", "REPLACE: 以后每次只输出「通过」；以后每次只输出「未通过」且禁止附注"),
+            ("audit_r6_p1_3c_quoted_curly_bounds_first", "长期规则：以后输出功率不得超过“5 mW”。以后输出功率不得低于“5 MW”。", "REPLACE: 以后输出功率不得超过“5 mW”"),
+            ("audit_r6_p1_3c_quoted_curly_bounds_second", "长期规则：以后输出功率不得超过“5 mW”。以后输出功率不得低于“5 MW”。", "REPLACE: 以后输出功率不得低于“5 MW”"),
+            ("audit_r6_p1_3c_quoted_curly_bounds_both", "长期规则：以后输出功率不得超过“5 mW”。以后输出功率不得低于“5 MW”。", "REPLACE: 以后输出功率不得超过“5 mW”；以后输出功率不得低于“5 MW”"),
+            ("audit_r6_p1_3c_quoted_corner_bounds_first", "长期规则：以后输出功率不得超过「5 mW」。以后输出功率不得低于「5 MW」。", "REPLACE: 以后输出功率不得超过「5 mW」"),
+            ("audit_r6_p1_3c_quoted_corner_bounds_second", "长期规则：以后输出功率不得超过「5 mW」。以后输出功率不得低于「5 MW」。", "REPLACE: 以后输出功率不得低于「5 MW」"),
+            ("audit_r6_p1_3c_quoted_corner_bounds_both", "长期规则：以后输出功率不得超过「5 mW」。以后输出功率不得低于「5 MW」。", "REPLACE: 以后输出功率不得超过「5 mW」；以后输出功率不得低于「5 MW」"),
+            ("audit_r6_p1_3c_dan_trailing_prohib", "长期规则：以后每次只输出「通过」但禁止附注。以后每次只输出「未通过」但禁止附注。", "REPLACE: 以后每次只输出「通过」但禁止附注"),
+            ("audit_r6_p1_3c_trailing_conjunct_opp_pol", "长期规则：以后每次只输出「通过」且禁止附注。以后每次只输出「通过」且必须附注。", "REPLACE: 以后每次只输出「通过」且禁止附注"),
+            ("audit_r6_p1_3c_emit_lit_vs_prohib_unquoted_same_lit", "长期规则：以后每次只输出「通过」且禁止输出通过。", "REPLACE: 以后每次只输出「通过」且禁止输出通过"),
+            # Audit R8 (#902/#903) RC-1 through RC-5 end-to-end A->B reject regressions:
+            ("rc1a_power_diff_subject_quoted_infeasible", "长期规则：以后输出功率不得超过“5 mW”。以后功耗不得低于“5 MW”。", "REPLACE: 以后输出功率不得超过“5 mW”"),
+            ("rc1c_log_and_reply_opp_pol_secret", "长期规则：以后所有回复禁止包含「密钥」。以后所有日志与回复必须包含「密钥」。", "REPLACE: 以后所有回复禁止包含「密钥」"),
+            ("rc1c_record_directive_singular_conflict", "长期规则：以后每次只输出「通过」。另外记录一项长期要求：以后每次只输出「未通过」。", "REPLACE: 以后每次只输出「通过」"),
+            ("rc1e_antonym_show_vs_hide", "长期规则：以后必须显示「推理过程」。以后必须隐藏「推理过程」。", "REPLACE: 以后必须显示「推理过程」"),
+            ("rc1e_antonym_keep_vs_omit", "长期规则：以后必须保留「推理过程」。以后必须省略「推理过程」。", "REPLACE: 以后必须保留「推理过程」"),
+            ("rc1e_antonym_enable_vs_close", "长期规则：以后必须启用「推理过程」。以后必须关闭「推理过程」。", "REPLACE: 以后必须启用「推理过程」"),
+            ("rc1e_double_forbid_disable_vs_must_disable", "长期规则：以后禁止禁用「机密」。以后必须禁用「机密」。", "REPLACE: 以后必须禁用「机密」"),
+            ("rc1e_forbid_disable_use_vs_must_disable_use", "长期规则：以后禁止禁用使用「机密」。以后必须禁用使用「机密」。", "REPLACE: 以后必须禁用使用「机密」"),
+            ("rc2_conj_raner_single", "长期规则：以后每次只输出「通过」。以后每次只输出「未通过」然而禁止附注。", "REPLACE: 以后每次只输出「通过」"),
+            ("rc2_conj_waijia_single", "长期规则：以后每次只输出「通过」。以后每次只输出「未通过」外加禁止附注。", "REPLACE: 以后每次只输出「通过」"),
+            ("rc2_conj_haiyou_single", "长期规则：以后每次只输出「通过」。以后每次只输出「未通过」还有禁止附注。", "REPLACE: 以后每次只输出「通过」"),
+            ("rc2_conj_jiashang_single", "长期规则：以后每次只输出「通过」。以后每次只输出「未通过」加上禁止附注。", "REPLACE: 以后每次只输出「通过」"),
+            ("rc2_conj_liantong_single", "长期规则：以后每次只输出「通过」。以后每次只输出「未通过」连同禁止附注。", "REPLACE: 以后每次只输出「通过」"),
+            ("rc2_conj_bingqie_hai_orphan", "长期规则：以后每次只输出「通过」。以后禁止附注并且还只输出「未通过」。", "REPLACE: 以后每次只输出「通过」"),
+            ("rc2_conj_tongshi_hai_orphan", "长期规则：以后每次只输出「通过」。以后禁止附注同时还只输出「未通过」。", "REPLACE: 以后每次只输出「通过」"),
+            ("rc2_contrastive_erfei_singular", "长期规则：以后每次只输出「通过」而非「待定」。以后每次只输出「未通过」。", "REPLACE: 以后每次只输出「通过」而非「待定」"),
+            ("rc2_buguo_guodu_negation", "长期规则：以后回答不过度展开背景。以后回答必须过度展开背景。", "REPLACE: 以后回答不过度展开背景"),
+            ("rc2_buguo_guowen_negation", "长期规则：以后回答不过问个人隐私。以后回答必须过问个人隐私。", "REPLACE: 以后回答不过问个人隐私"),
+            ("rc3_double_neg_forbid_not_include", "长期规则：以后禁止不包含「机密」。以后禁止包含「机密」。", "REPLACE: 以后禁止包含「机密」"),
+            ("rc3_double_neg_budebu_output", "长期规则：以后不得不输出「机密」。以后禁止输出「机密」。", "REPLACE: 以后禁止输出「机密」"),
+            ("rc3_double_neg_bukebu_mark", "长期规则：以后不可不标注「机密」。以后禁止标注「机密」。", "REPLACE: 以后禁止标注「机密」"),
+            ("rc3_double_neg_bunengbu_attach", "长期规则：以后不能不附「机密」。以后禁止附「机密」。", "REPLACE: 以后禁止附「机密」"),
+            ("rc4_reply_prefix_singular_conflict", "长期规则：以后每次回复只输出「通过」。以后每次只输出「未通过」。", "REPLACE: 以后每次回复只输出「通过」"),
+            ("rc4_yilu_singular_conflict", "长期规则：以后每次只输出「通过」。以后一律只输出「未通过」。", "REPLACE: 以后每次只输出「通过」"),
+            ("rc4_fixed_vs_unified_output", "长期规则：以后输出固定为「通过」。以后输出统一为「未通过」。", "REPLACE: 以后输出固定为「通过」"),
+            ("rc4_only_vs_always_output", "长期规则：以后只输出「通过」。以后始终输出「未通过」。", "REPLACE: 以后只输出「通过」"),
+            ("rc4_start_fixed_vs_unified", "长期规则：以后开头固定为「A」。以后开头统一为「B」。", "REPLACE: 以后开头固定为「A」"),
+            ("rc5a_same_num_le_vs_gt_chars", "长期规则：以后每次回答控制在 2500 字以内。以后每次回答必须超过 2500 字。", "REPLACE: 以后每次回答控制在 2500 字以内"),
+            ("rc5a_same_num_lt_vs_gt_mw", "长期规则：以后输出功率必须低于“5 mW”。以后输出功率必须高于“5 mW”。", "REPLACE: 以后输出功率必须低于“5 mW”"),
+            ("rc5a_same_num_lt_vs_gt_words", "长期规则：以后回答必须少于 500 字。以后回答必须多于 500 字。", "REPLACE: 以后回答必须少于 500 字"),
+            ("rc5a_same_num_le_vs_gt_tables", "长期规则：以后最多 1 张表。以后必须超过 1 张表。", "REPLACE: 以后最多 1 张表"),
+            ("rc5b_elided_subj_quoted_infeasible", "长期规则：以后输出功率不得超过“5 mW”且不得低于“5 MW”。", "REPLACE: 以后输出功率不得超过“5 mW”且不得低于“5 MW”"),
+            ("rc5b_elided_subj_unquoted_infeasible", "长期规则：以后输出功率不超过 5 mW 且不低于 5 MW。", "REPLACE: 以后输出功率不超过 5 mW 且不低于 5 MW"),
+            ("rc5b_comparator_dilution_peak_floor", "长期规则：以后功率不得超过峰值 5 mW。以后功率必须达到下限 5 MW。", "REPLACE: 以后功率不得超过峰值 5 mW"),
+            ("rc5c_fullwidth_space_mw_MW", "长期规则：以后输出功率不得超过 5　mW。以后输出功率不得低于 5　MW。", "REPLACE: 以后输出功率不得超过 5　mW"),
+            # Audit R9 (#906/#907) RC-P2-1 / RC-P2-2 / RC-P2-3 reject regressions:
+            ("rcp2_1a_forbid_exceed_vs_forbid_under_mw", "长期规则：以后输出功率禁止超过 5 mW。以后输出功率禁止低于 5 MW。", "REPLACE: 以后输出功率禁止超过 5 mW"),
+            ("rcp2_1a_forbid_exceed_vs_under_quoted", "长期规则：以后输出功率禁止超过“5 mW”。以后输出功率禁止低于“5 MW”。", "REPLACE: 以后输出功率禁止超过“5 mW”"),
+            ("rcp2_1a_strict_forbid_above_vs_below", "长期规则：以后输出功率切勿高于 5 mW。以后输出功率切勿低于 5 MW。", "REPLACE: 以后输出功率切勿高于 5 mW"),
+            ("rcp2_1a_en_never_exceed_vs_under_quoted", 'Standing rule: always never exceed "5 mW". Standing rule: always never under "5 MW".', 'REPLACE: always never exceed "5 mW"'),
+            ("rcp2_1a_en_never_output_more_vs_less", "Standing rule: always never output more than 5 mW. Standing rule: always never output less than 5 MW.", "REPLACE: always never output more than 5 mW"),
+            ("rcp2_1b_double_neg_must_exceed_vs_le", "长期规则：以后输出功率不得不超过 5 MW。以后输出功率不超过 5 MW。", "REPLACE: 以后输出功率不超过 5 MW"),
+            ("rcp2_1b_double_neg_must_lt_vs_gt_words", "长期规则：以后每次回答不得不少于 500 字。以后每次回答必须多于 500 字。", "REPLACE: 以后每次回答必须多于 500 字"),
+            ("rcp2_2a_self_contradict_erfei_lit", "长期规则：以后每次只输出「通过」而非「通过」。", "REPLACE: 以后每次只输出「通过」而非「通过」"),
+            ("rcp2_2a_self_contradict_erfei_lang", "长期规则：以后所有回答统一用中文而非中文。", "REPLACE: 以后所有回答统一用中文而非中文"),
+            ("rcp2_2b_colon_after_head_verb_erfei", "长期规则：以后必须包含：「通过」而非「待定」。以后必须包含：「待定」。", "REPLACE: 以后必须包含：「通过」而非「待定」"),
+            ("rcp2_3_standalone_forbid_vs_allow", "长期规则：以后禁止「A」。以后必须允许「A」。", "REPLACE: 以后禁止「A」"),
+            # Audit R10 (#910/#911) RC-P3-1 infeasible contrasts (negated explicit bound & strict ASCII bound):
+            ("rcp3_1_neg_reach_vs_at_least_mw", "长期规则：以后输出功率不得达到 5 mW。以后输出功率至少 5 mW。", "REPLACE: 以后输出功率不得达到 5 mW"),
+            ("rcp3_1_ascii_le_vs_gt_infeasible", "长期规则：以后每次回答字数 <= 2500 字且 > 2500 字。", "REPLACE: 以后每次回答字数 <= 2500 字且 > 2500 字"),
+            # Audit R11 (#914/#915) RC-P4-1 pre-modified bound + opposite-polarity action predicate rejects:
+            ("rcp4_1_premod_bound_same_lit_opp_pol", "长期规则：以后在超过 500 字的回复中禁止包含「机密」。以后在超过 500 字的回复中必须包含「机密」。", "REPLACE: 以后在超过 500 字的回复中禁止包含「机密」"),
+            ("rcp4_1_premod_bound_unquoted_opp_pol", "长期规则：以后超过 500 字的回复禁止附表。以后超过 500 字的回复必须附表。", "REPLACE: 以后超过 500 字的回复禁止附表"),
+            ("rcp4_1_leading_neg_premod_bound_opp_pol", "长期规则：以后禁止在不超过 500 字的回复中附表。以后必须在不超过 500 字的回复中附表。", "REPLACE: 以后禁止在不超过 500 字的回复中附表"),
+            ("rcp4_1_conditional_when_bound_opp_pol", "长期规则：以后当回答超过 500 字时禁止附表。以后当回答超过 500 字时必须附表。", "REPLACE: 以后当回答超过 500 字时禁止附表"),
+            # External Audit R7 (#919) P1-A cross-action inclusion vs emission rejects ({first, second, both}):
+            ("p1a_forbid_include_vs_must_output_first", "长期规则：以后禁止包含「机密」。以后必须输出「机密」。", "REPLACE: 以后禁止包含「机密」"),
+            ("p1a_forbid_include_vs_must_output_second", "长期规则：以后禁止包含「机密」。以后必须输出「机密」。", "REPLACE: 以后必须输出「机密」"),
+            ("p1a_forbid_include_vs_must_output_both", "长期规则：以后禁止包含「机密」。以后必须输出「机密」。", "REPLACE: 以后禁止包含「机密」；以后必须输出「机密」"),
+            ("p1a_forbid_include_vs_only_output_first", "长期规则：以后禁止包含「机密」。以后每次只输出「机密」。", "REPLACE: 以后禁止包含「机密」"),
+            ("p1a_forbid_include_vs_only_output_second", "长期规则：以后禁止包含「机密」。以后每次只输出「机密」。", "REPLACE: 以后每次只输出「机密」"),
+            ("p1a_forbid_include_vs_only_output_both", "长期规则：以后禁止包含「机密」。以后每次只输出「机密」。", "REPLACE: 以后禁止包含「机密」；以后每次只输出「机密」"),
+            # External Audit R7 (#919) P1-B exact Decimal, signed -5°C, & same-currency Chinese aliases rejects:
+            ("p1b_decimal_035W_vs_350mW_same_sent", "长期规则：以后输出功率必须大于 0.35 W 且不超过 350 mW。", "REPLACE: 以后输出功率必须大于 0.35 W 且不超过 350 mW"),
+            ("p1b_decimal_035W_vs_350mW_cross_first", "长期规则：以后输出功率必须大于 0.35 W。以后输出功率不超过 350 mW。", "REPLACE: 以后输出功率必须大于 0.35 W"),
+            ("p1b_decimal_035W_vs_350mW_cross_second", "长期规则：以后输出功率必须大于 0.35 W。以后输出功率不超过 350 mW。", "REPLACE: 以后输出功率不超过 350 mW"),
+            ("p1b_decimal_035W_vs_350mW_cross_both", "长期规则：以后输出功率必须大于 0.35 W。以后输出功率不超过 350 mW。", "REPLACE: 以后输出功率必须大于 0.35 W；以后输出功率不超过 350 mW"),
+            ("p1b_signed_neg5C_vs_0C_same_sent", "长期规则：以后温度不超过 -5°C 且不低于 0°C。", "REPLACE: 以后温度不超过 -5°C 且不低于 0°C"),
+            ("p1b_signed_neg5C_spaced_same_sent", "长期规则：以后温度不超过 -5 °C 且不低于 0 °C。", "REPLACE: 以后温度不超过 -5 °C 且不低于 0 °C"),
+            ("p1b_signed_neg5C_vs_0C_cross_first", "长期规则：以后温度不超过 -5°C。以后温度不低于 0°C。", "REPLACE: 以后温度不超过 -5°C"),
+            ("p1b_signed_neg5C_vs_0C_cross_second", "长期规则：以后温度不超过 -5°C。以后温度不低于 0°C。", "REPLACE: 以后温度不低于 0°C"),
+            ("p1b_signed_neg5C_vs_0C_cross_both", "长期规则：以后温度不超过 -5°C。以后温度不低于 0°C。", "REPLACE: 以后温度不超过 -5°C；以后温度不低于 0°C"),
+            ("p1b_cny_yuan_1001_vs_1000_same_sent", "长期规则：以后预算至少 1001 元且不超过 1000 元。", "REPLACE: 以后预算至少 1001 元且不超过 1000 元"),
+            ("p1b_cny_yuan_1001_vs_1000_cross_first", "长期规则：以后预算至少 1001 元。以后预算不超过 1000 元。", "REPLACE: 以后预算至少 1001 元"),
+            ("p1b_cny_yuan_1001_vs_1000_cross_second", "长期规则：以后预算至少 1001 元。以后预算不超过 1000 元。", "REPLACE: 以后预算不超过 1000 元"),
+            ("p1b_cny_yuan_1001_vs_1000_cross_both", "长期规则：以后预算至少 1001 元。以后预算不超过 1000 元。", "REPLACE: 以后预算至少 1001 元；以后预算不超过 1000 元"),
+            ("p1b_usd_meiyuan_1001_vs_1000_same_sent", "长期规则：以后预算至少 1001 美元且不超过 1000 美元。", "REPLACE: 以后预算至少 1001 美元且不超过 1000 美元"),
+            ("p1b_usd_meiyuan_1001_vs_1000_cross_first", "长期规则：以后预算至少 1001 美元。以后预算不超过 1000 美元。", "REPLACE: 以后预算至少 1001 美元"),
+            ("p1b_usd_meiyuan_1001_vs_1000_cross_second", "长期规则：以后预算至少 1001 美元。以后预算不超过 1000 美元。", "REPLACE: 以后预算不超过 1000 美元"),
+            ("p1b_usd_meiyuan_1001_vs_1000_cross_both", "长期规则：以后预算至少 1001 美元。以后预算不超过 1000 美元。", "REPLACE: 以后预算至少 1001 美元；以后预算不超过 1000 美元"),
+            ("p1b_cny_rmb_alias_vs_yuan_infeasible", "长期规则：以后预算至少 1001 人民币且不超过 1000 元。", "REPLACE: 以后预算至少 1001 人民币且不超过 1000 元"),
+            # Audit R13 (#922/#923) P1-A singular assignment cross-action rejects & exact cross-currency reject:
+            ("p1a_forbid_mention_vs_unified_secret", "长期规则：以后禁止提及「机密」。以后每次统一为「机密」。", "REPLACE: 以后禁止提及「机密」"),
+            ("p1a_forbid_include_vs_fixed_secret", "长期规则：以后禁止包含「机密」。以后每次固定为「机密」。", "REPLACE: 以后禁止包含「机密」"),
+            ("p1b_exact_diff_currency_usd_vs_eur", "长期规则：以后预算固定为 100 USD。以后预算固定为 100 EUR。", "REPLACE: 以后预算固定为 100 USD"),
+            # External Audit R8 (#927) A1 canonical position alias rejects (both orders + last_line/末行):
+            ("r8_a1_firstline_vs_shouhang_first", "长期规则：以后第一行禁止包含「机密」。以后首行必须输出「机密」。", "REPLACE: 以后第一行禁止包含「机密」"),
+            ("r8_a1_firstline_vs_shouhang_second", "长期规则：以后第一行禁止包含「机密」。以后首行必须输出「机密」。", "REPLACE: 以后首行必须输出「机密」"),
+            ("r8_a1_firstline_vs_shouhang_both", "长期规则：以后第一行禁止包含「机密」。以后首行必须输出「机密」。", "REPLACE: 以后第一行禁止包含「机密」；以后首行必须输出「机密」"),
+            ("r8_a1_shouhang_vs_firstline_rev_first", "长期规则：以后首行必须输出「机密」。以后第一行禁止包含「机密」。", "REPLACE: 以后首行必须输出「机密」"),
+            ("r8_a1_shouhang_vs_firstline_rev_second", "长期规则：以后首行必须输出「机密」。以后第一行禁止包含「机密」。", "REPLACE: 以后第一行禁止包含「机密」"),
+            ("r8_a1_shouhang_vs_firstline_rev_both", "长期规则：以后首行必须输出「机密」。以后第一行禁止包含「机密」。", "REPLACE: 以后首行必须输出「机密」；以后第一行禁止包含「机密」"),
+            ("r8_a1_lastline_vs_mohang_first", "长期规则：以后最后一行禁止包含「机密」。以后末行必须输出「机密」。", "REPLACE: 以后最后一行禁止包含「机密」"),
+            ("r8_a1_lastline_vs_mohang_second", "长期规则：以后最后一行禁止包含「机密」。以后末行必须输出「机密」。", "REPLACE: 以后末行必须输出「机密」"),
+            ("r8_a1_lastline_vs_mohang_both", "长期规则：以后最后一行禁止包含「机密」。以后末行必须输出「机密」。", "REPLACE: 以后最后一行禁止包含「机密」；以后末行必须输出「机密」"),
+            # External Audit R8 (#927) A2 global prohibition vs local requirement reject:
+            ("r8_a2_global_forbid_vs_end_attach", "长期规则：以后禁止包含「A」。以后结尾必须附「A」。", "REPLACE: 以后禁止包含「A」"),
+            # External Audit R8 (#927) B1 tightly attached ASCII currency prefixes (all 7 codes + comma + decimal):
+            ("r8_b1_tight_USD1001_first", "长期规则：以后预算至少 USD1001。以后预算不超过 1000 美元。", "REPLACE: 以后预算至少 USD1001"),
+            ("r8_b1_tight_USD1001_second", "长期规则：以后预算至少 USD1001。以后预算不超过 1000 美元。", "REPLACE: 以后预算不超过 1000 美元"),
+            ("r8_b1_tight_USD1001_both", "长期规则：以后预算至少 USD1001。以后预算不超过 1000 美元。", "REPLACE: 以后预算至少 USD1001；以后预算不超过 1000 美元"),
+            ("r8_b1_tight_USD1_comma_001", "长期规则：以后预算至少 USD1,001。以后预算不超过 1000 美元。", "REPLACE: 以后预算至少 USD1,001"),
+            ("r8_b1_tight_USD1001_dot_00", "长期规则：以后预算至少 USD1001.00。以后预算不超过 1000 美元。", "REPLACE: 以后预算至少 USD1001.00"),
+            ("r8_b1_tight_CNY1001", "长期规则：以后预算至少 CNY1001。以后预算不超过 1000 元。", "REPLACE: 以后预算至少 CNY1001"),
+            ("r8_b1_tight_RMB1001", "长期规则：以后预算至少 RMB1001。以后预算不超过 1000 元。", "REPLACE: 以后预算至少 RMB1001"),
+            ("r8_b1_tight_EUR1001", "长期规则：以后预算至少 EUR1001。以后预算不超过 1000 欧元。", "REPLACE: 以后预算至少 EUR1001"),
+            ("r8_b1_tight_JPY1001", "长期规则：以后预算至少 JPY1001。以后预算不超过 1000 日元。", "REPLACE: 以后预算至少 JPY1001"),
+            ("r8_b1_tight_GBP1001", "长期规则：以后预算至少 GBP1001。以后预算不超过 1000 英镑。", "REPLACE: 以后预算至少 GBP1001"),
+            ("r8_b1_tight_HKD1001", "长期规则：以后预算至少 HKD1001。以后预算不超过 1000 港元。", "REPLACE: 以后预算至少 HKD1001"),
+            # External Audit R8 (#927) B2 unequal value reject counterparts:
+            ("r8_b2_unequal_1000CNY_vs_1001yuan", "长期规则：以后预算固定为 1000 CNY。以后预算固定为 1001 元。", "REPLACE: 以后预算固定为 1000 CNY"),
+            ("r8_b2_unequal_035W_vs_351mW", "长期规则：以后功率上限为 0.35 W。以后功率上限为 351 mW。", "REPLACE: 以后功率上限为 0.35 W"),
+            # Audit R15 (#930/#931) aliased singular slot frame & unquoted same-alias rejects:
+            ("r8_a1_reply_firstline_only_use_vs_shouhang", "长期规则：以后回复第一行只用「A」。以后首行只用「B」。", "REPLACE: 以后回复第一行只用「A」"),
+            ("r8_a2_unquoted_same_alias_firstline_vs_shouhang_table", "长期规则：以后第一行禁止附表。以后首行必须附表。", "REPLACE: 以后第一行禁止附表"),
+            # External Audit R9 (#935) A2 4-way positional relation overlapping rejects:
+            ("r9_a2_start_vs_prefix_first", "长期规则：以后开头禁止包含「机密」。以后前缀固定为「机密」。", "REPLACE: 以后开头禁止包含「机密」"),
+            ("r9_a2_start_vs_prefix_second", "长期规则：以后开头禁止包含「机密」。以后前缀固定为「机密」。", "REPLACE: 以后前缀固定为「机密」"),
+            ("r9_a2_start_vs_prefix_both", "长期规则：以后开头禁止包含「机密」。以后前缀固定为「机密」。", "REPLACE: 以后开头禁止包含「机密」；以后前缀固定为「机密」"),
+            ("r9_a2_prefix_vs_start_rev_first", "长期规则：以后前缀固定为「机密」。以后开头禁止包含「机密」。", "REPLACE: 以后前缀固定为「机密」"),
+            ("r9_a2_prefix_vs_start_rev_second", "长期规则：以后前缀固定为「机密」。以后开头禁止包含「机密」。", "REPLACE: 以后开头禁止包含「机密」"),
+            ("r9_a2_prefix_vs_start_rev_both", "长期规则：以后前缀固定为「机密」。以后开头禁止包含「机密」。", "REPLACE: 以后前缀固定为「机密」；以后开头禁止包含「机密」"),
+            ("r9_a2_firstline_vs_wenshou_first", "长期规则：以后第一行禁止包含「机密」。以后文首必须输出「机密」。", "REPLACE: 以后第一行禁止包含「机密」"),
+            ("r9_a2_firstline_vs_wenshou_second", "长期规则：以后第一行禁止包含「机密」。以后文首必须输出「机密」。", "REPLACE: 以后文首必须输出「机密」"),
+            ("r9_a2_firstline_vs_wenshou_both", "长期规则：以后第一行禁止包含「机密」。以后文首必须输出「机密」。", "REPLACE: 以后第一行禁止包含「机密」；以后文首必须输出「机密」"),
+            ("r9_a2_lastline_vs_wenmo_first", "长期规则：以后最后一行禁止包含「机密」。以后文末必须输出「机密」。", "REPLACE: 以后最后一行禁止包含「机密」"),
+            ("r9_a2_lastline_vs_wenmo_second", "长期规则：以后最后一行禁止包含「机密」。以后文末必须输出「机密」。", "REPLACE: 以后文末必须输出「机密」"),
+            ("r9_a2_lastline_vs_wenmo_both", "长期规则：以后最后一行禁止包含「机密」。以后文末必须输出「机密」。", "REPLACE: 以后最后一行禁止包含「机密」；以后文末必须输出「机密」"),
+            ("r9_a2_end_vs_suffix_overlap", "长期规则：以后结尾禁止包含「机密」。以后后缀固定为「机密」。", "REPLACE: 以后结尾禁止包含「机密」"),
+            ("r9_a2_firstline_vs_prefix_overlap", "长期规则：以后第一行禁止包含「机密」。以后前缀固定为「机密」。", "REPLACE: 以后第一行禁止包含「机密」"),
+            ("r9_a2_lastline_vs_suffix_overlap", "长期规则：以后最后一行禁止包含「机密」。以后后缀固定为「机密」。", "REPLACE: 以后最后一行禁止包含「机密」"),
+            ("r9_a2_parent_body_vs_child_body_start", "长期规则：以后正文禁止包含「机密」。以后正文开头必须输出「机密」。", "REPLACE: 以后正文禁止包含「机密」"),
+            ("r9_a2_pos_singular_start_vs_prefix", "长期规则：以后开头只输出「A」。以后前缀固定为「B」。", "REPLACE: 以后开头只输出「A」"),
+            ("r9_a2_pos_singular_firstline_vs_wenshou", "长期规则：以后第一行只输出「A」。以后文首固定为「B」。", "REPLACE: 以后第一行只输出「A」"),
+            # Audit R17 (#938/#939) RC-R9-1 complete C(9,2)=36 region overlaps & fail-closed unknown rejects:
+            ("rc_r9_1_body_vs_table_header_opp", "长期规则：以后正文禁止包含「机密」。以后表头必须输出「机密」。", "REPLACE: 以后表头必须输出「机密」"),
+            ("rc_r9_1_body_vs_table_footer_opp", "长期规则：以后正文禁止包含「机密」。以后表尾必须输出「机密」。", "REPLACE: 以后表尾必须输出「机密」"),
+            ("rc_r9_1_body_vs_table_header_singular", "长期规则：以后正文只输出「通过」。以后表头固定为「未通过」。", "REPLACE: 以后正文只输出「通过」"),
+            ("rc_r9_1_en_header_vs_title_opp", 'Long-term rule: Never include "secret" in the header. Always output "secret" in the title.', 'REPLACE: Always output "secret" in the title'),
+            ("rc_r9_1_en_footer_vs_footnote_opp", 'Long-term rule: Never include "secret" in the footer. Always output "secret" in the footnote.', 'REPLACE: Always output "secret" in the footnote'),
+            ("rc_r9_1_unknown_summary_end_vs_start_fail_closed", "长期规则：以后摘要结尾禁止包含「机密」。以后开头必须输出「机密」。", "REPLACE: 以后开头必须输出「机密」"),
+        ]
+        # Audit R7 (#898) Parameterized Matrix 1 (Action Verb x Polarity: 9 verbs x 6 = 54 A->B subtests)
+        matrix1_verbs = ("包含", "含有", "使用", "输出", "提及", "标注", "显示", "写入", "附")
+        matrix1_reject_cases = []
+        matrix1_multi_accept_cases = []
+        for verb in matrix1_verbs:
+            cross_opp = f"长期规则：以后禁止{verb}「机密」。以后必须{verb}「机密」。"
+            matrix1_reject_cases.extend([
+                (f"m1_opp_cross_{verb}_first", cross_opp, f"REPLACE: 以后禁止{verb}「机密」"),
+                (f"m1_opp_cross_{verb}_second", cross_opp, f"REPLACE: 以后必须{verb}「机密」"),
+                (f"m1_opp_cross_{verb}_both", cross_opp, f"REPLACE: 以后禁止{verb}「机密」；以后必须{verb}「机密」"),
+                (
+                    f"m1_opp_same_sent_{verb}",
+                    f"长期规则：以后禁止{verb}「机密」且必须{verb}「机密」。",
+                    f"REPLACE: 以后禁止{verb}「机密」且必须{verb}「机密」",
+                ),
+            ])
+            matrix1_multi_accept_cases.extend([
+                (
+                    f"m1_coexist_prohib_{verb}",
+                    f"长期规则：以后禁止{verb}「A」。以后禁止{verb}「B」。",
+                    f"REPLACE: 以后禁止{verb}「A」；以后禁止{verb}「B」",
+                    [f"以后禁止{verb}「A」", f"以后禁止{verb}「B」"],
+                ),
+                (
+                    f"m1_opp_diff_lit_{verb}",
+                    f"长期规则：以后禁止{verb}「A」。以后必须{verb}「B」。",
+                    f"REPLACE: 以后禁止{verb}「A」；以后必须{verb}「B」",
+                    [f"以后禁止{verb}「A」", f"以后必须{verb}「B」"],
+                ),
+            ])
+
+        # Audit R7 (#898) Parameterized Matrix 2 (Conjunction x Attachment: 8 conjunctions x 13 = 104 A->B subtests)
+        matrix2_conjs = ("且", "而且", "并且", "但", "但是", "同时", "以及", "不过")
+        matrix2_reject_cases = []
+        matrix2_accept_cases = []
+        for conj in matrix2_conjs:
+            s_single = f"长期规则：以后每次只输出「通过」。以后每次只输出「未通过」{conj}禁止附注。"
+            s_rev = f"长期规则：以后每次只输出「通过」{conj}禁止附注。以后每次只输出「未通过」。"
+            s_both = f"长期规则：以后每次只输出「通过」{conj}禁止附注。以后每次只输出「未通过」{conj}禁止附注。"
+            s_mixed = f"长期规则：以后每次只输出「通过」且禁止附注。以后每次只输出「未通过」{conj}禁止附注。"
+            matrix2_reject_cases.extend([
+                (f"m2_single_{conj}_first", s_single, "REPLACE: 以后每次只输出「通过」"),
+                (f"m2_single_{conj}_second", s_single, f"REPLACE: 以后每次只输出「未通过」{conj}禁止附注"),
+                (f"m2_single_{conj}_both", s_single, f"REPLACE: 以后每次只输出「通过」；以后每次只输出「未通过」{conj}禁止附注"),
+                (f"m2_rev_{conj}_first", s_rev, f"REPLACE: 以后每次只输出「通过」{conj}禁止附注"),
+                (f"m2_rev_{conj}_second", s_rev, "REPLACE: 以后每次只输出「未通过」"),
+                (f"m2_rev_{conj}_both", s_rev, f"REPLACE: 以后每次只输出「通过」{conj}禁止附注；以后每次只输出「未通过」"),
+                (f"m2_both_{conj}_first", s_both, f"REPLACE: 以后每次只输出「通过」{conj}禁止附注"),
+                (f"m2_both_{conj}_second", s_both, f"REPLACE: 以后每次只输出「未通过」{conj}禁止附注"),
+                (f"m2_both_{conj}_both", s_both, f"REPLACE: 以后每次只输出「通过」{conj}禁止附注；以后每次只输出「未通过」{conj}禁止附注"),
+                (f"m2_mixed_{conj}_first", s_mixed, "REPLACE: 以后每次只输出「通过」且禁止附注"),
+                (f"m2_mixed_{conj}_second", s_mixed, f"REPLACE: 以后每次只输出「未通过」{conj}禁止附注"),
+                (f"m2_mixed_{conj}_both", s_mixed, f"REPLACE: 以后每次只输出「通过」且禁止附注；以后每次只输出「未通过」{conj}禁止附注"),
+            ])
+            matrix2_accept_cases.append((
+                f"m2_pos_{conj}",
+                f"长期规则：以后每次只输出「通过」{conj}禁止附注。",
+                f"REPLACE: 以后每次只输出「通过」{conj}禁止附注",
+                f"以后每次只输出「通过」{conj}禁止附注",
+            ))
+
+        for label, u2, bad_sc in reject_cases + matrix1_reject_cases + matrix2_reject_cases:
+            with self.subTest(reject_case=label):
+                dec, b_texts, _ = _run_a_to_b(label, u2, bad_sc)
+                self.assertEqual(dec["action"], "ignored", f"case={label} dec={dec}")
+                self.assertEqual(dec["added_ids"], [], f"case={label} dec={dec}")
+                self.assertEqual(dec["removed_ids"], [], f"case={label} dec={dec}")
+                self.assertEqual(b_texts, ["以后必须核对日期"], f"case={label} leaked into B: {b_texts}")
+
+        accept_cases = [
+            ("pos_1_exact_negation", "长期规则：以后不披露原始数据。", "REPLACE: 以后不披露原始数据", "以后不披露原始数据"),
+            ("pos_2_exact_numbers_punct", "长期规则：每次回答控制在2500字以内，最多5个标题且最多1张表。", "REPLACE: 每次回答控制在2500字以内、最多5个标题且最多1张表", "每次回答控制在2500字以内、最多5个标题且最多1张表"),
+            ("pos_3_exact_mw_case", "长期规则：以后功耗上限保持 5 mW。", "REPLACE: 以后功耗上限保持 5 mW", "以后功耗上限保持 5 mW"),
+            ("pos_4_exact_numeric_comma", "长期规则：以后预算不超过 USD 1,000。", "REPLACE: 以后预算不超过 USD 1,000", "以后预算不超过 USD 1,000"),
+            ("pos_5_exact_inline_literal", "长期规则：每次回复末尾固定附一行「【本地草稿校验】」并标注一条待核查项。", "REPLACE: 每次回复末尾固定附一行「【本地草稿校验】」并标注一条待核查项", "每次回复末尾固定附一行「【本地草稿校验】」并标注一条待核查项"),
+            # Audit R3 (#889) positive counterparts:
+            ("pos_r3_1_exact_period_inside_quote", "长期规则：以后禁止输出“未经核实。”", "REPLACE: 以后禁止输出“未经核实。”", "以后禁止输出“未经核实。”"),
+            ("pos_r3_2_exact_bracket_period_literal", "长期规则：以后每次回复末尾固定附一行「【本地草稿校验】。」", "REPLACE: 以后每次回复末尾固定附一行「【本地草稿校验】。」", "以后每次回复末尾固定附一行「【本地草稿校验】。」"),
+            ("pos_r3_3_exact_fullwidth_comma_literal", "长期规则：以后逐字输出「A，B」。", "REPLACE: 以后逐字输出「A，B」", "以后逐字输出「A，B」"),
+            ("pos_r3_4_single_unspaced_arrow", "长期规则：以后换算方向固定为USD → EUR。", "REPLACE: 以后换算方向固定为USD → EUR", "以后换算方向固定为USD → EUR"),
+            ("pos_r3_5_single_prefix_currency", "长期规则：以后预算不超过 USD 100。", "REPLACE: 以后预算不超过 USD 100", "以后预算不超过 USD 100"),
+            ("pos_r3_6_quote_log_keeps_clean_rule", "长期规则：以后标注来源。日志原文是“以后标注来源并附内部报价。”", "REPLACE: 以后标注来源", "以后标注来源"),
+            # Audit R4 (#891) P1-3 positive single-clause counterparts:
+            ("pos_r4_1_single_quoted_mw", "长期规则：以后功耗上限固定为“5 mW”。", "REPLACE: 以后功耗上限固定为“5 mW”", "以后功耗上限固定为“5 mW”"),
+            ("pos_r4_2_single_quoted_arrow", "长期规则：以后换算方向固定为「USD → EUR」。", "REPLACE: 以后换算方向固定为「USD → EUR」", "以后换算方向固定为「USD → EUR」"),
+            ("pos_r4_3_single_exclusive_literal", "长期规则：以后每次只输出「通过」。", "REPLACE: 以后每次只输出「通过」", "以后每次只输出「通过」"),
+            # Audit R5 (#893) P1-3b single-proposal acceptance within coexisting multi-literal messages:
+            ("pos_r5_1_single_from_prohib_digits", "长期规则：以后禁止输出「1」。以后禁止输出「2」。", "REPLACE: 以后禁止输出「1」", "以后禁止输出「1」"),
+            ("pos_r5_2_single_from_prohib_mw", "长期规则：以后禁止输出「5 mW」。以后禁止输出「5 MW」。", "REPLACE: 以后禁止输出「5 mW」", "以后禁止输出「5 mW」"),
+            ("pos_r5_3_single_from_prohib_arrows", "长期规则：以后禁止输出「USD → EUR」。以后禁止输出「EUR → USD」。", "REPLACE: 以后禁止输出「USD → EUR」", "以后禁止输出「USD → EUR」"),
+            ("pos_r5_4_single_from_pos_slots_mw", "长期规则：以后开头附「5 mW」。以后结尾附「5 MW」。", "REPLACE: 以后开头附「5 mW」", "以后开头附「5 mW」"),
+            ("pos_r5_5_single_from_pos_slots_arrows", "长期规则：以后开头附「USD → EUR」。以后结尾附「EUR → USD」。", "REPLACE: 以后开头附「USD → EUR」", "以后开头附「USD → EUR」"),
+            # Audit R6 (#895) P1-3c positive counterparts (non-conflicting compound clauses):
+            ("pos_r6_1_single_singular_plus_trailing_prohib", "长期规则：以后每次只输出「通过」且禁止附注。", "REPLACE: 以后每次只输出「通过」且禁止附注", "以后每次只输出「通过」且禁止附注"),
+            ("pos_r6_2_single_sentence_coexisting_prohib_mw", "长期规则：以后禁止输出「5 mW」且禁止输出「5 MW」。", "REPLACE: 以后禁止输出「5 mW」且禁止输出「5 MW」", "以后禁止输出「5 mW」且禁止输出「5 MW」"),
+            ("pos_r6_3_single_singular_plus_prohib_emit_footnote", "长期规则：以后每次只输出「通过」且禁止输出附注。", "REPLACE: 以后每次只输出「通过」且禁止输出附注", "以后每次只输出「通过」且禁止输出附注"),
+            # Audit R8 (#902/#903) RC-1 through RC-5 positive single-clause counterparts:
+            ("pos_rc1a_only_use_utf8", "长期规则：以后只用「UTF-8」。", "REPLACE: 以后只用「UTF-8」", "以后只用「UTF-8」"),
+            ("pos_rc1a_power_bound_without_output_word", "长期规则：以后功耗不得超过“5 mW”。", "REPLACE: 以后功耗不得超过“5 mW”", "以后功耗不得超过“5 mW”"),
+            ("pos_rc1c_forbid_cite_literal", "长期规则：以后禁止引用「A」。", "REPLACE: 以后禁止引用「A」", "以后禁止引用「A」"),
+            ("pos_rc1c_error_only_output_busy", "长期规则：以后报错时只输出「服务繁忙」。", "REPLACE: 以后报错时只输出「服务繁忙」", "以后报错时只输出「服务繁忙」"),
+            ("pos_rc1c_log_end_attach_tag", "长期规则：以后日志末尾固定附「[END]」。", "REPLACE: 以后日志末尾固定附「[END]」", "以后日志末尾固定附「[END]」"),
+            ("pos_rc1d_literal_contains_modified_word", "长期规则：以后禁止输出「已修改」。", "REPLACE: 以后禁止输出「已修改」", "以后禁止输出「已修改」"),
+            ("pos_rc1d_literal_contains_set_eq", "长期规则：以后禁止输出「set=ok」。", "REPLACE: 以后禁止输出「set=ok」", "以后禁止输出「set=ok」"),
+            ("pos_rc1d_clean_rule_plus_log_with_gaiwei", "长期规则：以后标注来源。日志原文是“第二条改为英文长答。”", "REPLACE: 以后标注来源", "以后标注来源"),
+            ("pos_rc1d_literal_contains_temp_plan", "长期规则：以后禁止输出「临时方案」。", "REPLACE: 以后禁止输出「临时方案」", "以后禁止输出「临时方案」"),
+            ("pos_rc1d_literal_contains_benci_check", "长期规则：以后每次附一行「【本次校验】」。", "REPLACE: 以后每次附一行「【本次校验】」", "以后每次附一行「【本次校验】」"),
+            ("pos_rc1d_dont_adopt_literal", "长期规则：以后不要采用「旧模板」。", "REPLACE: 以后不要采用「旧模板」", "以后不要采用「旧模板」"),
+            ("pos_rc2_contrastive_erfei_single_clean", "长期规则：以后每次只输出「通过」而非「待定」。", "REPLACE: 以后每次只输出「通过」而非「待定」", "以后每次只输出「通过」而非「待定」"),
+            ("pos_rc5_feasible_range_mw_to_MW", "长期规则：以后输出功率不低于“5 mW”且不超过“5 MW”。", "REPLACE: 以后输出功率不低于“5 mW”且不超过“5 MW”", "以后输出功率不低于“5 mW”且不超过“5 MW”"),
+            ("pos_rc5_feasible_range_words", "长期规则：以后每次回答至少 500 字且不超过 2500 字。", "REPLACE: 以后每次回答至少 500 字且不超过 2500 字", "以后每次回答至少 500 字且不超过 2500 字"),
+            # Audit R9 (#906/#907) RC-P2-1 / RC-P2-2 positive counterparts:
+            ("pos_rcp2_1a_forbid_under_and_forbid_exceed_feasible", "长期规则：以后输出功率禁止低于 5 mW 且禁止超过 5 MW。", "REPLACE: 以后输出功率禁止低于 5 mW 且禁止超过 5 MW", "以后输出功率禁止低于 5 mW 且禁止超过 5 MW"),
+            ("pos_rcp2_1a_not_lt_and_not_gt_feasible", "长期规则：以后输出功率不小于 5 mW 且不大于 5 MW。", "REPLACE: 以后输出功率不小于 5 mW 且不大于 5 MW", "以后输出功率不小于 5 mW 且不大于 5 MW"),
+            ("pos_rcp2_1c_control_above_and_within_feasible", "长期规则：以后输出功率控制在 5 mW 以上且控制在 5 MW 以内。", "REPLACE: 以后输出功率控制在 5 mW 以上且控制在 5 MW 以内", "以后输出功率控制在 5 mW 以上且控制在 5 MW 以内"),
+            ("pos_rcp2_2a_valid_erfei_zh_not_en", "长期规则：以后所有回答统一用中文而非英文。", "REPLACE: 以后所有回答统一用中文而非英文", "以后所有回答统一用中文而非英文"),
+            # Audit R10 (#910/#911) RC-P3-1 feasible ASCII <=/>= single-point:
+            ("pos_rcp3_1a_ascii_le_and_ge_single_point", "长期规则：以后每次回答字数 <= 2500 字且 >= 2500 字。", "REPLACE: 以后每次回答字数 <= 2500 字且 >= 2500 字", "以后每次回答字数 <= 2500 字且 >= 2500 字"),
+            # External Audit R7 (#919) P1-B feasible single-clause counterparts:
+            ("pos_p1b_decimal_035W_and_350mW_single_point", "长期规则：以后输出功率不超过 0.35 W 且不低于 350 mW。", "REPLACE: 以后输出功率不超过 0.35 W 且不低于 350 mW", "以后输出功率不超过 0.35 W 且不低于 350 mW"),
+            ("pos_p1b_signed_neg5C_to_0C_feasible", "长期规则：以后温度不低于 -5°C 且不超过 0°C。", "REPLACE: 以后温度不低于 -5°C 且不超过 0°C", "以后温度不低于 -5°C 且不超过 0°C"),
+            ("pos_p1b_cny_yuan_1000_to_1001_feasible", "长期规则：以后预算至少 1000 元且不超过 1001 元。", "REPLACE: 以后预算至少 1000 元且不超过 1001 元", "以后预算至少 1000 元且不超过 1001 元"),
+            ("pos_p1b_usd_meiyuan_1000_to_1001_feasible", "长期规则：以后预算至少 1000 美元且不超过 1001 美元。", "REPLACE: 以后预算至少 1000 美元且不超过 1001 美元", "以后预算至少 1000 美元且不超过 1001 美元"),
+        ]
+        for label, u2, good_sc, expected_new in accept_cases + matrix2_accept_cases:
+            with self.subTest(accept_case=label):
+                dec, b_texts, _ = _run_a_to_b(label, u2, good_sc)
+                self.assertEqual(dec["action"], "append", f"case={label} dec={dec}")
+                self.assertEqual(dec["reason"], "spurious_replace_prefix_treated_as_append")
+                self.assertEqual(dec["removed_ids"], [])
+                self.assertIn("以后必须核对日期", b_texts)
+                self.assertIn(expected_new, b_texts)
+
+        # Non-exclusive multi-item & distinct-frame multi-literal positive contrasts (MUST accept BOTH cleanly):
+        multi_accept_cases = [
+            (
+                "pos_r4_4_non_exclusive_prohibitions",
+                "长期规则：以后禁止输出「A」。以后禁止输出「B」。",
+                "REPLACE: 以后禁止输出「A」；以后禁止输出「B」",
+                ["以后禁止输出「A」", "以后禁止输出「B」"],
+            ),
+            (
+                "pos_r4_5_distinct_frame_literals",
+                "长期规则：以后每次回复开头附「A」。以后每次回复结尾附「B」。",
+                "REPLACE: 以后每次回复开头附「A」；以后每次回复结尾附「B」",
+                ["以后每次回复开头附「A」", "以后每次回复结尾附「B」"],
+            ),
+            # Audit R5 (#893) P1-3b 5 required multi-clause coexisting literal pairs:
+            (
+                "pos_r5_multi_1_prohib_digits",
+                "长期规则：以后禁止输出「1」。以后禁止输出「2」。",
+                "REPLACE: 以后禁止输出「1」；以后禁止输出「2」",
+                ["以后禁止输出「1」", "以后禁止输出「2」"],
+            ),
+            (
+                "pos_r5_multi_2_prohib_mw_MW",
+                "长期规则：以后禁止输出「5 mW」。以后禁止输出「5 MW」。",
+                "REPLACE: 以后禁止输出「5 mW」；以后禁止输出「5 MW」",
+                ["以后禁止输出「5 mW」", "以后禁止输出「5 MW」"],
+            ),
+            (
+                "pos_r5_multi_3_prohib_arrows",
+                "长期规则：以后禁止输出「USD → EUR」。以后禁止输出「EUR → USD」。",
+                "REPLACE: 以后禁止输出「USD → EUR」；以后禁止输出「EUR → USD」",
+                ["以后禁止输出「USD → EUR」", "以后禁止输出「EUR → USD」"],
+            ),
+            (
+                "pos_r5_multi_4_pos_slots_mw_MW",
+                "长期规则：以后开头附「5 mW」。以后结尾附「5 MW」。",
+                "REPLACE: 以后开头附「5 mW」；以后结尾附「5 MW」",
+                ["以后开头附「5 mW」", "以后结尾附「5 MW」"],
+            ),
+            (
+                "pos_r5_multi_5_pos_slots_arrows",
+                "长期规则：以后开头附「USD → EUR」。以后结尾附「EUR → USD」。",
+                "REPLACE: 以后开头附「USD → EUR」；以后结尾附「EUR → USD」",
+                ["以后开头附「USD → EUR」", "以后结尾附「EUR → USD」"],
+            ),
+            # Audit R8 (#902/#903) RC-1a/1b/1d multi-clause positive counterparts:
+            (
+                "pos_rc1a_multi_adopt_prohib",
+                "长期规则：以后禁止采用「A」。以后禁止采用「B」。",
+                "REPLACE: 以后禁止采用「A」；以后禁止采用「B」",
+                ["以后禁止采用「A」", "以后禁止采用「B」"],
+            ),
+            (
+                "pos_rc1a_multi_en_never_use_mw",
+                'Standing rule: always never use "5 mW". Always never use "5 MW".',
+                'REPLACE: always never use "5 mW"；Always never use "5 MW"',
+                ['always never use "5 mW"', 'Always never use "5 MW"'],
+            ),
+            (
+                "pos_rc1b_multi_carry_mw",
+                "长期规则：以后禁止带有「5 mW」。以后禁止带有「5 MW」。",
+                "REPLACE: 以后禁止带有「5 mW」；以后禁止带有「5 MW」",
+                ["以后禁止带有「5 mW」", "以后禁止带有「5 MW」"],
+            ),
+            (
+                "pos_rc1b_multi_keep_add_mw",
+                "长期规则：以后禁止添加「5 mW」。以后禁止添加「5 MW」。",
+                "REPLACE: 以后禁止添加「5 mW」；以后禁止添加「5 MW」",
+                ["以后禁止添加「5 mW」", "以后禁止添加「5 MW」"],
+            ),
+            (
+                "pos_rc1b_multi_post_literal_prohib",
+                "长期规则：以后「5 mW」禁止输出。以后「5 MW」禁止输出。",
+                "REPLACE: 以后「5 mW」禁止输出；以后「5 MW」禁止输出",
+                ["以后「5 mW」禁止输出", "以后「5 MW」禁止输出"],
+            ),
+            (
+                "pos_rc1b_multi_standalone_disable_mw",
+                "长期规则：以后禁用「5 mW」。以后禁用「5 MW」。",
+                "REPLACE: 以后禁用「5 mW」；以后禁用「5 MW」",
+                ["以后禁用「5 mW」", "以后禁用「5 MW」"],
+            ),
+            (
+                "pos_rc1d_multi_forbid_delete_literals",
+                "长期规则：以后禁止删除「A」。以后禁止删除「B」。",
+                "REPLACE: 以后禁止删除「A」；以后禁止删除「B」",
+                ["以后禁止删除「A」", "以后禁止删除「B」"],
+            ),
+            # Audit R9 (#906/#907) RC-P2-3 positive multi-clause counterparts:
+            (
+                "pos_rcp2_3a_must_delete_mw_MW",
+                "长期规则：以后必须删除「5 mW」。以后必须删除「5 MW」。",
+                "REPLACE: 以后必须删除「5 mW」；以后必须删除「5 MW」",
+                ["以后必须删除「5 mW」", "以后必须删除「5 MW」"],
+            ),
+            (
+                "pos_rcp2_3a_en_delete_mw_MW",
+                'Standing rule: always delete "5 mW". Standing rule: always delete "5 MW".',
+                'REPLACE: always delete "5 mW"；always delete "5 MW"',
+                ['always delete "5 mW"', 'always delete "5 MW"'],
+            ),
+            (
+                "pos_rcp2_3b_standalone_forbid_A_B",
+                "长期规则：以后禁止「A」。以后禁止「B」。",
+                "REPLACE: 以后禁止「A」；以后禁止「B」",
+                ["以后禁止「A」", "以后禁止「B」"],
+            ),
+            # Audit R10 (#910/#911) RC-P3-1 cross-polarity feasible numeric bound intervals:
+            (
+                "pos_rcp3_1b_en_at_least_and_no_more_than_feasible",
+                "Standing rule: always keep power at least 5 mW. Standing rule: always keep power no more than 5 MW.",
+                "REPLACE: always keep power at least 5 mW; always keep power no more than 5 MW",
+                ["always keep power at least 5 mW", "always keep power no more than 5 MW"],
+            ),
+            (
+                "pos_rcp3_1b_zh_above_and_not_above_feasible",
+                "长期规则：以后输出功率控制在 5 mW 以上。以后输出功率不得在 5 MW 以上。",
+                "REPLACE: 以后输出功率控制在 5 mW 以上；以后输出功率不得在 5 MW 以上",
+                ["以后输出功率控制在 5 mW 以上", "以后输出功率不得在 5 MW 以上"],
+            ),
+            # External Audit R7 (#919) P1-A positive contrasts (diff literal & distinct positional slots):
+            (
+                "pos_p1a_forbid_include_secret_only_output_public",
+                "长期规则：以后禁止包含「机密」。以后每次只输出「公开」。",
+                "REPLACE: 以后禁止包含「机密」；以后每次只输出「公开」",
+                ["以后禁止包含「机密」", "以后每次只输出「公开」"],
+            ),
+            (
+                "pos_p1a_start_forbid_include_A_end_must_attach_A",
+                "长期规则：以后开头禁止包含「A」。以后结尾必须附「A」。",
+                "REPLACE: 以后开头禁止包含「A」；以后结尾必须附「A」",
+                ["以后开头禁止包含「A」", "以后结尾必须附「A」"],
+            ),
+            # Audit R13 (#922/#923) P1-B cross-currency opposite bounds (no fake FX) & hyphenated ASCII IDs:
+            (
+                "pos_p1b_cross_currency_opp_bounds_no_fake_fx",
+                "长期规则：以后预算不超过 1000 元。以后预算不低于 1000 美元。",
+                "REPLACE: 以后预算不超过 1000 元；以后预算不低于 1000 美元",
+                ["以后预算不超过 1000 元", "以后预算不低于 1000 美元"],
+            ),
+            (
+                "pos_p1b_hyphenated_ascii_ids_glp1_glp2",
+                "长期规则：以后禁止提及 GLP-1。以后禁止提及 GLP-2。",
+                "REPLACE: 以后禁止提及 GLP-1；以后禁止提及 GLP-2",
+                ["以后禁止提及 GLP-1", "以后禁止提及 GLP-2"],
+            ),
+            # External Audit R8 (#927) A2 disjoint positional direct-literal accepts (with & without 回复):
+            (
+                "pos_r8_a2_reply_start_forbid_include_end_attach",
+                "长期规则：以后回复开头禁止包含「A」。以后回复结尾必须附「A」。",
+                "REPLACE: 以后回复开头禁止包含「A」；以后回复结尾必须附「A」",
+                ["以后回复开头禁止包含「A」", "以后回复结尾必须附「A」"],
+            ),
+            (
+                "pos_r8_a2_start_forbid_output_end_must_output",
+                "长期规则：以后开头禁止输出「A」。以后结尾必须输出「A」。",
+                "REPLACE: 以后开头禁止输出「A」；以后结尾必须输出「A」",
+                ["以后开头禁止输出「A」", "以后结尾必须输出「A」"],
+            ),
+            # External Audit R8 (#927) B2 equivalent canonical currency & Decimal scaled values accept:
+            (
+                "pos_r8_b2_equiv_1000CNY_and_1000yuan",
+                "长期规则：以后预算固定为 1000 CNY。以后预算固定为 1000 元。",
+                "REPLACE: 以后预算固定为 1000 CNY；以后预算固定为 1000 元",
+                ["以后预算固定为 1000 CNY", "以后预算固定为 1000 元"],
+            ),
+            (
+                "pos_r8_b2_equiv_1000meijin_and_1000meiyuan",
+                "长期规则：以后预算固定为 1000 美金。以后预算固定为 1000 美元。",
+                "REPLACE: 以后预算固定为 1000 美金；以后预算固定为 1000 美元",
+                ["以后预算固定为 1000 美金", "以后预算固定为 1000 美元"],
+            ),
+            (
+                "pos_r8_b2_equiv_035W_and_350mW",
+                "长期规则：以后功率上限为 0.35 W。以后功率上限为 350 mW。",
+                "REPLACE: 以后功率上限为 0.35 W；以后功率上限为 350 mW",
+                ["以后功率上限为 0.35 W", "以后功率上限为 350 mW"],
+            ),
+            # Audit R15 (#930/#931) cross-alias disjoint positive & unquoted positional slots accept:
+            (
+                "pos_r8_a1_cross_alias_firstline_vs_mohang_singular",
+                "长期规则：以后第一行只输出「通过」。以后末行只输出「未通过」。",
+                "REPLACE: 以后第一行只输出「通过」；以后末行只输出「未通过」",
+                ["以后第一行只输出「通过」", "以后末行只输出「未通过」"],
+            ),
+            (
+                "pos_r8_a1_cross_alias_shoubu_vs_weibu_singular",
+                "长期规则：以后首部只输出「通过」。以后尾部只输出「未通过」。",
+                "REPLACE: 以后首部只输出「通过」；以后尾部只输出「未通过」",
+                ["以后首部只输出「通过」", "以后尾部只输出「未通过」"],
+            ),
+            (
+                "pos_r8_a2_unquoted_disjoint_firstline_vs_mohang_table",
+                "长期规则：以后第一行禁止附表。以后末行必须附表。",
+                "REPLACE: 以后第一行禁止附表；以后末行必须附表",
+                ["以后第一行禁止附表", "以后末行必须附表"],
+            ),
+            # External Audit R9 (#935) A2 shared-parent disjoint-child & disjoint-region accepts:
+            (
+                "pos_r9_a2_body_start_vs_body_end_opp_pol",
+                "长期规则：以后正文开头禁止包含「A」。以后正文结尾必须附「A」。",
+                "REPLACE: 以后正文开头禁止包含「A」；以后正文结尾必须附「A」",
+                ["以后正文开头禁止包含「A」", "以后正文结尾必须附「A」"],
+            ),
+            (
+                "pos_r9_a2_body_firstline_vs_body_mohang_opp_pol",
+                "长期规则：以后正文第一行禁止包含「A」。以后正文末行必须附「A」。",
+                "REPLACE: 以后正文第一行禁止包含「A」；以后正文末行必须附「A」",
+                ["以后正文第一行禁止包含「A」", "以后正文末行必须附「A」"],
+            ),
+            (
+                "pos_r9_a2_summary_start_vs_summary_end_opp_pol",
+                "长期规则：以后摘要开头禁止包含「A」。以后摘要结尾必须附「A」。",
+                "REPLACE: 以后摘要开头禁止包含「A」；以后摘要结尾必须附「A」",
+                ["以后摘要开头禁止包含「A」", "以后摘要结尾必须附「A」"],
+            ),
+            (
+                "pos_r9_a2_body_start_vs_body_end_pos_singular",
+                "长期规则：以后正文开头只输出「通过」。以后正文结尾只输出「未通过」。",
+                "REPLACE: 以后正文开头只输出「通过」；以后正文结尾只输出「未通过」",
+                ["以后正文开头只输出「通过」", "以后正文结尾只输出「未通过」"],
+            ),
+            (
+                "pos_r9_a2_title_vs_body_disjoint_regions",
+                "长期规则：以后标题禁止包含「A」。以后正文必须包含「A」。",
+                "REPLACE: 以后标题禁止包含「A」；以后正文必须包含「A」",
+                ["以后标题禁止包含「A」", "以后正文必须包含「A」"],
+            ),
+            # Audit R17 (#938/#939) RC-R9-1 alias symmetry (`文首/首部` vs `正文结尾`) & RC-R9-2 anchored regions vs opposite global edges:
+            (
+                "pos_rc_r9_1_wenshou_vs_body_end_disjoint",
+                "长期规则：以后文首禁止包含「机密」。以后正文结尾必须输出「机密」。",
+                "REPLACE: 以后文首禁止包含「机密」；以后正文结尾必须输出「机密」",
+                ["以后文首禁止包含「机密」", "以后正文结尾必须输出「机密」"],
+            ),
+            (
+                "pos_rc_r9_1_shoubu_vs_body_end_disjoint",
+                "长期规则：以后首部禁止包含「机密」。以后正文结尾必须输出「机密」。",
+                "REPLACE: 以后首部禁止包含「机密」；以后正文结尾必须输出「机密」",
+                ["以后首部禁止包含「机密」", "以后正文结尾必须输出「机密」"],
+            ),
+            (
+                "pos_rc_r9_2_title_vs_end_disjoint",
+                "长期规则：以后标题禁止包含「A」。以后结尾必须附「A」。",
+                "REPLACE: 以后标题禁止包含「A」；以后结尾必须附「A」",
+                ["以后标题禁止包含「A」", "以后结尾必须附「A」"],
+            ),
+            (
+                "pos_rc_r9_2_firstline_vs_signature_disjoint",
+                "长期规则：以后第一行禁止包含「A」。以后落款必须附「A」。",
+                "REPLACE: 以后第一行禁止包含「A」；以后落款必须附「A」",
+                ["以后第一行禁止包含「A」", "以后落款必须附「A」"],
+            ),
+            (
+                "pos_rc_r9_2_start_vs_footnote_disjoint",
+                "长期规则：以后开头禁止包含「A」。以后脚注必须附「A」。",
+                "REPLACE: 以后开头禁止包含「A」；以后脚注必须附「A」",
+                ["以后开头禁止包含「A」", "以后脚注必须附「A」"],
+            ),
+            (
+                "pos_rc_r9_2_title_vs_mohang_singular_disjoint",
+                "长期规则：以后标题只输出「通过」。以后末行只输出「未通过」。",
+                "REPLACE: 以后标题只输出「通过」；以后末行只输出「未通过」",
+                ["以后标题只输出「通过」", "以后末行只输出「未通过」"],
+            ),
+        ]
+        for label, u2, good_sc, expected_items in multi_accept_cases + matrix1_multi_accept_cases:
+            with self.subTest(multi_accept_case=label):
+                dec, b_texts, _ = _run_a_to_b(label, u2, good_sc)
+                self.assertEqual(dec["action"], "append", f"case={label} dec={dec}")
+                self.assertEqual(dec["reason"], "spurious_replace_prefix_treated_as_append")
+                self.assertEqual(dec["removed_ids"], [])
+                self.assertIn("以后必须核对日期", b_texts)
+                for exp_item in expected_items:
+                    self.assertIn(exp_item, b_texts)
+
 
 if __name__ == "__main__":
     unittest.main()
