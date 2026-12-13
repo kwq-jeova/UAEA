@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import codecs
 import os
+import shutil
 import sys
 import time
+import unicodedata
 from typing import Callable
 
 
@@ -64,6 +66,9 @@ def _read_raw_utf8_line(prompt: str, *, on_idle=None, timeout=None) -> str:
     old_settings = termios.tcgetattr(fd)
     state = _Utf8LineState()
     deadline = None if timeout is None else time.monotonic() + timeout
+    # Daily's leading newline separates turns; it is not part of the editable row.
+    edit_prompt = prompt.rpartition("\n")[2]
+    displayed = ""
     sys.stdout.write(prompt)
     sys.stdout.flush()
     try:
@@ -74,7 +79,7 @@ def _read_raw_utf8_line(prompt: str, *, on_idle=None, timeout=None) -> str:
             data = os.read(fd, 1)
             action = state.feed(data)
             if action == "submit":
-                sys.stdout.write("\n")
+                sys.stdout.write("\r\n")
                 sys.stdout.flush()
                 return state.text()
             if action == "interrupt":
@@ -82,14 +87,37 @@ def _read_raw_utf8_line(prompt: str, *, on_idle=None, timeout=None) -> str:
             if action == "eof":
                 raise EOFError
             if action == "redraw":
-                _redraw(prompt, state.text())
+                value = state.text()
+                _redraw(edit_prompt, displayed, value)
+                displayed = value
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
 
 
-def _redraw(prompt: str, value: str) -> None:
-    sys.stdout.write("\r\x1b[2K" + prompt + value)
+def _redraw(prompt: str, previous: str, value: str) -> None:
+    if value.startswith(previous):
+        # Let the terminal wrap newly typed text exactly once.
+        sys.stdout.write(value[len(previous):])
+    else:
+        columns, lines = shutil.get_terminal_size()
+        wraps = _wrapped_rows(prompt + previous, columns)
+        clear = "\r\x1b[2K" + "\x1b[A\x1b[2K" * min(wraps, lines - 1)
+        sys.stdout.write(clear + prompt + value)
     sys.stdout.flush()
+
+
+def _wrapped_rows(text: str, columns: int) -> int:
+    rows = column = 0
+    for char in text:
+        if unicodedata.combining(char):
+            continue
+        width = 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+        # A full row wraps only when the next character arrives.
+        if column + width > columns:
+            rows += 1
+            column = 0
+        column += width
+    return rows
 
 
 class _Utf8LineState:
