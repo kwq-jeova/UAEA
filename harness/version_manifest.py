@@ -47,7 +47,11 @@ def _platform_record(tag: str, record: dict[str, Any], platform_key: str | None)
 
 
 def identify_harness(binary: Path) -> dict[str, Any]:
-    for tag, record in load_manifest()["versions"].items():
+    manifest = load_manifest()
+    for version, record in manifest.get("rtx5090d_releases", {}).items():
+        if binary == Path(record["binary"]).expanduser():
+            return {**record, "tag": "rust-v" + version, "binary": str(binary), "platform": "rtx5090d"}
+    for tag, record in manifest["versions"].items():
         for platform_key in (None, *record.get("platforms", {})):
             candidate = _platform_record(tag, record, platform_key)
             if binary == Path(candidate["binary"]):
@@ -77,7 +81,7 @@ def verify_binary_digest(binary: Path, record: dict[str, Any]) -> None:
 
     expected_bwrap = record.get("bwrap_sha256")
     if expected_bwrap:
-        bwrap = binary.parent / "codex-resources" / "bwrap"
+        bwrap = binary.parent / record.get("bwrap_relative_to_binary", "codex-resources/bwrap")
         digest = hashlib.sha256(bwrap.read_bytes()).hexdigest()
         if digest != expected_bwrap:
             raise RuntimeError("Bundled bwrap checksum does not match the pinned manifest")
@@ -91,6 +95,8 @@ def verify_binary_platform(binary: Path, record: dict[str, Any]) -> None:
     if host not in targets:
         raise RuntimeError(f"Unsupported Harness execution platform: {host}")
     target, machine = targets[host]
+    if host == "linux-x86_64" and record.get("platform") == "rtx5090d":
+        target = "x86_64-unknown-linux-musl"
     if record.get("build_target") not in (None, target):
         raise RuntimeError(f"Harness platform mismatch: {record['build_target']} on {host}")
     with binary.open("rb") as stream:

@@ -325,6 +325,21 @@ class ContractTests(unittest.TestCase):
         self.assertEqual([x.status for x in self.store.objects
                           if x.object_type == "semantic_interpretation"], ["candidate"])
 
+    def test_sidecar_only_rejects_inline_metadata_with_a_bound_receipt(self):
+        adapter = self.codex()
+        adapter.inline_interpretation = False
+        self.assertNotIn("_uaea_interpretation", adapter.dynamic_tools()[0]["inputSchema"]["properties"])
+        proposal = {**self.action().parameters, "_uaea_interpretation": {"items": [{"quote": "invented"}]}}
+        result = adapter.dispatch({"callId": "bad", "tool": "web_search", "arguments": proposal})
+        self.assertFalse(result.ok)
+        self.assertEqual(result.execution_decision["reason"], "inline_interpretation_not_supported")
+        self.assertEqual(result.execution_decision["proposed_parameters"], proposal)
+        self.assertFalse(self.calls)
+        self.assertEqual(self.store.step_runs[-1].execution_observation_id, result.observation.observation_id)
+        self.assertTrue(adapter.dispatch({"callId": "retry", "tool": "web_search",
+                                          "arguments": self.action().parameters}).ok)
+        self.assertEqual(len(self.calls), 1)
+
     def test_projection_failure_and_replay_preserve_authoritative_success(self):
         adapter = self.codex(budget=1)
         wire = {"callId": "delivered", "tool": "web_search", "arguments": self.action().parameters}

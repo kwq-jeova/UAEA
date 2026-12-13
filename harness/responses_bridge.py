@@ -27,6 +27,22 @@ HOP_HEADERS = frozenset({
 })
 
 
+def _without_native_questions(request):
+    """Harmony 0.26 cannot route Codex 0.177's namespaced native question."""
+    tools = request.get("tools") or []
+    kept = [t for t in tools if not (
+        t.get("type") == "namespace" and t.get("name") == "message_user"
+        and [child.get("name") for child in t.get("tools", [])] == ["request_user_input"]
+    )]
+    if len(kept) == len(tools):
+        return request, ()
+    return dict(request, tools=kept), ({
+        "decision": "omit_unsupported_message_user_namespace",
+        "turn_id": "", "call_id": "", "item_id": "",
+        "creates_execution_or_authorization": False,
+    },)
+
+
 class ProviderHistoryBridge:
     """Loopback Responses transport; only outgoing history copies are projected."""
 
@@ -57,6 +73,7 @@ class ProviderHistoryBridge:
         self.audit = RequestAudit(audit_path) if audit_path is not None else None
         self.audit_errors = 0
         self.stream_observer = stream_observer
+        self.omit_native_questions = False
         self.stream_observer_errors = 0
         self._runtime_context: dict[str, Any] | None = None
         self._restored_context_local = threading.local()
@@ -127,9 +144,12 @@ class ProviderHistoryBridge:
                             self.send_error(400, "Responses request must be an object")
                             return
                         projection = project_provider_history(request, max_goal_history_bytes=owner.max_recovery_bytes)
+                        projected, compatibility = projection.request, ()
+                        if owner.omit_native_questions:
+                            projected, compatibility = _without_native_questions(projected)
                         forwarded, restoration = owner.restore_runtime_context(
-                            projection.request, compact=self.path.split("?", 1)[0] == "/v1/responses/compact")
-                        decisions = projection.decisions + tuple(restoration)
+                            projected, compact=self.path.split("?", 1)[0] == "/v1/responses/compact")
+                        decisions = projection.decisions + compatibility + tuple(restoration)
                         if decisions or forwarded != request:
                             body = json.dumps(forwarded, ensure_ascii=False).encode("utf-8")
                         sequence = owner._record(decisions, self.headers.get("thread-id", ""))

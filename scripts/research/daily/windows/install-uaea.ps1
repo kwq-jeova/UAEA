@@ -2,7 +2,8 @@
 param(
     [string]$SourceDirectory = $PSScriptRoot,
     [string]$InstallRoot = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules\UAEA'),
-    [string]$Distro,
+    [Alias('WslDistro')][string]$Distro,
+    [ValidateSet('daily','5090d')][string]$LauncherProfile = 'daily',
     [string]$DailyDir,
     [switch]$SkipCommandCheck
 )
@@ -14,6 +15,13 @@ if (!(Test-Path -LiteralPath $entry -PathType Leaf)) { throw "找不到 $entry" 
 if ($SourceDirectory -match '^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)\\(.+)\\windows$') {
     if (!$Distro) { $Distro = $Matches[1] }
     if (!$DailyDir) { $DailyDir = '/' + $Matches[2].Replace('\', '/') }
+}
+if ($LauncherProfile -eq '5090d' -and $Distro -and !$DailyDir -and $SourceDirectory -match '^[A-Za-z]:\\') {
+    $linuxWindows = & wsl.exe -d $Distro --exec wslpath -a ($SourceDirectory.Replace('\','/'))
+    if ($LASTEXITCODE -ne 0 -or $linuxWindows -notmatch '^(/.+)/windows$') { throw 'Cannot locate the WSL checkout' }
+    $DailyDir = $Matches[1]
+    & wsl.exe -d $Distro --exec test -f "$DailyDir/windows/uaea.ps1"
+    if ($LASTEXITCODE -ne 0) { throw 'Windows and WSL checkout paths disagree' }
 }
 if (!$Distro -or !$DailyDir -or !$DailyDir.StartsWith('/')) {
     throw '请将 -SourceDirectory 指向 WSL 仓库中的 daily\windows 目录，或显式指定 -Distro 与 -DailyDir。'
@@ -113,13 +121,13 @@ function uaea {
     $maxReloads = 1
     for ($attempt = 0; $attempt -le $maxReloads; $attempt++) {
         $reloadState = @{Reload=$false}
-        & (Join-Path $PSScriptRoot 'launcher.ps1') @PSBoundParameters -Distro $dist -DailyDir $daily -ReloadState $reloadState
+        & (Join-Path $PSScriptRoot 'launcher.ps1') @PSBoundParameters -Distro $dist -DailyDir $daily -ReloadState $reloadState -LauncherProfile '__PROFILE__'
         if (!$reloadState.Reload) { break }
     }
 }
 Export-ModuleMember -Function uaea
 '@
-$content = $content.Replace('__DISTRO__', $distroName.Replace("'", "''")).Replace('__DAILY__', $linuxDaily.Replace("'", "''"))
+$content = $content.Replace('__PROFILE__', $LauncherProfile).Replace('__DISTRO__', $distroName.Replace("'", "''")).Replace('__DAILY__', $linuxDaily.Replace("'", "''"))
 
 $defaultRoot = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules\UAEA'
 if (!$SkipCommandCheck -and $root.TrimEnd('\') -ieq $defaultRoot.TrimEnd('\')) {
@@ -158,6 +166,7 @@ $displayVersion = if ($gitCommit) { $gitCommit } else { 'sha-' + $uaeaSha.Substr
 $metaObj = [ordered]@{
     schema           = 'uaea.launcher-install.v1'
     source_dir       = $SourceDirectory
+    launcher_profile = $LauncherProfile
     git_commit       = $gitCommit
     display_version  = $displayVersion
     uaea_sha256      = $uaeaSha

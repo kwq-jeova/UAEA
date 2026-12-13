@@ -483,7 +483,11 @@ class HarnessEventNormalizer:
         elif item_type == "function_call":
             event_type = TOOL_CALL
         elif item_type == "function_call_output":
-            event_type = TOOL_RESULT
+            # Codex 0.170 also transports additionalContext in this envelope.
+            # An unpaired agent item is not an execution receipt. This does not
+            # authenticate it as a Host publication (the bridge verifies that).
+            event_type = (CONTEXT_MESSAGE if item.get("namespace") == "agent"
+                          and item.get("call_id") is None else TOOL_RESULT)
         else:
             event_type = RAW_EVENT
         return [

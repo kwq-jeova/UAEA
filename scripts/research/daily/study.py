@@ -133,7 +133,7 @@ class Capture(daily_host.Original):
   self.count=0;self.out=ACTIVE;self.arm=ARM;self.phase=PHASE;self.policy=POLICY;self.budget_stop=None;self.buffers={};self.event_sequences={};self.first_exception=None
   self.received_at=json.loads((self.out/"input.json").read_text())["received_at"]
   self.sink=daily_host.CaptureSession(Path(kw["audit_path"]).with_name("streams"),daily_host.Budget())
-  self.upstream_delivery=UpstreamDelivery()
+  self.upstream_delivery=UpstreamDelivery(harmony=ADAPTER=="gpt-oss-20b")
   self.answer_only=False
   self.phase_change=threading.Condition()
   self.emitted_web_calls={}
@@ -721,13 +721,15 @@ def make_app(out,store,guard,route):
  grant=json.loads((out/"input.json").read_text()).get("session_web_grant")
  dump(out/"web-access-policy.json",{"enabled":bool(names),"basis":("session_operator_command" if grant else "current_operator_input") if names else "offline","session_web_grant":grant,
       "input_sha256":digest(current.encode()),"tool_names":[b.tool_name for b in bindings]})
- adapter=daily_host.ResearchDocumentAdapter(registry,bindings,max_output_chars=12000)
+ rtx=ADAPTER=="gpt-oss-20b"
+ adapter=daily_host.ResearchDocumentAdapter(registry,bindings,max_output_chars=12000,inline_interpretation=not rtx)
  cfg={"model":"daily-cpu-fixture","context":65536} if CPU else launch_config()
  url="http://127.0.0.1:18437" if CPU else guarded_url(cfg)
  effort=P["limits"].get("reasoning_effort","none")
  if effort not in ("none","low","medium","high"):raise ValueError("Unsupported reasoning_effort: "+repr(effort))
  validated_temperature(P["limits"].get("temperature"))
- daily_host.write_config(out/"codex-home",url,cfg["context"],model=cfg["model"],n1x=(ADAPTER=="bolt-74b"),reasoning_effort=effort)
+ daily_host.write_config(out/"codex-home",url,cfg["context"],model=cfg["model"],n1x=(ADAPTER=="bolt-74b"),
+                         reasoning_effort=effort,research_isolation=rtx,native_questions=not rtx)
  app=ResearchApp(continuity=store,codex=daily_host.repl.DEFAULT_CODEX_BIN,codex_home=out/"codex-home",workspace=root,
   base_url=url,adapter=adapter,events_path=out/"app-server-events.jsonl",stderr_path=out/"stderr.log",
   turn_timeout=P["limits"]["hard_seconds"],model=cfg["model"],reasoning_effort=effort,

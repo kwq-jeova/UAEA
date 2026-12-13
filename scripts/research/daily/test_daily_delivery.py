@@ -4,6 +4,46 @@ import study  # Load the same Harness dependencies as the Daily entry.
 from daily_web import current_web_notice,web_activity
 
 class DailyDeliveryTests(unittest.TestCase):
+    def test_harmony_terminal_id_rebuild_requires_one_verified_stream(self):
+        from copy import deepcopy
+        from upstream_delivery import UpstreamDelivery
+
+        native = dict(delivery_complete=True, item_id="stream", answers=["answer"])
+        message = dict(id="stream", role="assistant", type="message", status="completed",
+                       content=[{"type": "output_text", "text": "answer"}])
+        start = dict(id="resp", model="gpt-oss-20b", status="in_progress")
+        frames = [
+            dict(type="response.created", sequence_number=0, response=start),
+            dict(type="response.output_item.added", sequence_number=2, output_index=1,
+                 item=dict(message, status="in_progress", content=[])),
+            dict(type="response.output_item.done", sequence_number=8, output_index=1, item=message),
+            dict(type="response.completed", sequence_number=9,
+                 response=dict(start, status="completed", output=[
+                     {"type": "reasoning", "id": "rs"}, dict(message, id="rebuilt")])),
+        ]
+
+        def check(events, harmony=True):
+            gate = UpstreamDelivery(harmony=harmony)
+            for frame in events:
+                gate.observe("r", frame)
+            return gate.classify(native, "r")
+
+        self.assertFalse(check(frames, False)["delivery_complete"])
+        self.assertEqual(check(frames)["harmony_id_binding"]["terminal_item_id"], "rebuilt")
+        for name, mutate in {
+            "wrong_response": lambda f: f[-1]["response"].update(id="other"),
+            "wrong_index": lambda f: f[1].update(output_index=2),
+            "different_body": lambda f: f[-1]["response"]["output"][1].update(content=[]),
+            "duplicate": lambda f: f.insert(2, f[2]),
+            "truncated": lambda f: f[-1]["response"].update(status="incomplete"),
+            "not_native": lambda f: f[2]["item"].update(id="other"),
+            "wrong_model": lambda f: f[0]["response"].update(model="other"),
+        }.items():
+            with self.subTest(name=name):
+                changed = deepcopy(frames)
+                mutate(changed)
+                self.assertFalse(check(changed)["delivery_complete"])
+
     def test_current_turn_date_follows_history(self):
         q={"tools":[],"input":[{"role":"user","content":"旧窗口2024年"}]}
         current_web_notice(q,[],received_at="2026-11-21T00:02:00+08:00")

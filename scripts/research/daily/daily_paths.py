@@ -17,7 +17,7 @@ DATA = Path(os.environ.get("UAEA_RUNTIME_BASE", LOCAL.get("runtime_base", Path.h
 _harness = os.environ.get("UAEA_HARNESS_BIN", LOCAL.get("harness"))
 HARNESS = Path(_harness).expanduser().resolve() if _harness else None
 ADAPTER = os.environ.get("UAEA_DAILY_ADAPTER", LOCAL.get("adapter", "generic"))
-if ADAPTER not in ("generic", "bolt-74b"):
+if ADAPTER not in ("generic", "bolt-74b", "gpt-oss-20b"):
     raise ValueError("Unknown Daily adapter: " + str(ADAPTER))
 
 KNOWN_LAUNCH_BUNDLES = ("bolt-64k-launch", "bolt-64k-b1-launch")
@@ -41,6 +41,9 @@ def launch_bundle_dir():
     return bundle
 
 def launch_config():
+    if ADAPTER == "gpt-oss-20b":
+        from rtx5090d_repl import MODEL, PORT
+        return {"model": MODEL, "port": PORT, "context": 32768}
     return json.loads((launch_bundle_dir() / "isolated-launch/config.json").read_text(encoding="utf-8"))
 
 def guarded_url(config):
@@ -52,5 +55,5 @@ def guarded_url(config):
 def read_plan():
     plan = json.loads((CODE/"plan.json").read_text(encoding="utf-8"))
     profiles = plan.pop("adapter_limits")
-    plan["limits"].update(profiles[ADAPTER])
+    plan["limits"].update(profiles["generic" if ADAPTER == "gpt-oss-20b" else ADAPTER])
     return plan

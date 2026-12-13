@@ -174,9 +174,11 @@ class HarnessDynamicToolAdapter:
         *,
         max_output_chars: int = 4000,
         execution_boundary: Any | None = None,
+        inline_interpretation: bool = True,
     ) -> None:
         self.registry = registry
         self.execution_boundary = execution_boundary
+        self.inline_interpretation = inline_interpretation
         self.bindings = tuple(bindings)
         self.max_output_chars = max(1, int(max_output_chars))
         self._bindings_by_tool = {binding.tool_name: binding for binding in self.bindings}
@@ -189,7 +191,7 @@ class HarnessDynamicToolAdapter:
 
     def dynamic_tools(self) -> list[dict[str, Any]]:
         specs = [deepcopy(binding.to_app_server_spec()) for binding in self.bindings]
-        if self.execution_boundary is not None:
+        if self.execution_boundary is not None and self.inline_interpretation:
             from .semantic_interpretation import INTERPRETATION_SCHEMA
             for spec in specs:
                 properties = spec["inputSchema"].setdefault("properties", {})
@@ -218,7 +220,9 @@ class HarnessDynamicToolAdapter:
                         else self.execution_boundary)
             # Decode only. Interpretation never becomes authority via Codex metadata.
             from .semantic_interpretation import record_interpretation
-            interpretation = arguments.pop("_uaea_interpretation", None)
+            # When not offered, preserve unsolicited metadata on the proposal
+            # for an ordinary, identity-bound rejection by the shared contract.
+            interpretation = arguments.pop("_uaea_interpretation", None) if self.inline_interpretation else None
             if interpretation is not None:
                 contract = boundary.resolve_contract()
                 record_interpretation(

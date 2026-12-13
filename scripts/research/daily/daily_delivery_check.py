@@ -356,7 +356,8 @@ def verify_text_only_source(node,thread):
     recorded=result["delivery_validation"]
     rid=recorded["upstream_request_id"]
     if not isinstance(rid,str) or not re.fullmatch(r"[a-zA-Z0-9_-]+",rid):raise ValueError("Invalid upstream ID")
-    upstream=UpstreamDelivery()
+    from daily_paths import ADAPTER
+    upstream=UpstreamDelivery(harmony=ADAPTER=="gpt-oss-20b")
     for line in (node/"streams"/rid/"upstream.sse").read_bytes().splitlines():
         if line.startswith(b"data: {"):upstream.observe(rid,json.loads(line[6:]))
     joined=classified_delivery(node,upstream.classify(native,rid),recorded.get("final_only_attempt"))

@@ -160,6 +160,9 @@ def runtime_facts_context(
                 "and waits for an actual stdin reply. No option is auto-selected. Cancel or timeout "
                 "interrupts the current turn and grants no permission. Use clarification when needed; "
                 "ordinary turns need not ask a question. Answers do not automatically override UAEA authorization."
+                if (harness_config or {}).get("features", {}).get("default_mode_request_user_input") is not False
+                else "Native request_user_input is disabled. Ask in conversation and await the user's reply "
+                "when necessary. Asking a question never grants permission."
             ),
             "uaea.runtime_facts.capabilities": application_context(
                 "Runtime fact: consult uaea.effective_capability_state for available UAEA dynamic tools. "

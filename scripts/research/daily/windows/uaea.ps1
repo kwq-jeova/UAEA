@@ -1,8 +1,9 @@
 ﻿param(
-    [ValidateSet("menu", "sessions", "removed", "list", "status", "storage", "help")]
+    [ValidateSet("menu", "sessions", "removed", "list", "status", "storage", "help", "h170", "h177", "research", "shadow", "rehearsal")]
     [string]$Action = "menu",
     [string]$Distro = $env:UAEA_LAUNCHER_DISTRO,
     [string]$DailyDir = $env:UAEA_DAILY_DIR,
+    [ValidateSet('daily','5090d')][string]$LauncherProfile = 'daily',
     [ValidateSet('standard','b1-a','b1-b')]
     [string]$LaunchMode,
     [hashtable]$ReloadState = $null,
@@ -20,7 +21,21 @@ if (!$Distro -or !$DailyDir -or !$DailyDir.StartsWith('/')) {
 }
 $DailyDir = $DailyDir.TrimEnd('/')
 $WslExe = Join-Path $env:SystemRoot 'System32\wsl.exe'
+if ($LauncherProfile -eq '5090d') {
+    if ($PSBoundParameters.ContainsKey('LaunchMode')) { throw 'LaunchMode is only available for Daily.' }
+    if ($Action -eq 'help') { Write-Host 'uaea [h170|h177]: RTX 5090D REPL. uaea research|shadow|rehearsal: Daily 0.177; /quit stops service.'; return }
+    $daily = $Action -in 'research','shadow','rehearsal'
+    if (!$daily -and $Action -notin 'menu','h170','h177') { throw "Daily command '$Action' is not part of the 5090D interactive profile." }
+    $version = if ($daily -or $Action -eq 'h177') { '0.177.0' } else { '0.170.0' }
+    $extra = @()
+    if ($daily) { $extra = @('--rtx-daily', $Action) }
+    Write-Host "[UAEA Windows] profile=5090d | gpt-oss-20b | 32768 | Harness $version"
+    & $WslExe -d $Distro --exec python3 -B "$DailyDir/../../h3_harness_interactive_repl.py" --profile 5090d --rtx-harness $version @extra
+    if ($LASTEXITCODE -ne 0) { throw "5090D REPL exited with code $LASTEXITCODE" }
+    return
+}
 $script:LauncherScriptPath = $PSCommandPath
+if ($Action -in 'h170','h177','research','shadow','rehearsal') { throw 'This profile requires the 5090D launcher.' }
 $script:ExpectedShimVersion = 2
 $script:WideCellPattern = '[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE6F\uFF01-\uFF60\uFFE0-\uFFE6]'
 

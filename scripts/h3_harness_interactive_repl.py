@@ -38,6 +38,7 @@ from harness.semantic_state_adapter import (  # noqa: E402
     SEMANTIC_STATE_SCHEMA,
 )
 from harness.user_interaction import collect_answers, InputCancelled
+from harness.read_receipt_view import read_receipt_view
 from harness.responses_bridge import ProviderHistoryBridge  # noqa: E402
 from harness.semantic_promotion_audit import build_promotion_audit  # noqa: E402
 from harness.trajectory_writer import HarnessTrajectoryWriter  # noqa: E402
@@ -390,7 +391,8 @@ class InteractiveAppServer:
                 raise RuntimeError("Unsupported source-tagged research Harness")
             provenance["research_package"] = self.research_package
         disable_untrusted = (
-            (current_platform() == "linux-aarch64" or self.research_package is not None)
+            (current_platform() == "linux-aarch64" or self.research_package is not None
+             or (provenance.get("platform") == "rtx5090d" and self.execution_contract == "shared"))
             and reported_tuple is not None
             and reported_tuple >= (0, 170, 0)
         )
@@ -418,6 +420,10 @@ class InteractiveAppServer:
             timeout=self.turn_timeout,
             raw_events_path=self.events_path,
             audit_path=self.events_path.with_name("model-http-audit.jsonl"),
+        )
+        self._history_bridge.omit_native_questions = (
+            provenance.get("platform") == "rtx5090d" and provenance["tag"] == "rust-v0.177.0"
+            and self.harness_config.get("features", {}).get("default_mode_request_user_input") is False
         )
         self._history_bridge.start()
         config_path = self.codex_home / "config.toml"
@@ -687,7 +693,42 @@ class InteractiveAppServer:
             if status and status != "completed":
                 print(f"[HARNESS] turn/{status} error={error}", flush=True)
             else:
+                if (getattr(self, "execution_contract", None) == "shared"
+                        and (completion.get("params") or {}).get("threadId") == self.thread_id):
+                    self._show_read_receipts(turn, goal_input_id)
                 print("[HARNESS] turn/completed", flush=True)
+
+    def _show_read_receipts(self, turn, input_id):
+        final = next((item for item in reversed(turn.get("items") or [])
+                      if item.get("type") == "agentMessage"), None)
+        if not final or not turn.get("id") or turn.get("status") != "completed":
+            return
+        view = read_receipt_view(self.semantic_state.snapshot(self.thread_id),
+                                 thread_id=self.thread_id, turn_id=turn["id"], input_id=input_id,
+                                 answer=extract_text(final), item_id=final.get("id"))
+        if not view:
+            return
+        def describe(receipt):
+            if not receipt:
+                return "无可核对回执"
+            detail = " " + json_line(receipt["detail"]) if receipt.get("detail") else ""
+            return (f"{receipt['status']} (section={json_line(receipt['section_index'])}, "
+                    f"call={json_line(receipt['call_id'])}){detail}")
+        for entry in view["files"]:
+            if not (entry["current"] or entry["prior"]):
+                print(f"[UAEA 读取核对] {json_line(entry['path'])} 本轮及本工作流历史均无可核对回执；"
+                      "不能认定已读取、读取失败或文件不存在。", flush=True)
+                continue
+            prior = "；本工作流历史最近：" + describe(entry["prior"])
+            print(f"[UAEA 读取核对] {json_line(entry['path'])} 本轮最近："
+                  f"{describe(entry['current'])}{prior}", flush=True)
+        if view["omitted_files"]:
+            print(f"[UAEA 读取核对] 另有 {view['omitted_files']} 个路径未展示。", flush=True)
+        try:
+            with self.events_path.with_name("read-receipt-views.jsonl").open("a", encoding="utf-8") as stream:
+                stream.write(json_line(view) + "\n")
+        except OSError as exc:
+            print(f"[UAEA] read receipt diagnostic not persisted: {type(exc).__name__}", flush=True)
 
     def _turn_lifecycle(self, event: str) -> None:
         pending = self._pending_turn or {}
@@ -1336,6 +1377,7 @@ def _format_dynamic_tool_result(item: dict[str, Any]) -> str:
 
 
 def run(args: argparse.Namespace) -> int:
+    from harness.version_manifest import identify_harness
     try:
         load_web_environment()
     except WebEnvironmentError as exc:
@@ -1353,12 +1395,20 @@ def run(args: argparse.Namespace) -> int:
     codex_home = args.codex_home_root / f"interactive-{context_window}-{stamp}"
     workspace = args.workspace_root / f"interactive-{context_window}-{stamp}"
     result_dir.mkdir(parents=True, exist_ok=True)
-    workspace.mkdir(parents=True, exist_ok=True)
-    write_config(codex_home, base_url, context_window, model=model, n1x=getattr(args, "profile", "") == "n1x", reasoning_effort=getattr(args, "reasoning_effort", "none"))
+    rtx = getattr(args, "profile", "") == "5090d"
+    daily = getattr(args, "rtx_daily", None)
+    if not daily:
+        workspace.mkdir(parents=True, exist_ok=True)
+        # vLLM 0.26 Harmony rejects 0.177's message_user namespace before generation.
+        native_questions = not (rtx and identify_harness(args.codex_bin)["tag"] == "rust-v0.177.0")
+        write_config(codex_home, base_url, context_window, model=model, n1x=getattr(args, "profile", "") == "n1x",
+                     reasoning_effort=getattr(args, "reasoning_effort", "none"), research_isolation=rtx,
+                     native_questions=native_questions)
     (result_dir / "connection.json").write_text(json_line({
         "vllm_mode": "external" if external else "managed",
         "endpoint": base_url, "model": model, "context_window": context_window,
         "codex_binary": str(args.codex_bin),
+        "profile": getattr(args, "profile", "h3"),
     }) + "\n", encoding="utf-8")
 
     vllm_process: subprocess.Popen[Any] | None = None
@@ -1367,6 +1417,12 @@ def run(args: argparse.Namespace) -> int:
         if external:
             print(f"[CONNECT] caller-owned vLLM endpoint={base_url}/v1 model={model}", flush=True)
             health_seconds = wait_for_external_health(base_url, model, context_window, args.health_timeout)
+        elif rtx:
+            from rtx5090d_repl import start_service
+            print(f"[START] 5090D {model} 32K {base_url} offline Harmony vocabulary", flush=True)
+            vllm_process = start_service(result_dir / "vllm.log", args.vllm_root, args.model_root)
+            health_seconds = wait_for_health(base_url, vllm_process, args.health_timeout)
+            wait_for_external_health(base_url, model, context_window, 5)
         else:
             ensure_endpoint_not_serving(base_url)
             print(
@@ -1388,6 +1444,9 @@ def run(args: argparse.Namespace) -> int:
                 print(f"[DIAGNOSTICS] bounded generation/parser evidence: {result_dir / 'generation-diagnostics.jsonl'}", flush=True)
             health_seconds = wait_for_health(base_url, vllm_process, args.health_timeout)
         print(f"[READY] vLLM health OK in {health_seconds}s", flush=True)
+        if daily:
+            from rtx5090d_repl import run_daily
+            return run_daily(daily, result_dir, args.codex_bin, vllm_process)
 
         adapter = build_interactive_adapter(result_dir / "adapter")
         app = InteractiveAppServer(
@@ -1407,7 +1466,7 @@ def run(args: argparse.Namespace) -> int:
             goal_projection=getattr(args, "goal_projection", "optional"),
         )
         app.start()
-        print(f"[READY] source-built Codex app-server thread={app.thread_id}", flush=True)
+        print(f"[READY] Codex app-server thread={app.thread_id}", flush=True)
         print(f"[ARTIFACTS] {result_dir}", flush=True)
         print("[WAIT POLICY] Turn=" + ("unlimited" if app.turn_timeout is None else f"{app.turn_timeout}s")
               + "; user reply=" + ("unlimited" if app.user_input_timeout is None else f"{app.user_input_timeout}s")
@@ -1445,7 +1504,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     from harness.version_manifest import current_platform, selected_harness
 
     parser = argparse.ArgumentParser(description="Interactive UAEA H3 Harness bridge REPL.")
-    parser.add_argument("--profile", choices=("h3", "n1x"),
+    parser.add_argument("--profile", choices=("h3", "n1x", "5090d"),
                         default="n1x" if current_platform() == "linux-aarch64" else "h3")
     parser.add_argument("--context", type=int, choices=(32768, 65536))
     parser.add_argument("--experimental-context-64k", action="store_true",
@@ -1457,6 +1516,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Forwarded to Harness config and turn/start; default preserves existing profiles.")
     parser.add_argument("--result-root", type=Path)
     parser.add_argument("--codex-bin", type=Path)
+    parser.add_argument("--rtx-harness", choices=("0.170.0", "0.177.0"))
+    parser.add_argument("--rtx-daily", choices=("research", "shadow", "rehearsal"))
     parser.add_argument("--codex-home-root", type=Path)
     parser.add_argument("--workspace-root", type=Path)
     parser.add_argument("--vllm-root", type=Path, default=DEFAULT_VLLM_ROOT)
@@ -1480,15 +1541,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.turn_timeout < 0 or args.user_input_timeout < 0:
         parser.error("--turn-timeout and --user-input-timeout must be non-negative (0 disables the wait deadline)")
     n1x = args.profile == "n1x"
+    rtx = args.profile == "5090d"
     host = current_platform()
     required_host = "linux-aarch64" if n1x else "linux-x86_64"
     if host != required_host:
         parser.error(f"Profile {args.profile} requires {required_host}; current platform is {host}")
+    if args.rtx_harness and (not rtx or args.codex_bin):
+        parser.error("--rtx-harness is exclusive to 5090d and cannot override --codex-bin")
+    if args.rtx_daily and (not rtx or args.rtx_harness != "0.177.0"):
+        parser.error("5090D Daily requires --rtx-harness 0.177.0")
+    if rtx and args.codex_bin is None:
+        from harness.version_manifest import load_manifest
+        release = load_manifest()["rtx5090d_releases"][args.rtx_harness or "0.170.0"]
+        args.codex_bin = Path(release["binary"]).expanduser()
     if args.codex_bin is None:
         args.codex_bin = Path(selected_harness()["binary"])
     from harness.version_manifest import identify_harness
     selected_target = identify_harness(args.codex_bin).get("build_target")
     expected_target = "aarch64-unknown-linux-gnu" if n1x else "x86_64-unknown-linux-gnu"
+    if rtx and identify_harness(args.codex_bin).get("platform") == "rtx5090d":
+        expected_target = "x86_64-unknown-linux-musl"
     if selected_target not in (None, expected_target):
         parser.error(f"Harness binary target {selected_target} is incompatible with profile {args.profile}")
     n1x_profile = (json.loads((PROJECT_ROOT / "harness/n1x_profile.json").read_text())
@@ -1504,6 +1576,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "codex_home_root": local / "codex-home" / tag if n1x else DEFAULT_CODEX_HOME_ROOT,
         "workspace_root": local / "codex-workspace" / tag if n1x else DEFAULT_WORKSPACE_ROOT,
     }
+    if rtx:
+        from rtx5090d_repl import MODEL, PORT
+        tag = identify_harness(args.codex_bin)["tag"]
+        defaults.update(codex_home_root=DEFAULT_CODEX_HOME_ROOT.parent / "5090d" / tag,
+                        workspace_root=DEFAULT_WORKSPACE_ROOT.parent / "5090d" / tag)
+        defaults.update(base_url=f"http://127.0.0.1:{PORT}", model=MODEL)
+        args.model_root = Path("/opt/uaea-models/models") / MODEL
+        args.reasoning_effort = "low"
+        args.gpu_memory_utilization = 0.85
+        if args.generation_diagnostics or any(getattr(args, key) not in (None, defaults[key])
+                                              for key in ("base_url", "model", "context", "vllm_mode")):
+            parser.error("5090D requires its managed gpt-oss-20b 32K profile")
     for name, value in defaults.items():
         if getattr(args, name) is None:
             setattr(args, name, value)
@@ -1519,7 +1603,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("Use a loopback HTTP server root with an explicit port, excluding frozen 8001")
     if not args.model.strip():
         parser.error("Model name cannot be empty")
-    if args.vllm_mode == "managed" and (args.base_url != f"http://127.0.0.1:{DEFAULT_PORT}" or args.model != DEFAULT_MODEL):
+    if not rtx and args.vllm_mode == "managed" and (args.base_url != f"http://127.0.0.1:{DEFAULT_PORT}" or args.model != DEFAULT_MODEL):
         parser.error("Managed H3 keeps its validated endpoint/model; use external mode for overrides")
     if args.context == 65536 and not (n1x and args.vllm_mode == "external" and args.experimental_context_64k):
         parser.error("65536 requires N1X external mode and --experimental-context-64k")

@@ -291,7 +291,7 @@ def apply_runtime_config_overrides(
     return applied
 
 
-def write_config(home: Path, base_url: str, context_window: int, *, model: str = DEFAULT_MODEL, n1x: bool = False, reasoning_effort: str = "none", research_isolation: bool = False) -> None:
+def write_config(home: Path, base_url: str, context_window: int, *, model: str = DEFAULT_MODEL, n1x: bool = False, reasoning_effort: str = "none", research_isolation: bool = False, native_questions: bool = True) -> None:
     isolated = n1x or research_isolation
     if reasoning_effort not in {"none", "low", "medium", "high"}:
         raise ValueError("Unsupported Harness reasoning effort")
@@ -309,7 +309,7 @@ def write_config(home: Path, base_url: str, context_window: int, *, model: str =
                 *(['web_search = "disabled"'] if isolated else []),
                 "",
                 "[features]",
-                "default_mode_request_user_input = true",
+                f"default_mode_request_user_input = {json.dumps(native_questions)}",
                 *(["multi_agent = false", "multi_agent_v2 = false", "goals = false",
                    "memories = false", "view_image = false"] if isolated else []),
                 "skill_search = false",

@@ -5,6 +5,23 @@
   "active_version": "rust-v0.163.0",
   "baseline_version": "rust-v0.154.0",
   "n1x_daily_active_version": "rust-v0.177.0",
+  "rtx5090d_releases": {
+    "0.170.0": {
+      "binary": "~/.local/share/uaea/harness-0170-5090d/bin/codex",
+      "build_target": "x86_64-unknown-linux-musl",
+      "commit": "29eb79e9866b3262a777fdf8195c1b9e63684c91",
+      "binary_sha256": "880819aab735adcf16f36cd628940b9f1e652a36c01d10a5d32f83cc84902971"
+    },
+    "0.177.0": {
+      "binary": "~/.local/share/uaea/harness-0177-5090d/bin/codex",
+      "build_target": "x86_64-unknown-linux-musl",
+      "commit": "bc9a4ef2a0554de1e1f8f31733098cf4879efcab",
+      "binary_sha256": "42b62f90ba13d5ab88e4211b61af5b3bb0c7b2949fa2d5407f60953621c130b9",
+      "archive_sha256": "7bf8e24fce34ac461b4b4feb99030831ed083ee39c3a326faadf57b75eefae14",
+      "bwrap_sha256": "f586cc1c97e6373c0ebd758e681f2f612662f6617aa1b0e6d657caec16c0dc2e",
+      "bwrap_relative_to_binary": "../codex-resources/bwrap"
+    }
+  },
   "n1x_daily_frozen_previous_version": "rust-v0.170.0",
   "active_version_scope_note": "active_version ('rust-v0.163.0') and versions{} remain pinned for legacy H3 glibc selected_harness()/verify_binary_platform() compatibility without modifying runtime harness/version_manifest.py. N1X Daily production runs official prebuilt musl releases tracked in n1x_daily_releases{} and configured via scripts/research/daily/daily.local.json.",
   "versions": {

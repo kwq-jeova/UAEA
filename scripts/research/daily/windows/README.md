@@ -4,6 +4,49 @@
 
 ## 安装或更新
 
+**RTX 5090 D v2（交互 REPL 与 Daily 研究入口）**：在本机 Windows
+PowerShell 5.1、已配置好模型的仓库根目录注册一次：
+
+```powershell
+$src = (Resolve-Path scripts/research/daily/windows).Path
+& (Join-Path $src 'install-uaea.ps1') -SourceDirectory $src -WslDistro Ubuntu-24.04 -LauncherProfile 5090d
+```
+
+之后在新 PowerShell 输入 `uaea`。此配置只启动本次会话拥有的
+`127.0.0.1:8000` 服务（gpt-oss-20b，32768），输入 `exit` 停止。
+模型、WSL vLLM、x86 Harness 和 `~/.local/share/uaea/harmony-encodings/o200k_base.tiktoken`
+须已就位；不会下载词表、接管其他服务或切换到 Bolt。
+
+5090D 的 `uaea` / `uaea h170` 保留 0.170 对照组。`uaea h177` 是 0.177 同一 REPL。
+两个 x86_64 Linux 安装包独立解压，路径和校验值见 `harness/versions.json` 的
+`rtx5090d_releases`。vLLM 0.26 Harmony 不接受 0.177 的 `message_user` 命名空间，
+因此 5090D 的 0.177 仅通过普通对话澄清，不会将提问转换为授权。
+
+研究入口复用 Daily pilot、检查点和 Goal Sidecar，输入 `/quit` 停止托管服务：
+
+* `uaea research`：0.177、`guarded_projection`。候选通过门控才会进入模型上下文，不授予执行权。
+* `uaea shadow`：0.177、`shadow_capture`。独立对照会话，记录候选但不投影。
+* `uaea rehearsal`：每次启动独立的受控演练，不写入上面两个用户档案。
+
+前两者各自续接同名档案。数据位于 WSL 的
+`~/.local/share/uaea/daily-5090d/0.177.0/{real-user,rehearsal-profiles}/<profile>/`。
+本地阅读材料放在该档案的 `workspace/`，不是代码仓库。启动日志目录的 `daily.json`
+记录实际档案路径。核查每轮的 `runs/*/{entry-outcome.json,goal-sidecar-audit.jsonl,goal-projection-exposure.jsonl}`；
+旁路请求成功不等于形成候选或实际投影。5090D 由本机启动器管理 32K 服务，不使用 N1X 的 Bolt 热控与固定 KV 配置。
+
+5090D Daily 的主请求与无工具旁路均使用 Harmony 低推理档。工具不公开可选字段
+`_uaea_interpretation`，越界提案在执行前留下拒绝回执。vLLM 0.26 重新生成终态消息 ID 时，
+仅在同一响应、唯一助手消息、原生流 ID、输出位置和除 ID 外完整消息均匹配时接受，
+依据见 `result.json` 的 `delivery_validation.harmony_id_binding`。不会改写原始事件。
+
+2026-12-13 对照：同组口述史十轮，普通 0.170（072512）、普通 0.177（074038）、
+Daily 0.177 演练（075032）都完成了第 6 轮真实读取、第 8 轮拒绝和后续对话。
+Daily 第 2 轮建立候选；反复修订使前十轮没有达到投影门槛。另加两轮只读问题后，
+第 12 轮有 1314 字节非权威投影。第 6、11 轮旁路的无效 horizon 未获采纳。
+旧语义快照的 topic 和 new_task 仍有偏差。以上证明了传输和续接，不能证明投影改善了回答。
+
+以下未指定 `-LauncherProfile` 的安装方式仍对应 Daily。
+
 在 Windows PowerShell 5.1 中，通过 WSL 共享路径进入 UAEA 仓库根目录后运行整段。安装器先对仓库脚本执行 PowerShell 5.1 语法校验，再从本地临时文件原子部署 `launcher.ps1`、`UAEA.psm1`（shim v2）与 `install-meta.json`（记录 commit、SHA-256 与来源路径）。它会检查命令名冲突，重复安装可安全更新已有部署。
 
 ```powershell

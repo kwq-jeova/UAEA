@@ -166,6 +166,10 @@ def decide(action: ActionRequest, contract: EffectiveContract) -> dict[str, Any]
     if action.capability not in contract.allowed_capabilities:
         reject("capability_not_authorized")
         return decision
+    if "_uaea_interpretation" in parameters:
+        # Interpretation metadata is never a capability argument.
+        reject("inline_interpretation_not_supported")
+        return decision
     for binding in contract.bindings:
         if binding.capability != action.capability or binding.input_id not in {"", contract.input_id}:
             continue

@@ -3,7 +3,7 @@ from pathlib import Path
 from daily_delivery_check import DEGENERATE, OUTAGE, OUTAGE_CLASS, PREAMBLE, REASON as TEXT_ONLY, STAGE
 import argparse,json,os,signal,sys,time,uuid
 os.umask(0o077)
-from daily_paths import DATA, HARNESS, guarded_url, launch_config
+from daily_paths import ADAPTER, DATA, HARNESS, guarded_url, launch_config
 B = DATA
 import study
 import daily_guard_gate
@@ -234,7 +234,7 @@ def export_profile_goal_bundle(
   )
 
 
-def main():
+def main(argv=None, *, managed_rtx=None):
  p=argparse.ArgumentParser(description=__doc__)
  p.add_argument("--profile",default="default")
  p.add_argument("--expected-profile", help="Session picker identity checked under the data lease")
@@ -255,7 +255,13 @@ def main():
  p.add_argument("--goal-max-compactions",type=int,default=1,help="Max unconfirmed compactions before unconfirmed_aged")
  p.add_argument("--goal-sidecar",action="store_true",default=False,help="Opt-in Route B post-turn Goal sidecar (symmetric in shadow_capture and guarded_projection)")
  p.add_argument("--goal-sidecar-thinking",action="store_true",default=False,help="Enable thinking on Route B Goal sidecar calls (default False)")
- a=p.parse_args()
+ a=p.parse_args(argv)
+ if managed_rtx is not None:
+  if ADAPTER!="gpt-oss-20b" or a.guard is not None or a.cpu_fixture:
+   p.error("Managed RTX service requires an isolated 5090D research profile")
+  a.managed_rtx=managed_rtx
+ elif ADAPTER=="gpt-oss-20b" and not a.cpu_fixture:
+  p.error("Start the local 5090D service via uaea research")
  if a.cpu_form_fixture and not a.cpu_fixture:p.error("form fixture is CPU-only")
  if not a.profile.replace("-","").replace("_","").isalnum():p.error("simple profile name required")
  home=B/("cpu-profiles" if a.cpu_fixture else "rehearsal-profiles" if a.rehearsal else "real-user")/a.profile
@@ -363,8 +369,12 @@ def run_profile(a, home):
  if (home/"needs-review.json").exists():
   stopped_source=review_stopped_turn()
  workspace=home/"workspace";workspace.mkdir(exist_ok=True)
+ rtx=getattr(a,"managed_rtx",None)
  if a.cpu_fixture:
   (workspace/"index.md").write_text("# CPU protocol fixture\nThis is not a natural user Goal.\n")
+ elif rtx is not None:
+  if rtx.poll() is not None:raise RuntimeError("Managed 5090D service exited")
+  study.dump(home/"service-reference.json",dict(launch_config(),service_pid=rtx.pid,scope="launcher-owned 5090D"))
  else:
   if a.guard is None:a.guard=auto_guard()
   binding=owned_guard(a.guard)
@@ -497,6 +507,8 @@ def run_profile(a, home):
    blocked=home/"needs-review.json"
    pre_turn_gate=None
    post_gate=None
+   if rtx is not None and rtx.poll() is not None:
+    raise study.StopRequested("Managed 5090D service exited before turn")
    if not a.cpu_fixture and a.guard is not None:
     try:
      # Queue first; thermal cooldown admission runs strictly AFTER 2x empty /metrics, right before run_from.
@@ -587,7 +599,7 @@ def run_profile(a, home):
    send(text)
   else:
    with utf8_terminal_erase(sys.stdin):
-    read_line = line_reader()
+    read_line = study.daily_host.repl.read_user_input if rtx is not None else line_reader()
     pending_web=False
     while True:
      try:

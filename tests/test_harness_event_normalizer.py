@@ -5,6 +5,7 @@ import unittest
 from harness.event_normalizer import (
     AGENT_OUTPUT,
     COMMAND_EXECUTION,
+    CONTEXT_MESSAGE,
     CONTEXT_COMPACTION,
     ERROR,
     OBSERVATION,
@@ -19,6 +20,16 @@ from harness.event_normalizer import (
 
 
 class HarnessEventNormalizerTests(unittest.TestCase):
+    def test_unpaired_agent_context_is_not_a_tool_receipt(self):
+        normalizer = HarnessEventNormalizer()
+        for extra, expected in (({}, CONTEXT_MESSAGE), ({"call_id": "call-1"}, TOOL_RESULT)):
+            item = {"type": "function_call_output", "id": "item-1", "namespace": "agent",
+                    "name": "uaeasemantic_interpretations", "output": "{}", **extra}
+            event, = normalizer.normalize({"message": {"method": "rawResponseItem/completed",
+                "params": {"threadId": "thread", "turnId": "turn", "item": item}}})
+            self.assertEqual(event.event_type, expected)
+            self.assertEqual(event.payload["raw_response_item"], item)
+
     def test_user_and_agent_messages_preserve_identity_order_and_raw_event(self):
         normalizer = HarnessEventNormalizer()
         events = normalizer.normalize_many(
