@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import socket
 import sys
 import tempfile
@@ -14,10 +15,58 @@ from harness.version_manifest import identify_harness
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import h3_harness_interactive_repl as repl
-from rtx5090d_repl import check_service_port, harmony_sidecar_payload
+from rtx5090d_repl import (
+    DAILY_HOME, check_service_port, configure_daily, daily_arguments, harmony_sidecar_payload, managed_slot,
+)
 
 
 class RtxLauncherTests(unittest.TestCase):
+    menu = ["--profile", "5090d", "--rtx-harness", "0.177.0", "--rtx-daily", "menu",
+            "--rtx-session", "archive_1", "--expected-profile", "selected-identity"]
+
+    @patch("harness.version_manifest.current_platform", return_value="linux-x86_64")
+    def test_menu_uses_one_daily_profile_and_preserves_picker_identity(self, _host):
+        for mode in ("baseline", "shadow_capture", "guarded_projection"):
+            with self.subTest(mode=mode):
+                args = repl.parse_args(self.menu + ["--rtx-goal-mode", mode])
+                path, projection, argv = daily_arguments(args, Path("run"))
+                self.assertEqual(path, DAILY_HOME / "real-user/archive_1")
+                self.assertEqual(projection, mode)
+                expected = ["--profile", "archive_1", "--expected-profile", "selected-identity"]
+                if mode != "baseline":
+                    expected += ["--goal-sidecar", "--goal-projection-mode", mode]
+                self.assertEqual(argv, expected)
+
+    @patch("harness.version_manifest.current_platform", return_value="linux-x86_64")
+    def test_menu_rejects_missing_identity_invalid_profile_and_other_entrypoints(self, _host):
+        for args in (self.menu[:-2], self.menu[:7] + ["../other"] + self.menu[8:],
+                     self.menu[:3] + ["0.170.0"] + self.menu[4:],
+                     self.menu[:5] + ["research"] + self.menu[6:], []):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                repl.parse_args(args + ["--rtx-goal-mode", "baseline"])
+
+    @patch("harness.version_manifest.current_platform", return_value="linux-x86_64")
+    def test_menu_branches_only_from_5090d_user_checkpoints(self, _host):
+        with tempfile.TemporaryDirectory() as tmp, patch("rtx5090d_repl.DAILY_HOME", Path(tmp) / "rtx"):
+            for root in ("rtx/real-user", "rtx/rehearsal-profiles", "other/real-user"):
+                source = Path(tmp) / root / "source/runs/turn-1"
+                source.mkdir(parents=True)
+                args = repl.parse_args(self.menu + ["--rtx-goal-mode", "baseline", "--branch-from", str(source)])
+                if root == "rtx/real-user":
+                    self.assertEqual(daily_arguments(args, Path("run"))[2][-2:], ["--branch-from", str(source.resolve())])
+                else:
+                    with self.assertRaises(ValueError):
+                        daily_arguments(args, Path("run"))
+
+    def test_daily_catalog_ignores_inherited_n1x_settings(self):
+        keys = ("UAEA_DAILY_CONFIG", "UAEA_HARNESS_BIN", "UAEA_LAUNCH_BUNDLE",
+                "UAEA_B1_MAMBA_SSM_DTYPE", "UAEA_B1_RETENTION_INTERVAL")
+        with patch.dict(os.environ, dict.fromkeys(keys, "other")), patch.object(sys, "path", sys.path.copy()):
+            configure_daily()
+            self.assertEqual(os.environ["UAEA_RUNTIME_BASE"], str(DAILY_HOME))
+            self.assertEqual(os.environ["UAEA_DAILY_ADAPTER"], "gpt-oss-20b")
+            self.assertTrue(set(keys).isdisjoint(os.environ))
+
     def test_sidecar_keeps_budget_and_no_tools(self):
         req = {"model": "gpt-oss-20b", "tools": [], "input": [{"role": "user"}],
                "max_output_tokens": 512, "chat_template_kwargs": {"enable_thinking": False}}
@@ -37,6 +86,18 @@ class RtxLauncherTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 check_service_port(port)
         check_service_port(port)
+
+    @unittest.skipUnless(sys.platform == "linux", "WSL managed service")
+    @patch("harness.version_manifest.current_platform", return_value="linux-x86_64")
+    def test_managed_startup_reserves_gpu_before_port_is_bound(self, _host):
+        with tempfile.TemporaryDirectory() as tmp, patch("rtx5090d_repl.SERVICE_LOCK", Path(tmp) / "gpu.lock"):
+            with managed_slot() as first, patch.object(repl, "_run_session") as launch:
+                self.assertTrue(first)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(repl.run(repl.parse_args(["--profile", "5090d"])), 2)
+                launch.assert_not_called()
+            with managed_slot() as next_session:
+                self.assertTrue(next_session)
 
     @patch("harness.version_manifest.current_platform", return_value="linux-x86_64")
     def test_research_requires_pinned_177_and_managed_profile(self, _host):

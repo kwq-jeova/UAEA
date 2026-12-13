@@ -1377,6 +1377,17 @@ def _format_dynamic_tool_result(item: dict[str, Any]) -> str:
 
 
 def run(args: argparse.Namespace) -> int:
+    if getattr(args, "profile", "") == "5090d" and getattr(args, "vllm_mode", "managed") == "managed":
+        from rtx5090d_repl import managed_slot
+        with managed_slot() as acquired:
+            if not acquired:
+                print("[5090D] 已有会话正在启动或使用模型，请先退出原会话。", file=sys.stderr)
+                return 2
+            return _run_session(args)
+    return _run_session(args)
+
+
+def _run_session(args: argparse.Namespace) -> int:
     from harness.version_manifest import identify_harness
     try:
         load_web_environment()
@@ -1446,7 +1457,7 @@ def run(args: argparse.Namespace) -> int:
         print(f"[READY] vLLM health OK in {health_seconds}s", flush=True)
         if daily:
             from rtx5090d_repl import run_daily
-            return run_daily(daily, result_dir, args.codex_bin, vllm_process)
+            return run_daily(args, result_dir, vllm_process)
 
         adapter = build_interactive_adapter(result_dir / "adapter")
         app = InteractiveAppServer(
@@ -1517,7 +1528,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--result-root", type=Path)
     parser.add_argument("--codex-bin", type=Path)
     parser.add_argument("--rtx-harness", choices=("0.170.0", "0.177.0"))
-    parser.add_argument("--rtx-daily", choices=("research", "shadow", "rehearsal"))
+    parser.add_argument("--rtx-daily", choices=("research", "shadow", "rehearsal", "menu"))
+    parser.add_argument("--rtx-session")
+    parser.add_argument("--rtx-goal-mode", choices=("baseline", "shadow_capture", "guarded_projection"))
+    parser.add_argument("--expected-profile")
+    parser.add_argument("--branch-from", type=Path)
     parser.add_argument("--codex-home-root", type=Path)
     parser.add_argument("--workspace-root", type=Path)
     parser.add_argument("--vllm-root", type=Path, default=DEFAULT_VLLM_ROOT)
@@ -1550,6 +1565,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--rtx-harness is exclusive to 5090d and cannot override --codex-bin")
     if args.rtx_daily and (not rtx or args.rtx_harness != "0.177.0"):
         parser.error("5090D Daily requires --rtx-harness 0.177.0")
+    if args.rtx_daily == "menu":
+        if (not args.expected_profile or not args.rtx_goal_mode or not args.rtx_session
+                or not args.rtx_session.replace("-", "").replace("_", "").isalnum()):
+            parser.error("5090D menu requires a named Daily session, its identity and a Goal mode")
+    elif any(v is not None for v in (args.rtx_session, args.rtx_goal_mode, args.expected_profile, args.branch_from)):
+        parser.error("Session selection requires --rtx-daily menu")
     if rtx and args.codex_bin is None:
         from harness.version_manifest import load_manifest
         release = load_manifest()["rtx5090d_releases"][args.rtx_harness or "0.170.0"]

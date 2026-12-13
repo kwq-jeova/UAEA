@@ -21,11 +21,13 @@ if (!$Distro -or !$DailyDir -or !$DailyDir.StartsWith('/')) {
 }
 $DailyDir = $DailyDir.TrimEnd('/')
 $WslExe = Join-Path $env:SystemRoot 'System32\wsl.exe'
-if ($LauncherProfile -eq '5090d') {
-    if ($PSBoundParameters.ContainsKey('LaunchMode')) { throw 'LaunchMode is only available for Daily.' }
-    if ($Action -eq 'help') { Write-Host 'uaea [h170|h177]: RTX 5090D REPL. uaea research|shadow|rehearsal: Daily 0.177; /quit stops service.'; return }
+$script:isRtx = $LauncherProfile -eq '5090d'
+if ($script:isRtx -and $PSBoundParameters.ContainsKey('LaunchMode')) {
+    throw 'LaunchMode is only available for N1X Daily.'
+}
+if ($Action -in 'h170','h177','research','shadow','rehearsal') {
+    if (!$script:isRtx) { throw 'This profile requires the 5090D launcher.' }
     $daily = $Action -in 'research','shadow','rehearsal'
-    if (!$daily -and $Action -notin 'menu','h170','h177') { throw "Daily command '$Action' is not part of the 5090D interactive profile." }
     $version = if ($daily -or $Action -eq 'h177') { '0.177.0' } else { '0.170.0' }
     $extra = @()
     if ($daily) { $extra = @('--rtx-daily', $Action) }
@@ -35,7 +37,6 @@ if ($LauncherProfile -eq '5090d') {
     return
 }
 $script:LauncherScriptPath = $PSCommandPath
-if ($Action -in 'h170','h177','research','shadow','rehearsal') { throw 'This profile requires the 5090D launcher.' }
 $script:ExpectedShimVersion = 2
 $script:WideCellPattern = '[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE6F\uFF01-\uFF60\uFFE0-\uFFE6]'
 
@@ -55,7 +56,12 @@ $goalHint = 'Step 1A 登记会话锁定 shadow_capture。要运行 Step 2，请�
 $modeHint = '如提示档位不匹配，请选回服务或旧会话原档位；改用新档位时，请先在原档位停止服务，再以新档位启动并新建会话。'
 
 $modeFile = Join-Path $env:LOCALAPPDATA 'UAEA\launcher\launch-mode.txt'
-if (!$PSBoundParameters.ContainsKey('LaunchMode')) {
+if ($script:isRtx) {
+    # This is a fixed managed profile, not one of the persisted N1X cache choices.
+    $LaunchMode = 'standard'
+    $launchModes = [ordered]@{standard=@{Label='5090D · gpt-oss-20b 32K · 0.177'}}
+    $modeHint = '5090D 仅使用本次会话启动的本地服务。端口占用时请先正常退出原会话。'
+} elseif (!$PSBoundParameters.ContainsKey('LaunchMode')) {
     try {
         $saved = [IO.File]::ReadAllText($modeFile).Trim()
         if (!$launchModes.Contains($saved)) {
@@ -371,6 +377,10 @@ function Invoke-LauncherSelfUpdate($SyncState, [string]$InstallRoot = $null, [sw
     try {
         Copy-Item -LiteralPath $repoInstaller -Destination $tempInstaller -Force
         $installArgs = @{SourceDirectory=$sourceDir}
+        if ($script:isRtx) {
+            $installArgs.LauncherProfile = $LauncherProfile
+            $installArgs.Distro = $Distro
+        }
         if ($InstallRoot) {
             $installArgs.InstallRoot = $InstallRoot
             $installArgs.Distro = $Distro
@@ -465,12 +475,14 @@ function Get-GoalBadgeColor($Palette, [string]$Mode = $script:goalMode) {
 }
 
 function Get-LaunchEnvironmentLabel {
+    if ($script:isRtx) { return '127.0.0.1:8000 · 随会话启停' }
     $mode = $launchModes[$script:LaunchMode]
     $dtype = if ($mode.Dtype) { $mode.Dtype } else { '未设置（默认 bfloat16）' }
     "UAEA_LAUNCH_BUNDLE=$($mode.Bundle)  UAEA_B1_MAMBA_SSM_DTYPE=$dtype"
 }
 
 function Get-WslPrefix([string]$RunMode=$script:LaunchMode) {
+    if ($script:isRtx) { return @('-d',$Distro,'--exec') }
     $mode = $launchModes[$RunMode]
     if (!$mode) { throw "未知运行档位：$RunMode" }
     # Apply after WSLENV import, for this child only. Retention follows the selected dtype.
@@ -558,12 +570,17 @@ function Stop-UaeaJob($Job) {
 }
 
 function Start-UaeaJson([string]$Tool, [string[]]$CommandArgs, [string]$RunMode=$script:LaunchMode) {
-    $argv = @(Get-WslPrefix $RunMode) + @('python3', '-B', "$DailyDir/$Tool.py") + $CommandArgs
+    $argv = @(Get-WslPrefix $RunMode) + @('python3', '-B')
+    if ($script:isRtx) { $argv += @("$DailyDir/../../rtx5090d_repl.py", $Tool) }
+    else { $argv += "$DailyDir/$Tool.py" }
+    $argv += $CommandArgs
     $subAction = if ($CommandArgs -and $CommandArgs.Count -gt 0) { [string]$CommandArgs[0] } else { '' }
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $WslExe
     $info.Arguments = ($argv | ForEach-Object { ConvertTo-ProcessArgument $_ }) -join ' '
     $info.UseShellExecute = $false
+    # Parallel WSL catalog/status queries must not race to restore the menu's console input mode.
+    if ($script:isRtx) { $info.CreateNoWindow = $true }
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $info.RedirectStandardInput = $true
@@ -679,6 +696,7 @@ function Format-Activity($Value) {
 }
 function Get-ModelLabel($Service) {
     switch ($Service.state) {
+        'managed_busy' { '已有会话占用' }
         'ready'    { '已就绪 · 运行档位 ' + $launchModes[$script:LaunchMode].Label }
         'starting' { '启动中' }
         'other_mode' { '在线 · 运行档位 ' + $launchModes[$Service.running_mode].Label }
@@ -804,6 +822,13 @@ function Get-OrStartModelService {
 
 function Confirm-ServiceReady {
     Write-Host (Get-LaunchEnvironmentLabel)
+    if ($script:isRtx) {
+        $s = Get-ModelState
+        if ($s.state -eq 'stopped') { return $true }
+        Write-ModelState $s
+        Wait-Menu
+        return $false
+    }
     Write-Host '正在检查会话所需的模型服务…'
     $s = Get-OrStartModelService
     $loading = $s.state -eq 'starting'
@@ -854,15 +879,23 @@ function Confirm-Step2GoalMode([string]$Name) {
 
 function Invoke-Daily([string]$Name, [string]$Source, [string]$Identity) {
     if (!$Identity) { throw '缺少本次选中目录的身份，无法启动。请刷新会话列表。' }
-    $argv = @(Get-WslPrefix) + @('bash', "$DailyDir/start_runtime.sh", $Name)
-    if ($Source) { $argv += @('--from', $Source) }
+    if ($script:isRtx) {
+        $argv = @(Get-WslPrefix) + @('python3','-B',"$DailyDir/../../h3_harness_interactive_repl.py",
+            '--profile','5090d','--rtx-harness','0.177.0','--rtx-daily','menu',
+            '--rtx-session',$Name,'--rtx-goal-mode',$script:goalMode)
+        if ($Source) { $argv += @('--branch-from', $Source) }
+    } else {
+        $argv = @(Get-WslPrefix) + @('bash', "$DailyDir/start_runtime.sh", $Name)
+        if ($Source) { $argv += @('--from', $Source) }
+    }
     $argv += @('--expected-profile', $Identity)
     $palette = Get-MenuPalette
     $bannerColor = Get-GoalBadgeColor $palette $script:goalMode
-    Write-Host ("启动 Daily | 目标会话: {0} | Goal: {1} | 缓存档位: {2}" -f $Name, $goalModes[$script:goalMode].Label, $launchModes[$script:LaunchMode].Label) -ForegroundColor $bannerColor
+    $profileLabel = if ($script:isRtx) { '硬件配置' } else { '缓存档位' }
+    Write-Host ("启动 Daily | 目标会话: {0} | Goal: {1} | {2}: {3}" -f $Name, $goalModes[$script:goalMode].Label, $profileLabel, $launchModes[$script:LaunchMode].Label) -ForegroundColor $bannerColor
     if ($script:goalMode -ne 'baseline') {
         if (!$goalModes.Contains($script:goalMode)) { throw "未知 Goal 模式：$script:goalMode" }
-        $argv += @('--goal-sidecar', '--goal-projection-mode', $script:goalMode)
+        if (!$script:isRtx) { $argv += @('--goal-sidecar', '--goal-projection-mode', $script:goalMode) }
         Write-Host ("请求的 Goal 模式 · " + $goalModes[$script:goalMode].Label)
         Write-Host $goalHint
     }
@@ -934,6 +967,12 @@ function Request-ModelStop {
 }
 
 function Show-ExitOptions([switch]$StopFirst) {
+    if ($script:isRtx) {
+        Write-Host 'Enter / Esc  回到 PowerShell    M  返回会话列表'
+        do { $key = Read-MenuKey } until ($key -in @('Enter','Escape','M'))
+        if ($key -eq 'M') { return 'List' }
+        return 'Exit'
+    }
     $stop = [bool]$StopFirst
     while ($true) {
         if ($stop) {
@@ -1058,6 +1097,13 @@ function Get-PickerHint([bool]$Removed, [int]$Width, [bool]$HasUpdate=$false) {
             '空格 / F1 操作',
             '空格/F1'
         )
+    } elseif ($script:isRtx) {
+        @(
+            'Enter 继续  N 新建  M Goal  G 状态  Tab 切换  空格 / F1 菜单',
+            'Enter 继续  N 新建  M Goal  空格 / F1 菜单',
+            'N 新建  M Goal  F1 菜单',
+            'F1'
+        )
     } elseif ($HasUpdate) {
         @(
             'Enter 继续  N 新建  M Goal  K 档位  S 启动  U 更新  空格 / F1 菜单',
@@ -1092,6 +1138,7 @@ function Get-PickerActions($ListKeys, $ServiceKeys, [bool]$HasSession, [bool]$Re
         M="Goal 研究模式   $($goalModes[$script:goalMode].Label)"
         U=$updateLabel
     }
+    if ($script:isRtx) { $settings.Remove('K') }
     $groups=[ordered]@{'会话操作'=$ListKeys; '模型服务'=$ServiceKeys; '运行设置'=$settings}
     foreach ($group in $groups.GetEnumerator()) {
         [pscustomobject]@{Key=$null; Value=$group.Key}
@@ -1360,6 +1407,7 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
             }
             Write-MenuSegments $frame 0 $headerSegs
             $model = switch ($Service.state) {
+                'managed_busy' { '模型  已有会话占用' }
                 'stopped' { '模型  离线' }
                 'ready' { '模型  已就绪 · 运行档位 ' + $launchModes[$script:LaunchMode].Label }
                 'other_mode' { '模型  ' + (Get-ModelLabel $Service) }
@@ -1491,14 +1539,19 @@ function Read-SessionMenu($Items, [ref]$Selection, $Service, $Title, $ListKeys, 
     } finally { [Console]::CursorVisible=$visible }
 }
 
+function Restart-Launcher([bool]$Removed) {
+    $reArgs = @{Action=$(if ($Removed) { 'removed' } else { 'menu' }); Distro=$Distro; DailyDir=$DailyDir; LauncherProfile=$LauncherProfile}
+    if (!$script:isRtx) { $reArgs.LaunchMode = $script:LaunchMode }
+    & $script:LauncherScriptPath @reArgs
+}
+
 function Show-Launcher([bool]$Removed) {
     if ([Console]::IsInputRedirected) { throw '交互菜单需要终端。只读查看可用 uaea list、uaea status 或 uaea storage。' }
     $syncState = Get-LauncherSyncState
     $startupDecision = Confirm-StartupUpdate $syncState
     if ($startupDecision -eq 'Cancel' -or $startupDecision -eq 'Reload') { return }
     if ($startupDecision -eq 'DirectReload') {
-        $reArgs = @{Action=(if ($Removed) { 'removed' } else { 'menu' }); Distro=$Distro; DailyDir=$DailyDir; LaunchMode=$script:LaunchMode}
-        & $script:LauncherScriptPath @reArgs
+        Restart-Launcher $Removed
         return
     }
     $palette = Get-MenuPalette
@@ -1507,6 +1560,7 @@ function Show-Launcher([bool]$Removed) {
     $dailyKeys = [ordered]@{Enter='继续会话'; N='新建会话'; X='移出列表'; R='查看已移除会话'; V='查看存储'; F5='刷新状态'; Escape='退出菜单'}
     $removedKeys = [ordered]@{R='恢复会话'; P='预览永久删除'; I='导入审计记录'; V='查看存储'; F5='刷新状态'; Escape='返回日常列表'}
     $serviceKeys = [ordered]@{G='查看模型状态'; S='启动模型'; T='停止模型并退出'}
+    if ($script:isRtx) { $serviceKeys = [ordered]@{G='查看模型状态'} }
     $view=New-MenuView
     $view.Palette=$palette
     $view.SyncState=$syncState
@@ -1552,6 +1606,10 @@ function Show-Launcher([bool]$Removed) {
             $title = if ($Removed) { '已移除会话' } else { '日常会话' }
             $listKeys = if ($Removed) { $removedKeys } else { $dailyKeys }
             $key = Read-SessionMenu $items ([ref]$index) $service $title $listKeys $serviceKeys $selectedColor $keyColor $view
+            if ($script:isRtx -and $key -in @('S','T','K')) {
+                Set-MenuNotice $view (Get-LaunchEnvironmentLabel)
+                continue
+            }
             $view.ShowMetrics=($key -eq 'G')
             if ($view.Observation) { $service=$view.Observation; $view.Observation=$null }
             if ($key -in @('S','G','F5','T','Enter','N','U')) { $view.PollStale=$true }
@@ -1591,8 +1649,7 @@ function Show-Launcher([bool]$Removed) {
                                     $ReloadState.Reload = $true
                                     return
                                 }
-                                $reArgs = @{Action=(if ($Removed) { 'removed' } else { 'menu' }); Distro=$Distro; DailyDir=$DailyDir; LaunchMode=$script:LaunchMode}
-                                & $script:LauncherScriptPath @reArgs
+                                Restart-Launcher $Removed
                                 return
                             }
                         }
@@ -1689,6 +1746,7 @@ function Show-Launcher([bool]$Removed) {
                     Invoke-Daily $launch.Name $launch.Source $launch.Identity
                     Write-Host '已离开 Daily 对话。'
                     if ((Show-ExitOptions) -eq 'Exit') { return }
+                    if ($script:isRtx) { $keepName = $launch.Name }
                 }
             } catch { Set-MenuNotice $view (Get-Printable $_.Exception.Message) $view.WarnColor; $refresh=$true }
         }
@@ -1699,6 +1757,12 @@ function Show-Launcher([bool]$Removed) {
 }
 
 function Start-UaeaInterface([string]$Mode) {
+    if ($script:isRtx -and $Mode -eq 'help') {
+        Write-Host 'uaea 打开 5090D Daily 菜单：N 新建、Enter 续接、M 选 Goal、空格 / F1 操作、Esc 退出。'
+        Write-Host 'uaea list / status / storage / removed；h170 / h177 普通 REPL；research / shadow / rehearsal 研究快捷入口。'
+        Write-Host 'gpt-oss-20b 32K 随会话启动。Daily 内输入 /quit 停止，M 返回列表。'
+        return
+    }
     switch ($Mode) {
         'list' {
             Write-CliSyncNotice (Get-LauncherSyncState)

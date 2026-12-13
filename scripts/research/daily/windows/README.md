@@ -12,12 +12,18 @@ $src = (Resolve-Path scripts/research/daily/windows).Path
 & (Join-Path $src 'install-uaea.ps1') -SourceDirectory $src -WslDistro Ubuntu-24.04 -LauncherProfile 5090d
 ```
 
-之后在新 PowerShell 输入 `uaea`。此配置只启动本次会话拥有的
-`127.0.0.1:8000` 服务（gpt-oss-20b，32768），输入 `exit` 停止。
+之后在新 PowerShell 输入 `uaea`，进入与 N1X 共用的 Daily 会话菜单。
+按 `N` 新建，方向键选择历史会话后按 Enter 续接，空格或 F1 打开操作列表。
+`M` 选择 Goal 研究模式：1 关闭、2 只记录、3 受控投影。重新打开启动器默认关闭。
+`uaea list`、`uaea storage`、`uaea removed` 只访问 5090D 的会话目录。
+
+浏览菜单不加载模型。进入会话才启动本次会话拥有的
+`127.0.0.1:8000` 服务（gpt-oss-20b，32768）。输入 `/quit` 停止服务，
+再按 M 回到会话列表，或按 Enter 退出。没有 N1X 缓存档位或独立服务启停选项。
 模型、WSL vLLM、x86 Harness 和 `~/.local/share/uaea/harmony-encodings/o200k_base.tiktoken`
 须已就位；不会下载词表、接管其他服务或切换到 Bolt。
 
-5090D 的 `uaea` / `uaea h170` 保留 0.170 对照组。`uaea h177` 是 0.177 同一 REPL。
+5090D 的菜单固定使用 0.177。普通 REPL 用 `uaea h170`（对照组）或 `uaea h177`，输入 `exit` 停止。
 两个 x86_64 Linux 安装包独立解压，路径和校验值见 `harness/versions.json` 的
 `rtx5090d_releases`。vLLM 0.26 Harmony 不接受 0.177 的 `message_user` 命名空间，
 因此 5090D 的 0.177 仅通过普通对话澄清，不会将提问转换为授权。
