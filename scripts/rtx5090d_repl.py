@@ -10,6 +10,11 @@ import sys
 
 
 MODEL = "gpt-oss-20b"
+# Harmony counts reasoning and the final JSON together. Host proposal caps are separate.
+V3_OUTPUT_TOKENS = 1536
+V3_EFFORT = "medium"
+# Keep two eligible references when they fit; neither supersedes or authorizes the other.
+V3_WORKING_MEMORY_MODE = "soft_reference"
 PORT = 8000
 DAILY_DIR = Path(__file__).resolve().parent / "research/daily"
 DAILY_HOME = Path.home() / ".local/share/uaea/daily-5090d/0.177.0"
@@ -24,6 +29,35 @@ def harmony_sidecar_payload(request):
     return payload
 
 
+def harmony_v3_transport(base_url, request, out):
+    from harness.harmony_stream import HarmonyReasoningProof
+    from research.goal_v3.sidecar_v3 import V3_SIDECAR_CHANNEL, invoke_responses_sse_http
+
+    metadata = request["metadata"]
+    if (request["model"] != MODEL or metadata["uaea_sidecar_channel"] != V3_SIDECAR_CHANNEL
+            or type(metadata["protocol_version"]) is not int or metadata["protocol_version"] != 3
+            or request["tools"] != [] or request["tool_choice"] != "none"):
+        raise ValueError("Expected a tool-free 5090D Goal v3 sidecar request")
+    # Keep the integer in the canonical prompt/receipt. vLLM requires string metadata.
+    wire = harmony_sidecar_payload(request)
+    wire["reasoning"] = {"effort": V3_EFFORT}
+    wire["metadata"] = dict(metadata, protocol_version="3")
+    response = invoke_responses_sse_http(base_url, wire)
+    proof = HarmonyReasoningProof()
+    raw = response["sse_events"]
+    events = [proof.observe(event) for event in raw]
+    audit = {
+        "sidecar_prompt_sha256": hashlib.sha256(json.dumps(request, ensure_ascii=False, sort_keys=True).encode()).hexdigest(),
+        "wire_sha256": hashlib.sha256(json.dumps(wire, ensure_ascii=False).encode()).hexdigest(),
+        "http_status": response["http_status"],
+        "reasoning_effort": V3_EFFORT,
+        "max_output_tokens": wire["max_output_tokens"],
+        "reasoning_status_bound": any(a is not b for a, b in zip(raw, events)),
+    }
+    (out / "goal-sidecar-v3-transport.json").write_text(json.dumps(audit) + "\n", encoding="utf-8")
+    return dict(response, sse_events=events)
+
+
 def configure_daily():
     # Catalog queries and inference must resolve exactly the same WSL profile.
     for key in ("UAEA_DAILY_CONFIG", "UAEA_HARNESS_BIN", "UAEA_LAUNCH_BUNDLE",
@@ -35,7 +69,7 @@ def configure_daily():
 
 def daily_arguments(args, result_dir):
     mode = args.rtx_daily
-    rehearsal = mode == "rehearsal"
+    rehearsal = mode in ("rehearsal", "rehearsal-v3")
     if mode == "menu":
         profile = args.rtx_session
         projection = args.rtx_goal_mode
@@ -56,6 +90,9 @@ def daily_arguments(args, result_dir):
         argv.extend(["--goal-sidecar", "--goal-projection-mode", projection])
     if rehearsal:
         argv.append("--rehearsal")
+    if mode == "rehearsal-v3":
+        argv.extend(["--goal-protocol", "3", "--working-memory-mode", V3_WORKING_MEMORY_MODE,
+                     "--v3-control-root", str(DAILY_HOME / "rehearsal-control" / profile)])
     return data, projection, argv
 
 
@@ -69,9 +106,12 @@ def run_daily(args, result_dir, process):
         f"http://127.0.0.1:{PORT}", harmony_sidecar_payload(request))
     data, projection, argv = daily_arguments(args, result_dir)
     (result_dir / "daily.json").write_text(json.dumps({
-        "profile": str(data), "projection": projection, "rehearsal": args.rtx_daily == "rehearsal",
+        "profile": str(data), "projection": projection, "rehearsal": "--rehearsal" in argv,
+        "goal_protocol": 3 if args.rtx_daily == "rehearsal-v3" else 2,
+        "working_memory_mode": V3_WORKING_MEMORY_MODE if args.rtx_daily == "rehearsal-v3" else "off",
         "entry": args.rtx_daily, "expected_profile": args.expected_profile,
-        "sidecar_reasoning_effort": "low", "inline_interpretation": False,
+        "sidecar_reasoning_effort": V3_EFFORT if args.rtx_daily == "rehearsal-v3" else "low",
+        "inline_interpretation": False,
     }) + "\n", encoding="utf-8")
     print(f"[5090D] Daily {projection} | {data} | /quit", flush=True)
     return pilot.main(argv, managed_rtx=process) or 0

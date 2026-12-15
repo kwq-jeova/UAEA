@@ -136,6 +136,7 @@ class Capture(daily_host.Original):
   self.received_at=json.loads((self.out/"input.json").read_text())["received_at"]
   self.sink=daily_host.CaptureSession(Path(kw["audit_path"]).with_name("streams"),daily_host.Budget())
   self.upstream_delivery=UpstreamDelivery(harmony=ADAPTER=="gpt-oss-20b")
+  self.harmony_v3=ADAPTER=="gpt-oss-20b" and not CPU
   self.answer_only=False
   self.phase_change=threading.Condition()
   self.emitted_web_calls={}
@@ -860,6 +861,7 @@ class Capture(daily_host.Original):
      "turn_suppression_reasons":list(preamble["turn_suppressions"]),
     }
    def _on_win(cand,proof,_fwd_bytes):
+    self.last_v3_projection_proof=proof
     crr=preamble["compact_recovery_report"]
     if crr is not None:
      _extra_trims=list(cand["cf3_meta_eff"].get("budget_trimmed_keys") or [])
@@ -1581,13 +1583,26 @@ def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=No
     _sc_url="http://127.0.0.1:18437" if CPU else guarded_url(_sc_cfg)
     if eff_proto==3 and v3_coord is not None:
      from research.goal_v3.sidecar_v3 import run_v3_post_turn_sidecar
+     transport=V3_SIDECAR_TRANSPORT
+     sidecar_options={"enable_thinking":bool(GOAL_SIDECAR_ENABLE_THINKING)}
+     if (completed and eff_m5_arm is None and eff_wm_mode!="off"
+         and active_goal_policy.mode=="guarded_projection" and GOAL_PROJECTION_LOCK_MODE!="shadow_capture"):
+      from research.goal_v3.grounding import TurnGrounding
+      sidecar_options["grounding"]=TurnGrounding(
+          proof=getattr(app._history_bridge,"last_v3_projection_proof",{}),
+          delivery=app._history_bridge.last_goal_telemetry or {},messages=tail,
+          host_results=rows(out/"host-rpc-results.jsonl"),
+          registered_tools=frozenset(b.tool_name for b in app.adapter.bindings))
+     if transport is None and ADAPTER=="gpt-oss-20b" and not CPU:
+      from rtx5090d_repl import V3_OUTPUT_TOKENS,harmony_v3_transport
+      sidecar_options.update(enable_thinking=True,max_output_tokens=V3_OUTPUT_TOKENS)
+      transport=lambda request: harmony_v3_transport(_sc_url,request,out)
      result["goal_sidecar_v3"]=run_v3_post_turn_sidecar(
          coordinator=v3_coord,turn_id=target_turn,user_request_text=text,
          native_events_path=out/"app-server-events.jsonl",
-         transport_fn=V3_SIDECAR_TRANSPORT,adapter=V3_SIDECAR_ADAPTER,
+         transport_fn=transport,adapter=V3_SIDECAR_ADAPTER,
          base_url=_sc_url,model=_sc_cfg["model"],out_dir=out,
-         enable_thinking=bool(GOAL_SIDECAR_ENABLE_THINKING),
-         dispatch_turn_id=_turn_advance_token)
+         dispatch_turn_id=_turn_advance_token,**sidecar_options)
     else:
      _sc_asst="\n\n".join(a for a in answers if isinstance(a,str))
      result["goal_sidecar"]=daily_goal_sidecar.run_post_turn_sidecar_for_journal(

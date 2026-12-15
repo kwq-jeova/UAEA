@@ -1528,7 +1528,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--result-root", type=Path)
     parser.add_argument("--codex-bin", type=Path)
     parser.add_argument("--rtx-harness", choices=("0.170.0", "0.177.0"))
-    parser.add_argument("--rtx-daily", choices=("research", "shadow", "rehearsal", "menu"))
+    parser.add_argument("--rtx-daily", choices=("research", "shadow", "rehearsal", "rehearsal-v3", "menu"))
     parser.add_argument("--rtx-session")
     parser.add_argument("--rtx-goal-mode", choices=("baseline", "shadow_capture", "guarded_projection"))
     parser.add_argument("--expected-profile")

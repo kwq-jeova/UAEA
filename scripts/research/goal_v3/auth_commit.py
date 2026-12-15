@@ -1332,6 +1332,7 @@ class ProfileCommitCoordinator:
         sidecar_channel: str,
         catalog: SegmentCatalog,
         alias_snapshot: AliasSnapshot,
+        expected_tip_sha256: str | None = None,
     ) -> dict[str, Any]:
         """Durably record DISPATCHING (thread_id, turn_id, sidecar_channel) + integrity_tuple BEFORE model call.
 
@@ -1372,6 +1373,8 @@ class ProfileCommitCoordinator:
                     f"Dispatch {dispatch_key!r} integrity mismatch or crashed DISPATCHING state",
                 )
 
+            if expected_tip_sha256 is not None and prev["tip_sha256"] != expected_tip_sha256:
+                raise AuthCommitError("STALE_TARGET_VERSION", "Grounding view changed before dispatch")
             nxt = copy.deepcopy(prev)
             next_seq = int(prev["commit_seq"]) + 1
             dispatch_token = "disp_" + uuid.uuid4().hex

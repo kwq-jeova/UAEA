@@ -25,6 +25,22 @@ class RtxLauncherTests(unittest.TestCase):
             "--rtx-session", "archive_1", "--expected-profile", "selected-identity"]
 
     @patch("harness.version_manifest.current_platform", return_value="linux-x86_64")
+    def test_v3_is_opt_in_only_in_isolated_rehearsals(self, _host):
+        for mode in ("research", "shadow", "rehearsal", "rehearsal-v3"):
+            args = repl.parse_args(self.menu[:5] + [mode])
+            path, projection, argv = daily_arguments(args, Path("run"))
+            if mode != "rehearsal-v3":
+                self.assertNotIn("--goal-protocol", argv)
+                self.assertNotIn("--v3-control-root", argv)
+                continue
+            self.assertEqual(path, DAILY_HOME / "rehearsal-profiles/run")
+            self.assertEqual(projection, "guarded_projection")
+            self.assertIn("--goal-sidecar", argv)
+            self.assertIn("--rehearsal", argv)
+            self.assertEqual(argv[-6:], ["--goal-protocol", "3", "--working-memory-mode", "soft_reference",
+                                         "--v3-control-root", str(DAILY_HOME / "rehearsal-control/run")])
+
+    @patch("harness.version_manifest.current_platform", return_value="linux-x86_64")
     def test_menu_uses_one_daily_profile_and_preserves_picker_identity(self, _host):
         for mode in ("baseline", "shadow_capture", "guarded_projection"):
             with self.subTest(mode=mode):

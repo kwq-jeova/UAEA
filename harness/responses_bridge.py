@@ -15,6 +15,7 @@ from .provider_history import (
 )
 from .request_audit import RequestAudit
 from .native_context import NativeContextIndex
+from .harmony_stream import HarmonyReasoningProof
 
 
 class ContextBudgetError(ValueError):
@@ -32,7 +33,8 @@ class _SSEDispatchTracker:
 
     _TERMINAL_TYPES = frozenset({"response.completed", "response.failed", "response.incomplete", "error"})
 
-    def __init__(self) -> None:
+    def __init__(self, *, harmony: bool = False) -> None:
+        self._reasoning_proof = HarmonyReasoningProof() if harmony else None
         self._buf = bytearray()
         self.upstream_response_id: str | None = None
         self._seen_response_ids: set[str] = set()
@@ -117,6 +119,8 @@ class _SSEDispatchTracker:
             return
 
         self._collect_nested_rids(ev)
+        if self._reasoning_proof is not None:
+            ev = self._reasoning_proof.observe(ev)
         resp = ev.get("response") if isinstance(ev.get("response"), dict) else None
         if ev_type == "response.completed":
             self._first_terminal_type = "response.completed"
@@ -309,7 +313,7 @@ class ProviderHistoryBridge:
                                     project_fn=project_provider_history,
                                     omit_native_questions_fn=(_without_native_questions if owner.omit_native_questions else None),
                                 )
-                                sse_tracker = _SSEDispatchTracker()
+                                sse_tracker = _SSEDispatchTracker(harmony=getattr(owner, "harmony_v3", False))
                                 dispatched_via_fence = True
                             except BaseException as fence_exc:
                                 rec_aid = getattr(fence_exc, "uaea_v3_audit_id", None)
