@@ -128,24 +128,29 @@ class RequestAudit:
                 stream.write(json.dumps(redact(event, self._secrets), ensure_ascii=False) + "\n")
                 stream.flush()
 
-    def request(self, original, forwarded, *, path, sequence, decisions):
+    def request(self, original, forwarded, *, path, sequence, decisions, extra=None):
         identity = str(uuid4())
         payload = json.loads(forwarded)
         clean = redact(payload, self._secrets)
         encoded = json.dumps(clean, ensure_ascii=False).encode()
         covered = len(encoded) <= self.max_snapshot_bytes
-        self.write({"schema": _SCHEMA, "event": "request_prepared", "request_id": identity,
-                    "utc": time.time(), "sequence": sequence, "path": path.split("?", 1)[0],
-                    "boundary": "bridge_http_outbound_not_server_tokenized_input",
-                    "original_bytes_sha256": digest(original),
-                    "forwarded_bytes_sha256": digest(forwarded),
-                    "history_projection_decisions": len(decisions),
-                    "snapshot_coverage": "redacted_complete" if covered else "manifest_only_size_limit",
-                    "redaction_scope": "credential keys/patterns and known credential environment values; not general PII",
-                    "request": clean if covered else None,
-                    "snapshot_is_wire_bytes": False,
-                    "manifest_hash_basis": "forwarded_original_items_before_redaction",
-                    "message_manifest": message_manifest(payload)})
+        event = {"schema": _SCHEMA, "event": "request_prepared", "request_id": identity,
+                 "utc": time.time(), "sequence": sequence, "path": path.split("?", 1)[0],
+                 "boundary": "bridge_http_outbound_not_server_tokenized_input",
+                 "original_bytes_sha256": digest(original),
+                 "forwarded_bytes_sha256": digest(forwarded),
+                 "history_projection_decisions": len(decisions),
+                 "snapshot_coverage": "redacted_complete" if covered else "manifest_only_size_limit",
+                 "redaction_scope": "credential keys/patterns and known credential environment values; not general PII",
+                 "request": clean if covered else None,
+                 "snapshot_is_wire_bytes": False,
+                 "manifest_hash_basis": "forwarded_original_items_before_redaction",
+                 "message_manifest": message_manifest(payload)}
+        if isinstance(extra, dict):
+            for k, v in extra.items():
+                if k not in event:
+                    event[k] = v
+        self.write(event)
         return identity
 
     def response_started(self, identity, status):

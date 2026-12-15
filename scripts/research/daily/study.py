@@ -30,6 +30,8 @@ ACTIVE=None;ARM=None;PHASE=None;POLICY=None;CPU=False;CPU_MODE=None;CPU_RUN_NAME
 GOAL_PROJECTION_MODE=None;GOAL_PROJECTION_POLICY=None;PENDING_GOAL_CONTROLS=None;GOAL_PROJECTION_LOCK_MODE=None
 GOAL_SIDECAR_ENABLED=False;GOAL_SIDECAR_ENABLE_THINKING=False;GOAL_SIDECAR_CLIENT=None
 IMPORT_GOAL_BUNDLE=None
+GOAL_PROTOCOL_VERSION=2;WORKING_MEMORY_MODE="off";M5_ARM=None;V3_CONTROL_ROOT=None;V3_IMPORT_BUNDLE=None;V3_PROFILE_DIR=None
+V3_SIDECAR_TRANSPORT=None;V3_SIDECAR_ADAPTER=None
 def append(p,v):
  with p.open("a",encoding="utf-8")as f:f.write(json.dumps(v,ensure_ascii=False)+"\n");f.flush()
 def digest(data):return hashlib.sha256(data).hexdigest()
@@ -147,6 +149,8 @@ class Capture(daily_host.Original):
   self.session_skill_root=_sess_root/"session-skills-root"
   self.active_codex_home=self.out/"codex-home"
   self.goal_store=None;self.goal_policy=None;self.prior_entry_outcome=None;self.goal_lock_mode=None;self.goal_sidecar_enabled=bool(GOAL_SIDECAR_ENABLED)
+  self.goal_protocol_version=int(GOAL_PROTOCOL_VERSION);self.working_memory_mode=str(WORKING_MEMORY_MODE);self.m5_arm=M5_ARM
+  self.v3_coordinator=None;self.v3_auth_registry=None;self.v3_current_turn_id=None;self.v3_now_utc_fn=None;self.v3_live_working_memory_mode_fn=None;self._v3_before_commit_lock_hook=None
   self._pending_compaction_pair=None;self._pending_compaction_pairs=[];self.last_goal_telemetry=None;self.unapplied_goal_controls=[]
   self.progress_parser=SSEProgress(self.policy,self.observe_current_event)
   kw["stream_observer"]=self.observe;super().__init__(*a,**kw)
@@ -597,6 +601,401 @@ class Capture(daily_host.Original):
   if not compact and (getattr(self,"_pending_compaction_pairs",None) or self._pending_compaction_pair is not None):
    self._flush_compaction_pair(q,_actual_wire_arm,goal_telemetry)
   return q,d
+ def _restore_v3_preamble(self,request,*,compact=False):
+  """Once-per-HTTP-attempt preamble (P0-3): executes strictly ONCE regardless of re-projection retries."""
+  self.count+=1
+  pre=self.policy.evaluate(request_requested=False)
+  if pre.action=="stop":
+   append(self.out/"budget-events.jsonl",{"event":"request_admission","attempt":self.count,"decision":pre.to_dict()})
+   self.budget_stop=pre.to_dict();raise StopRequested(budget_stop_reason(self.budget_stop))
+  if daily_delivery_check.is_external_web_outage(self.turn_web_receipts):
+   append(self.out/"budget-events.jsonl",{"event":"external_web_outage","attempt":self.count,"reason":daily_delivery_check.OUTAGE})
+   raise ExternalWebOutage(daily_delivery_check.OUTAGE)
+  tls=getattr(self,"_restored_context_local",None)
+  if tls is not None:tls.snapshot=None
+  raw_q,d=self.synchronized_projection(request,compact=compact);raw_q=deepcopy(raw_q)
+  compact=any(x.get("kind")=="host_context_deferred_for_compaction" for x in d)
+  decision=self.policy.begin_request("provider-"+str(self.count),compact=compact)
+  append(self.out/"budget-events.jsonl",{"event":"request_admission","attempt":self.count,"compact":compact,"decision":decision.to_dict()})
+  if not decision.request_allowed:
+   self.budget_stop=decision.to_dict();raise StopRequested(budget_stop_reason(self.budget_stop))
+  runtime_ctx=getattr(tls,"snapshot",None) if tls is not None else None
+  if runtime_ctx is None:
+   ctx_lock=getattr(self,"_lock",None)
+   if ctx_lock is not None:
+    with ctx_lock:runtime_ctx=deepcopy(self._runtime_context)
+   else:
+    runtime_ctx=deepcopy(self._runtime_context)
+  if runtime_ctx is None:
+   raise ValueError("Required Host context unavailable; refusing to forward")
+  source=next((entry for entry in d if entry.get("source")=="published_host_snapshot"),{})
+  snap_sha=runtime_ctx.get("context_sha256")
+  source_sha=source.get("host_context_sha256")
+  if source_sha is not None and (not snap_sha or snap_sha!=source_sha):
+   raise ValueError("Host runtime context snapshot version mismatch; refusing to forward")
+  if source.get("thread_id") is not None and source.get("thread_id")!=runtime_ctx.get("thread_id"):
+   raise ValueError("Host runtime context thread_id mismatch; refusing to forward")
+  host,_omitted,_size=self._bounded_blocks(runtime_ctx["blocks"])
+  expected=json.loads(host["uaea.goal_hypotheses"]["value"]) if "uaea.goal_hypotheses" in host else None
+  if self.count==1:dump(self.out/"pre-toggle-first-request.json",raw_q)
+  base_q=deepcopy(raw_q)
+  legacy_proof={"valid":True,"current_renderer_item_removed":False}
+  if expected is not None:
+   base_q,legacy_proof=prepare_goal_view(base_q,"off",expected_view=expected,compact=compact,current_index=source.get("current_goal_index"))
+   if not legacy_proof["valid"]:
+    raise StopRequested("WIRE_CONDITION_INVALID:"+repr(legacy_proof["reasons"]))
+  host_injected_external_obj_ids=set()
+  compact_recovery_report=None
+  recovery_omitted_keys=set()
+  if not compact:
+   _labels=source.get("block_keys")
+   _gidx=source.get("current_goal_index")
+   if isinstance(_labels,list) and isinstance(_gidx,int) and "uaea.goal_hypotheses" in _labels:
+    _hstart=_gidx-_labels.index("uaea.goal_hypotheses")
+    _hlen=len(_labels)-(1 if legacy_proof.get("current_renderer_item_removed") else 0)
+    if 0<=_hstart and _hstart+_hlen<=len(base_q.get("input",[])):
+     for _hit in base_q["input"][_hstart:_hstart+_hlen]:
+      if isinstance(_hit,dict) and _hit.get("role")=="user":
+       host_injected_external_obj_ids.add(id(_hit))
+   last_request=decision.request_count==self.policy.config.max_requests
+   closing=(last_request or self.repeated_web_failure.will_force_final(base_q,last_request=last_request)
+            or should_restrict_repeated_unavailable_web(base_q,self.emitted_web_calls))
+   if hasattr(self,"web_specs"):
+    current_web_notice(base_q,self.web_specs,resumed=bool(getattr(self,"web_previous_text",None)),
+                       provider=getattr(self,"web_provider",None),
+                       authority_block=host.get("uaea.semantic_state_projection"),received_at=self.received_at,
+                       excluded_providers=getattr(self,"web_excluded_providers",()),closing=closing)
+   if self.compacted_receipts:
+    labels=source["block_keys"]
+    pos=source["current_goal_index"]-labels.index("uaea.goal_hypotheses")+labels.index("uaea.current_user_request")
+    if legacy_proof.get("current_renderer_item_removed") and source["current_goal_index"]<pos:pos-=1
+    current=self._render_blocks({"uaea.current_user_request":host["uaea.current_user_request"]})[0]
+    if pos<0 or pos>=len(base_q["input"]) or base_q["input"][pos]!=current:raise ValueError("COMPACT_RECOVERY_CURRENT_SLOT_CONFLICT")
+    slots={}
+    for key in daily_compact_receipts.OPTIONAL:
+     if key in host:
+      index=source["current_goal_index"]-labels.index("uaea.goal_hypotheses")+labels.index(key)
+      if legacy_proof.get("current_renderer_item_removed") and source["current_goal_index"]<index:index-=1
+      slots[key]=(index,self._render_blocks({key:host[key]})[0])
+    tail_slots={}
+    for key in daily_compact_receipts.VOLATILE_TAIL_KEYS:
+     if key in host:
+      index=source["current_goal_index"]-labels.index("uaea.goal_hypotheses")+labels.index(key)
+      if legacy_proof.get("current_renderer_item_removed") and source["current_goal_index"]<index:index-=1
+      tail_slots[key]=(index,self._render_blocks({key:host[key]})[0])
+    _pre_compact_ids={id(_it) for _it in base_q.get("input",[])}
+    compact_recovery_report=daily_compact_receipts.project_with_priority(
+       base_q,runtime_ctx["thread_id"],self.compacted_receipts,host_limit=self.max_recovery_bytes,
+       host_bytes=_size,current_index=pos,optional_slots=slots,tail_slots=tail_slots)
+    for _it in base_q.get("input",[]):
+     if id(_it) not in _pre_compact_ids:
+      host_injected_external_obj_ids.add(id(_it))
+    recovery_omitted_keys.update(compact_recovery_report.get("omitted_explanations") or ())
+   verified_web=self.web_basis.project(base_q,self.emitted_web_calls,last_request=last_request,closing=closing)
+   project_calendar_literals(base_q,verified_web)
+   if getattr(self,"first_web_tool",None):
+    if base_q.get("tool_choice")!="auto":
+     raise StopRequested("UNEXPECTED_NATIVE_TOOL_CHOICE")
+    if any(t.get("name")==self.first_web_tool for t in base_q.get("tools",[])):
+     base_q["tool_choice"]={"type":"function","name":self.first_web_tool}
+    self.first_web_tool=None
+   restricted_unavail=bool(restrict_repeated_unavailable_web(base_q,self.emitted_web_calls))
+   if restricted_unavail:
+    append(self.out/"budget-events.jsonl",{"event":"final_answer_after_repeated_unavailable_web","attempt":self.count})
+   repeated=self.repeated_web_failure.project(base_q,last_request=last_request)
+   if repeated:
+    append(self.out/"budget-events.jsonl",{"event":"repeated_web_failure","attempt":self.count,**repeated})
+   early_eof_closeout=bool(repeated and repeated.get("failure_kind")=="exhausted_eof_fetch" and repeated.get("final_answer_requested") is True)
+   early_noprogress_closeout=bool(repeated and repeated.get("failure_kind")=="repeated_web_no_progress" and repeated.get("final_answer_requested") is True)
+   cfg_reserve=float(getattr(self.policy.config,"final_answer_wall_reserve_seconds",0.0) or 0.0)
+   if cfg_reserve<=0.0 and self.policy.config.hard_seconds>=10.0:
+    cfg_reserve=min(30.0,round(self.policy.config.hard_seconds*0.1,3))
+   remaining_hard=self.policy.config.hard_seconds-decision.elapsed
+   wall_reserve_closeout=bool(cfg_reserve>0.0 and remaining_hard<=cfg_reserve)
+   if wall_reserve_closeout:
+    append(self.out/"budget-events.jsonl",{"event":"wall_clock_final_answer_reserve","attempt":self.count,"compact":False,"elapsed":round(decision.elapsed,3),"hard_seconds":self.policy.config.hard_seconds,"remaining_hard_seconds":round(remaining_hard,3),"reserve_seconds":cfg_reserve,"already_answer_only":bool(self.answer_only)})
+    if self.answer_only or remaining_hard<=0.5:
+     self.budget_stop={**decision.to_dict(),"action":"stop","status":"budget_stop","reason":"final_answer_wall_reserve_exhausted"}
+     raise StopRequested("budget_stop:final_answer_wall_reserve_exhausted")
+   early_tool_closeout=bool(restricted_unavail or early_eof_closeout or early_noprogress_closeout or wall_reserve_closeout or (repeated and repeated.get("final_answer_requested") is True) or base_q.get("tool_choice")=="none")
+   apply_sampling_limits(base_q,compact=compact)
+  else:
+   cfg_reserve=float(getattr(self.policy.config,"final_answer_wall_reserve_seconds",0.0) or 0.0)
+   if cfg_reserve<=0.0 and self.policy.config.hard_seconds>=10.0:
+    cfg_reserve=min(30.0,round(self.policy.config.hard_seconds*0.1,3))
+   remaining_hard=self.policy.config.hard_seconds-decision.elapsed
+   if cfg_reserve>0.0 and remaining_hard<=cfg_reserve:
+    append(self.out/"budget-events.jsonl",{"event":"wall_clock_final_answer_reserve","attempt":self.count,"compact":True,"elapsed":round(decision.elapsed,3),"hard_seconds":self.policy.config.hard_seconds,"remaining_hard_seconds":round(remaining_hard,3),"reserve_seconds":cfg_reserve})
+    self.budget_stop={**decision.to_dict(),"action":"stop","status":"budget_stop","reason":"final_answer_wall_reserve_exhausted"}
+    raise StopRequested("budget_stop:final_answer_wall_reserve_exhausted")
+   apply_sampling_limits(base_q,compact=True)
+   early_eof_closeout=False;early_noprogress_closeout=False;wall_reserve_closeout=False;early_tool_closeout=False
+  decoupled_compact=compact and decision.reason=="compaction_request_admitted"
+  force_closeout=(not decoupled_compact and (decision.request_count==self.policy.config.max_requests or early_tool_closeout))
+  slot=daily_delivery_check.reserve_answer(base_q,compact=compact,last=force_closeout)
+  if not compact and base_q.get("tool_choice")=="none":
+   self.answer_only=True
+   daily_delivery_check.attach_no_tool_stop(base_q)
+  if slot:
+   if slot=="budget_answer_reserved":self.answer_only=True
+   append(self.out/"budget-events.jsonl",{"event":slot,"attempt":self.count})
+  if CPU and compact:
+   base_q["metadata"]={"cpu_input":"","cpu_text":"","phase":self.phase,"attempt":self.count,"mode":"compact"}
+  elif CPU:
+   txt="\n".join(c.get("text","") for i in base_q.get("input",[]) for c in i.get("content",[]) if isinstance(c,dict))
+   found_cur=re.findall(r"<external_uaea.current_user_request>(.*?)</external_uaea.current_user_request>",txt,re.S)
+   if found_cur:
+    cur=json.loads(found_cur[-1])
+    base_q["metadata"]={"cpu_input":cur["input_id"],"cpu_text":cur["text"],"phase":self.phase,"attempt":self.count,"mode":CPU_MODE}
+  if not compact:
+   compact_wire_tool_receipts(base_q)
+  base_host_ext_indices={_i for _i,_it in enumerate(base_q.get("input",[])) if id(_it) in host_injected_external_obj_ids}
+  surviving_host={k:v for k,v in host.items() if k not in recovery_omitted_keys}
+  turn_suppressions=[]
+  if self.goal_policy is not None and self.goal_store is not None:
+   _,_v2_tel=self.goal_store.guarded_view(runtime_ctx["thread_id"],policy=self.goal_policy,compact=compact,prior_entry_outcome=self.prior_entry_outcome,native_fallback=self.out/"app-server-events.jsonl")
+   # P0-1: Decouple v3 from empty v2 ContinuityJournal candidate count! Keep ONLY genuine turn-level policy/lifecycle gates.
+   turn_suppressions=[r for r in (_v2_tel.get("turn_suppression_reasons") or []) if r!="no_eligible_active_candidates"]
+  elif self.goal_policy is not None:
+   if self.goal_policy.mode=="off":turn_suppressions.append("mode_off")
+   elif self.goal_policy.mode=="shadow_capture":turn_suppressions.append("mode_shadow_capture_no_projection")
+   if compact:turn_suppressions.append("native_compaction_request")
+  # P1-2: Run CF3 projection (including session skill whitelist sync/save) ONCE per HTTP attempt in preamble,
+  # NEVER inside the retry loop (0 skill-whitelist disk writes during commit_seq/lease/mode retries!).
+  precomputed_cf3=None
+  if not compact and bool(getattr(self,"cf3_enabled",True)):
+   from research.goal_v3.runtime_v3 import identify_cf3_recovery_obj_ids
+   active_skills=getattr(self,"active_codex_home",self.out/"codex-home")/"skills"
+   sess_skills=getattr(self,"session_skill_root",None)
+   _cf3_in=deepcopy(base_q)
+   _pre_ids={id(_it) for _it in _cf3_in.get("input",[])}
+   _pre_ext_ids={id(_cf3_in["input"][_i]) for _i in base_host_ext_indices if 0<=_i<len(_cf3_in.get("input",[]))}
+   _cf3_q,_cf3_meta=daily_cf3_projection.project_request_cf3(
+       _cf3_in,
+       host_blocks=surviving_host,
+       session_skill_root=sess_skills,
+       active_skills_sources=active_skills,
+       native_index=getattr(self,"_native_context",None),
+       already_omitted_keys=recovery_omitted_keys,
+       host_byte_limit=getattr(self,"max_recovery_bytes",24000),
+       host_injected_external_indices=base_host_ext_indices,
+       goal_projection_payload=None,
+   )
+   _rec_obj_ids=identify_cf3_recovery_obj_ids(
+       _cf3_q.get("input",[]),
+       cf3_meta=_cf3_meta,
+       pre_cf3_obj_ids=_pre_ids,
+       host_injected_external_obj_ids=_pre_ext_ids,
+       cf3_module=daily_cf3_projection,
+   )
+   _rec_indices={_i for _i,_it in enumerate(_cf3_q.get("input",[])) if id(_it) in _rec_obj_ids}
+   precomputed_cf3=(_cf3_q,_cf3_meta,_rec_indices)
+  return {
+   "base_q":base_q,"d":d,"compact":compact,"decision":decision,"runtime_ctx":runtime_ctx,"source":source,
+   "snap_sha":snap_sha,"source_sha":source_sha,"expected":expected,"surviving_host":surviving_host,
+   "recovery_omitted_keys":recovery_omitted_keys,"compact_recovery_report":compact_recovery_report,
+   "base_host_ext_indices":base_host_ext_indices,"turn_suppressions":turn_suppressions,
+   "precomputed_cf3":precomputed_cf3,
+  }
+ def dispatch_with_commit_fence(self,*,request,original_body,compact,command,path,headers,thread_id_header,connection,project_fn,omit_native_questions_fn=None):
+  """P0-3 / RC-V3-4 lock-fenced dispatch seam invoked by ProviderHistoryBridge._forward in v3 mode."""
+  from research.goal_v3.runtime_v3 import (
+      V3DispatchBlockedError,dispatch_v3_with_commit_fence,project_v3_request_pure,
+  )
+  try:
+   if self.v3_coordinator is None:
+    raise V3DispatchBlockedError("COMMIT_STATE_UNKNOWN","v3_coordinator not attached to Capture bridge")
+   projection=project_fn(request,max_goal_history_bytes=self.max_recovery_bytes)
+   projected,compatibility=projection.request,()
+   if callable(omit_native_questions_fn):
+    projected,compatibility=omit_native_questions_fn(projected)
+   preamble=self._restore_v3_preamble(projected,compact=compact)
+   host_tid=preamble["runtime_ctx"].get("thread_id")
+   if host_tid!=self.v3_coordinator.thread_id:
+    raise V3DispatchBlockedError("THREAD_ID_MISMATCH",f"Host thread_id {host_tid!r} != coordinator {self.v3_coordinator.thread_id!r}")
+   if thread_id_header and thread_id_header!=self.v3_coordinator.thread_id:
+    raise V3DispatchBlockedError("THREAD_ID_MISMATCH",f"Request thread-id {thread_id_header!r} != coordinator {self.v3_coordinator.thread_id!r}")
+   cur_turn_id=self.v3_current_turn_id or preamble["runtime_ctx"].get("turn_id") or preamble["runtime_ctx"].get("input_id")
+   policy_mode=self.goal_policy.mode if self.goal_policy is not None else "guarded_projection"
+   def _build_cand(_retry_idx,prep_now):
+    live_wm_override=(self.v3_live_working_memory_mode_fn() if callable(self.v3_live_working_memory_mode_fn) else None)
+    cand=project_v3_request_pure(
+        base_request=preamble["base_q"],
+        base_host_ext_indices=preamble["base_host_ext_indices"],
+        surviving_host_blocks=preamble["surviving_host"],
+        recovery_omitted_keys=preamble["recovery_omitted_keys"],
+        session_skill_root=None,
+        active_skills_sources=None,
+        native_index=getattr(self,"_native_context",None),
+        coordinator=self.v3_coordinator,
+        auth_registry=self.v3_auth_registry or self.v3_coordinator.auth_registry,
+        working_memory_mode_override=live_wm_override,
+        now_utc=prep_now,
+        goal_sidecar_enabled=bool(getattr(self,"goal_sidecar_enabled",True)),
+        goal_policy_mode=policy_mode,
+        goal_lock_mode=self.goal_lock_mode,
+        is_compact=preamble["compact"],
+        turn_suppressions=preamble["turn_suppressions"],
+        max_recovery_bytes=getattr(self,"max_recovery_bytes",24000),
+        cf3_module=daily_cf3_projection,
+        cf3_enabled=bool(getattr(self,"cf3_enabled",True)),
+        host_current_thread_id=host_tid,
+        request_thread_id=thread_id_header,
+        current_turn_id=cur_turn_id,
+        precomputed_cf3=preamble["precomputed_cf3"],
+    )
+    if preamble["expected"] is not None:
+     legacy_chk=score_goal_view(cand["q"],"off",preamble["expected"],preamble["compact"])
+     if not legacy_chk["valid"]:
+      raise V3DispatchBlockedError("H8_OUTBOUND_PROOF_FAILED","Legacy goal_hypotheses leaked: "+repr(legacy_chk["reasons"]))
+    return cand
+   def _proof_extra(cand):
+    return {
+     "compact":preamble["compact"],
+     "runtime_context_snapshot_sha256":preamble["snap_sha"],
+     "runtime_context_input_id":preamble["runtime_ctx"].get("input_id"),
+     "current_turn_id":cur_turn_id,
+     "single_snapshot_consistent":(preamble["source_sha"] is None or preamble["snap_sha"]==preamble["source_sha"]),
+     "projection_mode":policy_mode,
+     "turn_suppression_reasons":list(preamble["turn_suppressions"]),
+    }
+   def _on_win(cand,proof,_fwd_bytes):
+    crr=preamble["compact_recovery_report"]
+    if crr is not None:
+     _extra_trims=list(cand["cf3_meta_eff"].get("budget_trimmed_keys") or [])
+     crr_copy=deepcopy(crr)
+     crr_copy["omitted_explanations"]=list(dict.fromkeys(list(crr_copy.get("omitted_explanations") or [])+_extra_trims))
+     crr_copy["cf3_budget_trimmed_explanations"]=_extra_trims
+     if cand["cf3_meta_eff"].get("applied"):
+      crr_copy["pre_cf3_recovery_bytes"]=crr_copy.get("final_recovery_bytes")
+      crr_copy["final_recovery_bytes"]=cand["wm_res"].total_host_recovery_bytes
+     append(self.out/"compact-receipt-audit.jsonl",{"attempt":self.count,**crr_copy})
+    self.last_goal_telemetry={
+     "protocol_version":3,"attempt":self.count,"projection_mode":policy_mode,
+     "telemetry_stage":"PREPARED","delivery_status":"PREPARED",
+     "prepared_effective_wire_arm":proof["prepared_effective_wire_arm"],
+     "actual_effective_wire_arm":None,
+     "effective_wire_arm":proof["effective_wire_arm"],
+     "working_memory_mode":proof["working_memory_mode"],
+     "working_memory_eligible":proof["working_memory_eligible"],
+     "prepared_working_memory_wire_arm":proof["prepared_working_memory_wire_arm"],
+     "actual_working_memory_wire_arm":None,
+     "working_memory_effective_wire_arm":proof["working_memory_effective_wire_arm"],
+     "transport_failed_after_prepared":False,
+     "linearized_commit_seq":proof["linearized_commit_seq"],
+     "outbound_dispatch_id":proof["outbound_dispatch_id"],
+    }
+    append(self.out/"goal-projection-telemetry.jsonl",self.last_goal_telemetry)
+    if not preamble["compact"] and (getattr(self,"_pending_compaction_pairs",None) or self._pending_compaction_pair is not None):
+     self._flush_compaction_pair(cand["q"],proof["effective_wire_arm"],None)
+   decisions=projection.decisions+compatibility+tuple(preamble["d"])
+   def _send_exact_request(fwd_b):
+    # P1-R2-2: Explicit pre-write connect separates pre-connect ("not_sent") from mid-write ("unknown") vs completed write ("written").
+    if getattr(connection,"sock",None) is None:
+     try:
+      connection.connect()
+     except BaseException as conn_exc:
+      try:setattr(conn_exc,"uaea_v3_wire_write_state","not_sent")
+      except Exception:pass
+      raise
+    try:
+     connection.request(command,path,body=fwd_b,headers=headers)
+    except BaseException as write_exc:
+     try:setattr(write_exc,"uaea_v3_wire_write_state","unknown")
+     except Exception:pass
+     raise
+   return dispatch_v3_with_commit_fence(
+       coordinator=self.v3_coordinator,
+       auth_registry=self.v3_auth_registry or self.v3_coordinator.auth_registry,
+       out_dir=self.out,
+       attempt=self.count,
+       build_candidate_fn=_build_cand,
+       build_proof_extra_fn=_proof_extra,
+       on_winning_commit_fn=_on_win,
+       record_fn=lambda:self._record(decisions,thread_id_header),
+       audit_request_fn=lambda fwd_b,seq,extra:(self.audit.request(original_body,fwd_b,path=path,sequence=seq,decisions=decisions,extra=extra) if self.audit is not None else None),
+       send_request_fn=_send_exact_request,
+       now_utc_fn=self.v3_now_utc_fn,
+       live_working_memory_mode_fn=self.v3_live_working_memory_mode_fn,
+       before_commit_lock_hook=self._v3_before_commit_lock_hook,
+       max_recovery_bytes=getattr(self,"max_recovery_bytes",24000),
+       host_current_thread_id=host_tid,
+       request_thread_id=thread_id_header,
+       current_turn_id=cur_turn_id,
+       cf3_module=daily_cf3_projection,
+       native_index=getattr(self,"_native_context",None),
+   )
+  except BaseException as exc:
+   if isinstance(exc,ExternalWebOutage):
+    self.external_web_outage=str(exc) or daily_delivery_check.OUTAGE
+    raise
+   if not isinstance(exc,StopRequested) and self.first_exception is None:
+    self.first_exception={"stage":"v3_commit_fenced_dispatch","attempt":self.count,"type":type(exc).__name__,"reason":str(exc)}
+    dump(self.out/"first-bridge-exception.json",self.first_exception)
+   raise
+ def finalize_v3_dispatch_proof(self,dispatch_meta,*,upstream_response_id,terminal_sse_status,http_status,transport_error,wire_write_state="unknown",response_received=None,complete_delivery=None):
+  """Record non-mutating 4-stage terminal completion & post-send exposure telemetry alongside PREPARED proof (P1-2 / P1-R2-2)."""
+  ww_state=str(wire_write_state)
+  if ww_state not in ("not_sent","written","unknown"):ww_state="unknown"
+  resp_recv=bool(isinstance(http_status,int)) if response_received is None else bool(response_received)
+  comp_deliv=bool(ww_state=="written" and http_status==200 and transport_error is None and terminal_sse_status=="completed") if complete_delivery is None else bool(complete_delivery)
+  failed_before_send=(ww_state=="not_sent")
+  prep_slow=str(dispatch_meta.get("prepared_slow_wire_arm",dispatch_meta.get("prepared_effective_wire_arm","off")))
+  prep_wm=str(dispatch_meta.get("prepared_working_memory_wire_arm","off"))
+  if ww_state=="not_sent":
+   actual_slow="off";actual_wm="off"
+   delivery_status="TRANSPORT_FAILED_AFTER_PREPARED"
+  elif ww_state=="unknown":
+   actual_slow="unknown";actual_wm="unknown"
+   delivery_status="TRANSPORT_WRITE_UNKNOWN"
+  else:
+   actual_slow=prep_slow;actual_wm=prep_wm
+   delivery_status="DELIVERED" if comp_deliv else ("WRITTEN_NO_RESPONSE" if not resp_recv else "TRANSPORT_INCOMPLETE")
+  append(self.out/"v3-dispatch-completions.jsonl",{
+      "protocol_version":3,"attempt":dispatch_meta["attempt"],
+      "outbound_dispatch_id":dispatch_meta["outbound_dispatch_id"],
+      "forwarded_bytes_sha256":dispatch_meta["forwarded_bytes_sha256"],
+      "linearized_commit_seq":dispatch_meta["linearized_commit_seq"],
+      "upstream_response_id":upstream_response_id,
+      "terminal_sse_status":terminal_sse_status,
+      "http_status":http_status,"transport_error":transport_error,
+      "wire_write_state":ww_state,
+      "response_received":resp_recv,
+      "complete_delivery":comp_deliv,
+      "delivery_status":delivery_status,
+      "transport_failed_after_prepared":bool(transport_error is not None),
+      "prepared_slow_wire_arm":prep_slow,
+      "prepared_effective_wire_arm":prep_slow,
+      "actual_slow_wire_arm":actual_slow,
+      "actual_effective_wire_arm":actual_slow,
+      "prepared_working_memory_wire_arm":prep_wm,
+      "actual_working_memory_wire_arm":actual_wm,
+      "working_memory_effective_wire_arm":actual_wm,
+  })
+  terminal_tel={
+      "protocol_version":3,"attempt":dispatch_meta["attempt"],
+      "telemetry_stage":"TERMINAL","delivery_status":delivery_status,
+      "wire_write_state":ww_state,
+      "response_received":resp_recv,
+      "complete_delivery":comp_deliv,
+      "prepared_slow_wire_arm":prep_slow,
+      "prepared_effective_wire_arm":prep_slow,
+      "actual_slow_wire_arm":actual_slow,
+      "actual_effective_wire_arm":actual_slow,
+      "effective_wire_arm":actual_slow,
+      "working_memory_mode":dispatch_meta.get("working_memory_mode","off"),
+      "working_memory_eligible":bool(dispatch_meta.get("working_memory_eligible",False)),
+      "prepared_working_memory_wire_arm":prep_wm,
+      "actual_working_memory_wire_arm":actual_wm,
+      "working_memory_effective_wire_arm":actual_wm,
+      "transport_failed_after_prepared":bool(transport_error is not None),
+      "linearized_commit_seq":dispatch_meta["linearized_commit_seq"],
+      "outbound_dispatch_id":dispatch_meta["outbound_dispatch_id"],
+      "http_status":http_status,"transport_error":transport_error,
+      "terminal_sse_status":terminal_sse_status,
+  }
+  self.last_goal_telemetry=terminal_tel
+  append(self.out/"goal-projection-telemetry.jsonl",terminal_tel)
  def _queue_pending_compaction(self,pending_pair):
   if not hasattr(self,"_pending_compaction_pairs") or self._pending_compaction_pairs is None:
    self._pending_compaction_pairs=[]
@@ -790,8 +1189,77 @@ def seal(app,store,out,terminal_confirmed,reason):
   "host_generation":str(gen),"stop_reason":reason,"historical_call_cache_complete":complete_cache,
   "scope":"research-only; explicit successor may start a new Native Turn, never re-execute old calls"})
  return terminal_confirmed and complete_cache
-def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=None,on_finalizing=None,pending_goal_controls=None,prior_entry_outcome=None,import_goal_bundle=None):
+def _v3_turn_advance_token(out_dir):
+ p=Path(out_dir).resolve()
+ return f"turn_start:{p.name}:{digest(str(p).encode('utf-8'))[:16]}"
+def _copy_v3_profile_from_source(source,eff_v3_prof,*,fresh):
+ """P0-REM-1: Unconditionally preserve/fail-closed source v3-profile state on standalone resume."""
+ if fresh or source is None:
+  return
+ src_v3=Path(source)/"v3-profile"
+ dst_v3=Path(eff_v3_prof)
+ if dst_v3.resolve()==src_v3.resolve():
+  return
+ if any((dst_v3/n).exists() for n in ("committed_state_tip.json","commit_intent.json","goal-journal.jsonl")):
+  return
+ if (src_v3/"commit_intent.json").exists():
+  raise ValueError("COMMIT_STATE_UNKNOWN: unclosed commit_intent.json in source v3-profile")
+ if (src_v3/"committed_state_tip.json").is_file():
+  dst_v3.mkdir(parents=True,exist_ok=True)
+  shutil.copyfile(src_v3/"committed_state_tip.json",dst_v3/"committed_state_tip.json")
+  if (src_v3/"goal-journal.jsonl").is_file():
+   shutil.copyfile(src_v3/"goal-journal.jsonl",dst_v3/"goal-journal.jsonl")
+ elif src_v3.is_dir() and ((src_v3/"goal-journal.jsonl").exists() or any(p.name!="commit.lock" for p in src_v3.iterdir())):
+  dst_v3.mkdir(parents=True,exist_ok=True)
+  if (src_v3/"goal-journal.jsonl").is_file():
+   shutil.copyfile(src_v3/"goal-journal.jsonl",dst_v3/"goal-journal.jsonl")
+  else:
+   from research.goal_v3.auth_commit import AuthCommitError
+   raise AuthCommitError("MISSING_COMMITTED_TIP_WITH_EXISTING_STATE","source v3-profile lacks committed_state_tip.json while residual commit state exists")
+def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=None,on_finalizing=None,pending_goal_controls=None,prior_entry_outcome=None,import_goal_bundle=None,goal_protocol_version=None,working_memory_mode=None,m5_arm=None,v3_control_root=None,v3_import_bundle=None,v3_profile_dir=None):
  global ACTIVE,POLICY,CPU_MODE
+ eff_proto=int(GOAL_PROTOCOL_VERSION if goal_protocol_version is None else goal_protocol_version)
+ if eff_proto not in (2,3):
+  raise ValueError("UNSUPPORTED_GOAL_PROTOCOL_VERSION:"+repr(eff_proto))
+ eff_wm_mode=str(WORKING_MEMORY_MODE if working_memory_mode is None else working_memory_mode)
+ if eff_proto==3 and eff_wm_mode not in ("off","open_hypotheses","soft_reference"):
+  raise ValueError("INVALID_WORKING_MEMORY_MODE:"+repr(eff_wm_mode))
+ eff_m5_arm=M5_ARM if m5_arm is None else m5_arm
+ if eff_m5_arm not in (None,"B_ON","B_OFF"):
+  raise ValueError("INVALID_M5_ARM:"+repr(eff_m5_arm))
+ if eff_m5_arm in ("B_ON","B_OFF"):
+  if eff_proto!=3:
+   raise ValueError("M5_ARM_REQUIRES_GOAL_PROTOCOL_3")
+  if eff_wm_mode!="off":
+   raise ValueError("M5_ARM_REQUIRES_WORKING_MEMORY_MODE_OFF")
+ eff_v3_ctrl=v3_control_root if v3_control_root is not None else V3_CONTROL_ROOT
+ eff_v3_bundle=v3_import_bundle if v3_import_bundle is not None else V3_IMPORT_BUNDLE
+ eff_v3_prof_override=v3_profile_dir if v3_profile_dir is not None else V3_PROFILE_DIR
+ if eff_m5_arm=="B_OFF" and eff_v3_bundle is not None:
+  raise ValueError("M5_B_OFF_FORBIDS_V3_IMPORT_BUNDLE")
+ if eff_v3_bundle is not None:
+  if eff_proto!=3:
+   raise ValueError("V3_IMPORT_BUNDLE_REQUIRES_GOAL_PROTOCOL_3")
+  if eff_wm_mode!="off":
+   raise ValueError("V3_IMPORT_BUNDLE_REQUIRES_WORKING_MEMORY_MODE_OFF")
+  if source is not None:
+   raise ValueError("V3_IMPORT_BUNDLE_MUTUALLY_EXCLUSIVE_WITH_SOURCE_RESUME_OR_BRANCH")
+  if eff_v3_ctrl is None:
+   raise ValueError("V3_IMPORT_BUNDLE_REQUIRES_V3_CONTROL_ROOT")
+  if not Path(eff_v3_bundle).is_file():
+   raise ValueError("V3_IMPORT_BUNDLE_NOT_FOUND:"+str(eff_v3_bundle))
+  out_v3_p=Path(out)
+  if out_v3_p.exists():
+   raise ValueError("V3_IMPORT_BUNDLE_OUTPUT_DIR_ALREADY_EXISTS:"+str(out_v3_p))
+  if out_v3_p.parent.name=="runs":
+   v3_home_p=out_v3_p.parent.parent
+   if out_v3_p.parent.is_dir() and any(out_v3_p.parent.iterdir()):
+    raise ValueError("V3_IMPORT_BUNDLE_REQUIRES_FRESH_PROFILE_RUNS_NONEMPTY:"+str(v3_home_p))
+   for marker in ("latest.json","branch-origin.json"):
+    if (v3_home_p/marker).exists():
+     raise ValueError("V3_IMPORT_BUNDLE_REQUIRES_FRESH_PROFILE:"+str(v3_home_p/marker))
+   if (v3_home_p/"v3-profile"/"committed_state_tip.json").exists():
+    raise ValueError("V3_IMPORT_BUNDLE_REQUIRES_FRESH_V3_PROFILE:"+str(v3_home_p/"v3-profile"))
  effective_bundle=import_goal_bundle if import_goal_bundle is not None else IMPORT_GOAL_BUNDLE
  if effective_bundle is not None:
   if source is not None:
@@ -906,6 +1374,67 @@ def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=No
    if fresh: thread=app.thread_id
    assert app.thread_id==thread
    assert not any(e.get("event")=="request_prepared"for e in rows(out/"model-http-audit.jsonl"))
+   v3_coord=None;v3_auth_reg=None
+   if eff_proto==3:
+    from research.goal_v3.auth_commit import AuthCommitError,HostAuthRegistry,ProfileCommitCoordinator
+    if eff_v3_prof_override is not None:
+     eff_v3_prof=Path(eff_v3_prof_override)
+    elif out.parent.name=="runs":
+     eff_v3_prof=out.parent.parent/"v3-profile"
+    else:
+     eff_v3_prof=out/"v3-profile"
+    _copy_v3_profile_from_source(source,eff_v3_prof,fresh=fresh)
+    v3_auth_reg=HostAuthRegistry(Path(eff_v3_ctrl)) if eff_v3_ctrl is not None else None
+    v3_coord=ProfileCommitCoordinator(eff_v3_prof,thread_id=thread,auth_registry=v3_auth_reg,working_memory_mode=eff_wm_mode,m5_arm=eff_m5_arm)
+    if (eff_v3_prof/"committed_state_tip.json").is_file() or (eff_v3_prof/"commit_intent.json").exists() or (eff_v3_prof/"goal-journal.jsonl").exists():
+     v3_coord.reload()
+    else:
+     v3_coord.initialize_if_missing()
+    _tip_v3=v3_coord.read_committed_tip()
+    if _tip_v3.get("consumed_ticket_ids") or _tip_v3.get("m5_arm") in ("B_ON","B_OFF") or eff_m5_arm in ("B_ON","B_OFF"):
+     if eff_wm_mode!="off" or str(_tip_v3.get("working_memory_mode","off"))!="off":
+      raise ValueError("M5_OR_CROSS_SESSION_PROFILE_REQUIRES_WORKING_MEMORY_MODE_OFF")
+    elif working_memory_mode is not None and eff_wm_mode!=str(_tip_v3.get("working_memory_mode","off")):
+     from research.goal_v3.auth_commit import ControlCaller
+     v3_coord.set_working_memory_mode(
+         caller=ControlCaller(channel="operator_slash_cmd",principal="study_runtime"),
+         mode=eff_wm_mode,
+     )
+    # P0-2 / P0-REM-2: Auto-expire prior-turn turn_only / horizon=='turn' objects BEFORE Turn t+1 R1 hits the wire!
+    _turn_advance_token=_v3_turn_advance_token(out)
+    if (_tip_v3.get("active_turn_id") is not None or bool(_tip_v3.get("objects"))) and _tip_v3.get("active_turn_id")!=_turn_advance_token:
+     v3_coord.advance_turn(turn_id=_turn_advance_token)
+    # Two-Phase Session B Target Binding (P1-3 / L896-910): after fresh Session B acquires real B_thread_id
+    # and strictly BEFORE Turn B1 HTTP request R_1. B_OFF imports 0 tickets, 0 B.
+    if eff_v3_bundle is not None:
+     bp_v3=Path(eff_v3_bundle)
+     raw_b_v3=bp_v3.read_bytes()
+     bundle_obj_v3=json.loads(raw_b_v3.decode("utf-8",errors="strict"))
+     imp_res=v3_coord.import_minimal_bundle(
+         bundle=bundle_obj_v3,
+         import_idempotency_key=f"session_bind:{thread}:{digest(raw_b_v3)[:24]}",
+         writer_role="host_coordinator",
+     )
+     dump(out/"cross-session-import-proof.json",{
+         "schema":"uaea.cross_session_import_proof.v3",
+         "protocol_version":3,
+         "bundle_path":str(bp_v3.resolve()),
+         "bundle_sha256":digest(raw_b_v3),
+         "target_thread_id":thread,
+         "v3_profile_dir":str(eff_v3_prof.resolve()),
+         "imported_object_ids":list(imp_res["imported_object_ids"]),
+         "consumed_auth_ids":list(imp_res["consumed_auth_ids"]),
+         "imported_ticket_count":len(imp_res["consumed_auth_ids"]),
+         "commit_seq":int(imp_res["commit_seq"]),
+         "fresh_profile":True,
+         "copied_session_a_files":0,
+     })
+    app._history_bridge.goal_protocol_version=3
+    app._history_bridge.working_memory_mode=eff_wm_mode
+    app._history_bridge.m5_arm=eff_m5_arm
+    app._history_bridge.v3_coordinator=v3_coord
+    app._history_bridge.v3_auth_registry=v3_auth_reg
+    app._history_bridge.v3_current_turn_id=_turn_advance_token
    if effective_bundle is not None:
     from research.goal_continuity import import_cross_session_bundle
     bp=Path(effective_bundle)
@@ -1050,12 +1579,22 @@ def run_from(source,out,text,guard,mode=None,*,terminal_web=False,session_web=No
        and active_goal_policy.mode in ("shadow_capture","guarded_projection")):
     _sc_cfg={"model":"daily-cpu-fixture"} if CPU else launch_config()
     _sc_url="http://127.0.0.1:18437" if CPU else guarded_url(_sc_cfg)
-    _sc_asst="\n\n".join(a for a in answers if isinstance(a,str))
-    result["goal_sidecar"]=daily_goal_sidecar.run_post_turn_sidecar_for_journal(
-        store=store,thread_id=thread,turn_id=target_turn,user_request=text,
-        assistant_final_text=_sc_asst,out_dir=out,base_url=_sc_url,model=_sc_cfg["model"],
-        enable_thinking=bool(GOAL_SIDECAR_ENABLE_THINKING),client=GOAL_SIDECAR_CLIENT,
-        projection_mode=active_goal_policy.mode)
+    if eff_proto==3 and v3_coord is not None:
+     from research.goal_v3.sidecar_v3 import run_v3_post_turn_sidecar
+     result["goal_sidecar_v3"]=run_v3_post_turn_sidecar(
+         coordinator=v3_coord,turn_id=target_turn,user_request_text=text,
+         native_events_path=out/"app-server-events.jsonl",
+         transport_fn=V3_SIDECAR_TRANSPORT,adapter=V3_SIDECAR_ADAPTER,
+         base_url=_sc_url,model=_sc_cfg["model"],out_dir=out,
+         enable_thinking=bool(GOAL_SIDECAR_ENABLE_THINKING),
+         dispatch_turn_id=_turn_advance_token)
+    else:
+     _sc_asst="\n\n".join(a for a in answers if isinstance(a,str))
+     result["goal_sidecar"]=daily_goal_sidecar.run_post_turn_sidecar_for_journal(
+         store=store,thread_id=thread,turn_id=target_turn,user_request=text,
+         assistant_final_text=_sc_asst,out_dir=out,base_url=_sc_url,model=_sc_cfg["model"],
+         enable_thinking=bool(GOAL_SIDECAR_ENABLE_THINKING),client=GOAL_SIDECAR_CLIENT,
+         projection_mode=active_goal_policy.mode)
    if completed and getattr(app, "controlled_compaction", False):
     from research.longitudinal_dialogue import compact_existing_thread
     guard_check(guard)

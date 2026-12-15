@@ -190,6 +190,101 @@ def _assert_strictly_empty_profile_dir(home: Path, *, allowed_lock_names: frozen
   raise ValueError(f"--import-goal-bundle requires a strictly empty profile directory; found pre-existing file {entry}")
 
 
+def normalize_goal_protocol(value) -> int:
+ if value in (2, "2", "v2", None):
+  return 2
+ if value in (3, "3", "v3"):
+  return 3
+ raise ValueError(f"Unsupported --goal-protocol: {value!r}")
+
+
+def validate_v3_m5_arm_args(a) -> str | None:
+ """Fail-closed validation for explicit M5 arm (`--m5-arm B_ON|B_OFF`) enforcing working_memory_mode=='off' on BOTH arms (P0-6)."""
+ m5_arm = getattr(a, "m5_arm", None)
+ if m5_arm is None:
+  return None
+ if m5_arm not in ("B_ON", "B_OFF"):
+  raise ValueError(f"Unsupported --m5-arm: {m5_arm!r}")
+ if normalize_goal_protocol(getattr(a, "goal_protocol", "2")) != 3:
+  raise ValueError("--m5-arm requires --goal-protocol 3 (or v3)")
+ if str(getattr(a, "working_memory_mode", "off")) != "off":
+  raise ValueError(f"--m5-arm {m5_arm} strictly requires --working-memory-mode off")
+ if m5_arm == "B_OFF" and getattr(a, "v3_import_bundle", None) is not None:
+  raise ValueError("--m5-arm B_OFF forbids --v3-import-bundle")
+ return m5_arm
+
+
+def validate_v3_import_bundle_args(a, home: Path, *, lock_held: bool = False) -> Path | None:
+ """Fail-closed validation for v3 --v3-import-bundle (mutually exclusive with --branch-from & v2 bundle)."""
+ validate_v3_m5_arm_args(a)
+ bundle = getattr(a, "v3_import_bundle", None)
+ if bundle is None:
+  return None
+ if normalize_goal_protocol(getattr(a, "goal_protocol", "2")) != 3:
+  raise ValueError("--v3-import-bundle requires --goal-protocol 3 (or v3)")
+ if str(getattr(a, "working_memory_mode", "off")) != "off":
+  raise ValueError("--v3-import-bundle requires --working-memory-mode off")
+ if getattr(a, "m5_arm", None) == "B_OFF":
+  raise ValueError("--v3-import-bundle is forbidden under --m5-arm B_OFF")
+ if getattr(a, "branch_from", None) is not None:
+  raise ValueError("--v3-import-bundle is mutually exclusive with --branch-from")
+ if getattr(a, "import_goal_bundle", None) is not None:
+  raise ValueError("--v3-import-bundle is mutually exclusive with --import-goal-bundle")
+ if getattr(a, "v3_control_root", None) is None:
+  raise ValueError("--v3-import-bundle requires --v3-control-root")
+ bp = Path(bundle)
+ if not bp.is_file():
+  raise ValueError(f"v3 minimal Goal bundle not found: {bp}")
+ allowed = frozenset({"session.lock"}) if lock_held else frozenset()
+ _assert_strictly_empty_profile_dir(home, allowed_lock_names=allowed)
+ return bp.resolve()
+
+
+def handle_pilot_v3_operator_line(
+ text: str,
+ *,
+ home: Path,
+ control_root: Path | None,
+ working_memory_mode: str = "off",
+ m5_arm: str | None = None,
+ thread_id: str | None = None,
+ now_utc: str | None = None,
+) -> dict | None:
+ """Pre-LLM operator slash-command handler for `--goal-protocol 3` (`operator_slash_cmd` ONLY)."""
+ from research.goal_v3.auth_commit import ControlCaller, HostAuthRegistry, ProfileCommitCoordinator
+ from research.goal_v3.sidecar_v3 import execute_v3_goal_slash_command, parse_v3_goal_slash_command
+ parsed = parse_v3_goal_slash_command(text)
+ if parsed is None:
+  return None
+ if parsed.get("action") == "error":
+  return {"ok": False, "action": "error", "error": parsed["message"]}
+ v3_prof = home / "v3-profile"
+ tip_path = v3_prof / "committed_state_tip.json"
+ eff_tid = thread_id
+ if eff_tid is None and tip_path.is_file():
+  eff_tid = json.loads(tip_path.read_text(encoding="utf-8")).get("thread_id")
+ if eff_tid is None and (home / "latest.json").is_file():
+  eff_tid = json.loads((home / "latest.json").read_text(encoding="utf-8")).get("thread")
+ if not eff_tid:
+  return {"ok": False, "action": parsed["action"], "error": "No active v3 session thread_id found yet for this profile"}
+ auth_reg = HostAuthRegistry(Path(control_root)) if control_root is not None else None
+ coord = ProfileCommitCoordinator(v3_prof, thread_id=eff_tid, auth_registry=auth_reg, working_memory_mode=working_memory_mode, m5_arm=m5_arm)
+ if tip_path.is_file() or (v3_prof / "commit_intent.json").exists() or (v3_prof / "goal-journal.jsonl").exists():
+  coord.reload()
+ else:
+  coord.initialize_if_missing()
+ channel = "explicit_export_manifest" if parsed["action"] == "export" else "operator_slash_cmd"
+ caller = ControlCaller(channel=channel, principal="local_operator")
+ res = execute_v3_goal_slash_command(raw_line=text, coordinator=coord, caller=caller, now_utc=now_utc)
+ study.append(home / "goal-operator-controls.jsonl", {
+     "id": uuid.uuid4().hex, "protocol_version": 3, "channel": channel,
+     "action": res.get("action"), "ok": bool(res.get("ok")),
+     "actor": "operator", "input_sha256": study.digest(text.encode("utf-8")),
+     "time": time.time(), "active_goal_changed": False, "changes_tool_authorization": False,
+ })
+ return res
+
+
 def validate_import_goal_bundle_args(a, home: Path, *, lock_held: bool = False) -> Path | None:
  """Fail-closed validation for --import-goal-bundle: mutual exclusion, --goal-sidecar, & empty profile."""
  bundle = getattr(a, "import_goal_bundle", None)
@@ -255,6 +350,11 @@ def main(argv=None, *, managed_rtx=None):
  p.add_argument("--goal-max-compactions",type=int,default=1,help="Max unconfirmed compactions before unconfirmed_aged")
  p.add_argument("--goal-sidecar",action="store_true",default=False,help="Opt-in Route B post-turn Goal sidecar (symmetric in shadow_capture and guarded_projection)")
  p.add_argument("--goal-sidecar-thinking",action="store_true",default=False,help="Enable thinking on Route B Goal sidecar calls (default False)")
+ p.add_argument("--goal-protocol",choices=("2","3","v2","v3"),default="2",help="Goal protocol version: 2/v2 (default) or 3/v3")
+ p.add_argument("--working-memory-mode",choices=("off","open_hypotheses","soft_reference"),default="off",help="v3 fast working-memory mode: off (default) | open_hypotheses | soft_reference")
+ p.add_argument("--m5-arm",choices=("B_ON","B_OFF"),default=None,help="Explicit M5 cross-session evaluation arm (locks working_memory_mode=='off' on BOTH B_ON and B_OFF)")
+ p.add_argument("--v3-control-root",type=Path,default=None,help="Out-of-profile trusted Host control root for Goal v3")
+ p.add_argument("--v3-import-bundle",type=Path,default=None,help="Import verified v3 minimal cross-session bundle into a fresh empty profile")
  a=p.parse_args(argv)
  if managed_rtx is not None:
   if ADAPTER!="gpt-oss-20b" or a.guard is not None or a.cpu_fixture:
@@ -278,6 +378,7 @@ def main(argv=None, *, managed_rtx=None):
   raise RuntimeError("Configure a verified executable in UAEA_HARNESS_BIN or daily.local.json")
  try:
   validate_import_goal_bundle_args(a, home)
+  validate_v3_import_bundle_args(a, home)
  except (OSError,ValueError,KeyError,TypeError) as exc:
   raise SystemExit("跨会话 Goal 导入前置校验失败（已拒绝）："+str(exc)) from exc
  with runtime_lease(B, home, a.branch_from, a.expected_profile):
@@ -286,8 +387,10 @@ def main(argv=None, *, managed_rtx=None):
 def run_profile(a, home):
  pending_branch=None
  pending_import_bundle=None
+ pending_v3_import_bundle=None
  try:
   pending_import_bundle=validate_import_goal_bundle_args(a, home)
+  pending_v3_import_bundle=validate_v3_import_bundle_args(a, home)
  except (OSError,ValueError,KeyError,TypeError) as exc:
   raise SystemExit("跨会话 Goal 导入前置校验失败（已拒绝）："+str(exc)) from exc
  if a.branch_from is not None:
@@ -307,6 +410,12 @@ def run_profile(a, home):
   except (OSError,ValueError,KeyError,TypeError) as exc:
    fcntl.flock(lock,fcntl.LOCK_UN);lock.close()
    raise SystemExit("跨会话 Goal 导入锁内校验失败（已拒绝）："+str(exc)) from exc
+ if pending_v3_import_bundle is not None:
+  try:
+   pending_v3_import_bundle=validate_v3_import_bundle_args(a, home, lock_held=True)
+  except (OSError,ValueError,KeyError,TypeError) as exc:
+   fcntl.flock(lock,fcntl.LOCK_UN);lock.close()
+   raise SystemExit("v3 跨会话 Goal 导入锁内校验失败（已拒绝）："+str(exc)) from exc
  if pending_branch is not None:
   try:
    assert_empty_branch_target(home,pending_branch["source"])
@@ -398,6 +507,12 @@ def run_profile(a, home):
   print(f"[UAEA Host · /goal] Step 1A 登记档已硬锁 shadow_capture，拒绝 CLI 切换为 {requested_goal_mode}。",flush=True)
  goal_max_age=getattr(a,"goal_max_age_turns",4)
  goal_max_comp=getattr(a,"goal_max_compactions",1)
+ goal_protocol=normalize_goal_protocol(getattr(a,"goal_protocol","2"))
+ wm_mode=str(getattr(a,"working_memory_mode","off"))
+ m5_arm=validate_v3_m5_arm_args(a)
+ v3_ctrl_root=getattr(a,"v3_control_root",None)
+ if goal_protocol==3 and v3_ctrl_root is None:
+  v3_ctrl_root=home.parent/"_v3_control_root"
  def _sync_goal_policy():
   study.GOAL_PROJECTION_MODE=goal_mode
   study.GOAL_PROJECTION_LOCK_MODE="shadow_capture" if step1a_shadow_locked else None
@@ -406,6 +521,11 @@ def run_profile(a, home):
       max_unconfirmed_compactions=goal_max_comp)
   study.GOAL_SIDECAR_ENABLED=bool(getattr(a,"goal_sidecar",False))
   study.GOAL_SIDECAR_ENABLE_THINKING=bool(getattr(a,"goal_sidecar_thinking",False))
+  study.GOAL_PROTOCOL_VERSION=goal_protocol
+  study.WORKING_MEMORY_MODE=wm_mode
+  study.M5_ARM=m5_arm
+  study.V3_CONTROL_ROOT=v3_ctrl_root
+  study.V3_PROFILE_DIR=(home/"v3-profile") if goal_protocol==3 else None
  _sync_goal_policy()
  def _load_goal_controls():
   ctrl_path=home/"goal-operator-controls.jsonl"
@@ -424,7 +544,19 @@ def run_profile(a, home):
    with TurnInterrupt() as interrupt:
     return handle_input(text,terminal_web=terminal_web,interrupt=interrupt)
   def handle_input(text,*,terminal_web,interrupt):
-   nonlocal session_web,stopped_source,pending_branch,pending_import_bundle,goal_mode
+   nonlocal session_web,stopped_source,pending_branch,pending_import_bundle,pending_v3_import_bundle,goal_mode,wm_mode
+   if goal_protocol==3 and isinstance(text,str) and text.strip().startswith("/goal"):
+    try:
+     v3_res=handle_pilot_v3_operator_line(text,home=home,control_root=v3_ctrl_root,working_memory_mode=wm_mode,m5_arm=m5_arm)
+    except Exception as exc:
+     print("[UAEA Host · /goal v3] 命令被拒绝："+str(exc),flush=True)
+     return
+    if v3_res is not None:
+     if v3_res.get("ok") and v3_res.get("action")=="wm_mode":
+      wm_mode=str(v3_res["mode"])
+      _sync_goal_policy()
+     print(json.dumps(v3_res,ensure_ascii=False,indent=2),flush=True)
+     return
    goal_cmd=parse_goal_operator_command(text)
    if goal_cmd is not None:
     g_act,g_pay=goal_cmd
@@ -526,6 +658,7 @@ def run_profile(a, home):
    try:
     study.PENDING_GOAL_CONTROLS=_load_goal_controls()
     study.IMPORT_GOAL_BUNDLE=pending_import_bundle
+    study.V3_IMPORT_BUNDLE=pending_v3_import_bundle
     turn_exc=None
     try:
      result=study.run_from(source,out,text,a.guard,on_finalizing=interrupt.begin_finalization,terminal_web=terminal_web,session_web=session_web,mode="form_fixture" if a.cpu_form_fixture else None)
@@ -534,7 +667,9 @@ def run_profile(a, home):
      raise
     finally:
      pending_import_bundle=None
+     pending_v3_import_bundle=None
      study.IMPORT_GOAL_BUNDLE=None
+     study.V3_IMPORT_BUNDLE=None
      study.PENDING_GOAL_CONTROLS=None
      if not a.cpu_fixture and a.guard is not None and out.is_dir():
       post_turn_info=daily_guard_gate.closeout_turn_guard_gate(

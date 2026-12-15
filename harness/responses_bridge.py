@@ -27,6 +27,149 @@ HOP_HEADERS = frozenset({
 })
 
 
+class _SSEDispatchTracker:
+    """Incremental SSE response_id / immutable first-terminal-event tracker for v3 audit joins (P1-1 / P1-R2-1)."""
+
+    _TERMINAL_TYPES = frozenset({"response.completed", "response.failed", "response.incomplete", "error"})
+
+    def __init__(self) -> None:
+        self._buf = bytearray()
+        self.upstream_response_id: str | None = None
+        self._seen_response_ids: set[str] = set()
+        self._first_terminal_type: str | None = None
+        self._protocol_error: str | None = None
+        self._terminal_sse: str | None = None
+
+    def feed(self, chunk: bytes) -> None:
+        self._buf.extend(chunk)
+        while True:
+            nl = self._buf.find(b"\n")
+            if nl < 0:
+                break
+            line = bytes(self._buf[:nl]).decode("utf-8", errors="replace").strip()
+            del self._buf[: nl + 1]
+            self._parse_line(line)
+
+    def finish(self) -> None:
+        if self._buf:
+            line = bytes(self._buf).decode("utf-8", errors="replace").strip()
+            self._buf.clear()
+            self._parse_line(line)
+        if self._protocol_error in ("sse_response_id_mismatch", "sse_nesting_depth_exceeded"):
+            self.upstream_response_id = None
+
+    def _record_rid(self, rid: object) -> None:
+        if isinstance(rid, str) and rid:
+            self._seen_response_ids.add(rid)
+            if len(self._seen_response_ids) > 1:
+                self._protocol_error = self._protocol_error or "sse_response_id_mismatch"
+                self.upstream_response_id = None
+            elif self._protocol_error is None:
+                self.upstream_response_id = rid
+
+    def _collect_nested_rids(self, root: object) -> None:
+        stack: list[tuple[object, int]] = [(root, 0)]
+        while stack:
+            node, depth = stack.pop()
+            if depth > 24:
+                self._protocol_error = self._protocol_error or "sse_nesting_depth_exceeded"
+                self.upstream_response_id = None
+                return
+            if isinstance(node, dict):
+                self._record_rid(node.get("response_id"))
+                resp_n = node.get("response")
+                if isinstance(resp_n, dict):
+                    self._record_rid(resp_n.get("id"))
+                    self._record_rid(resp_n.get("response_id"))
+                for v in node.values():
+                    if isinstance(v, (dict, list)):
+                        stack.append((v, depth + 1))
+            elif isinstance(node, list):
+                for el in node:
+                    if isinstance(el, (dict, list)):
+                        stack.append((el, depth + 1))
+
+    def _parse_line(self, line: str) -> None:
+        if not line.startswith("data:"):
+            return
+        payload = line[5:].strip()
+        if not payload or payload == "[DONE]":
+            return
+        try:
+            ev = json.loads(payload)
+        except ValueError:
+            self._protocol_error = self._protocol_error or (
+                "sse_event_after_completed" if self._first_terminal_type is not None else "sse_malformed_json"
+            )
+            return
+        if not isinstance(ev, dict):
+            self._protocol_error = self._protocol_error or (
+                "sse_event_after_completed" if self._first_terminal_type is not None else "sse_malformed_json"
+            )
+            return
+        ev_type = ev.get("type")
+        # First-terminal-event latch: immutable! Reject any conflicting or trailing event.
+        if self._first_terminal_type is not None:
+            if ev_type in self._TERMINAL_TYPES:
+                self._protocol_error = self._protocol_error or "sse_conflicting_terminal_event"
+            else:
+                self._protocol_error = self._protocol_error or "sse_event_after_completed"
+            return
+
+        self._collect_nested_rids(ev)
+        resp = ev.get("response") if isinstance(ev.get("response"), dict) else None
+        if ev_type == "response.completed":
+            self._first_terminal_type = "response.completed"
+            if resp is None or not isinstance(resp.get("id"), str) or not resp["id"]:
+                self._protocol_error = self._protocol_error or "sse_missing_completed_response_id"
+                self._terminal_sse = "incomplete"
+                return
+            out_items = resp.get("output")
+            if not isinstance(out_items, list) or len(out_items) == 0:
+                self._protocol_error = self._protocol_error or "sse_incomplete_output_item"
+            else:
+                for out_item in out_items:
+                    if not isinstance(out_item, dict):
+                        self._protocol_error = self._protocol_error or "sse_incomplete_output_item"
+                        continue
+                    if out_item.get("type") == "message" and out_item.get("role") == "assistant":
+                        if out_item.get("status") != "completed":
+                            self._protocol_error = self._protocol_error or "sse_incomplete_output_item"
+                    elif "status" in out_item and out_item.get("status") != "completed":
+                        self._protocol_error = self._protocol_error or "sse_incomplete_output_item"
+            if self._seen_response_ids != {resp["id"]}:
+                self._protocol_error = self._protocol_error or "sse_response_id_mismatch"
+                self.upstream_response_id = None
+            if (
+                self._protocol_error is None
+                and resp.get("status") == "completed"
+                and resp.get("incomplete_details") is None
+            ):
+                self._terminal_sse = "completed"
+            else:
+                self._terminal_sse = "incomplete"
+        elif ev_type == "response.incomplete":
+            self._first_terminal_type = "response.incomplete"
+            self._terminal_sse = "incomplete"
+        elif ev_type in ("response.failed", "error"):
+            self._first_terminal_type = str(ev_type)
+            self._terminal_sse = "failed"
+
+    def terminal_status(self, *, transport_error: str | None, upstream_eof: bool, response_status: int | None) -> str:
+        self.finish()
+        if transport_error is not None:
+            return f"transport_error:{transport_error}"
+        if response_status is None:
+            return "no_response"
+        if response_status < 200 or response_status >= 300:
+            return f"http_error:{response_status}"
+        if self._protocol_error is not None:
+            return self._protocol_error
+        if self._terminal_sse is not None:
+            return self._terminal_sse
+        return "truncated_or_timeout" if not upstream_eof else "missing_terminal_sse_event"
+
+
 def _without_native_questions(request):
     """Harmony 0.26 cannot route Codex 0.177's namespaced native question."""
     tools = request.get("tools") or []
@@ -126,6 +269,9 @@ class ProviderHistoryBridge:
                 upstream_eof = False
                 expected_body_bytes = None
                 transport_error = None
+                dispatch_meta = None
+                sse_tracker = None
+                original_body = b""
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                     if length < 0 or length > 32 * 1024 * 1024:
@@ -135,6 +281,11 @@ class ProviderHistoryBridge:
                         self.send_error(400, "Chunked request bodies are not supported")
                         return
                     body = self.rfile.read(length) if length else None
+                    headers = {
+                        key: value for key, value in self.headers.items()
+                        if key.lower() not in HOP_HEADERS
+                    }
+                    dispatched_via_fence = False
                     if body and self.path.split("?", 1)[0] in {
                         "/v1/responses", "/v1/responses/compact",
                     }:
@@ -143,25 +294,50 @@ class ProviderHistoryBridge:
                         if not isinstance(request, dict):
                             self.send_error(400, "Responses request must be an object")
                             return
-                        projection = project_provider_history(request, max_goal_history_bytes=owner.max_recovery_bytes)
-                        projected, compatibility = projection.request, ()
-                        if owner.omit_native_questions:
-                            projected, compatibility = _without_native_questions(projected)
-                        forwarded, restoration = owner.restore_runtime_context(
-                            projected, compact=self.path.split("?", 1)[0] == "/v1/responses/compact")
-                        decisions = projection.decisions + compatibility + tuple(restoration)
-                        if decisions or forwarded != request:
-                            body = json.dumps(forwarded, ensure_ascii=False).encode("utf-8")
-                        sequence = owner._record(decisions, self.headers.get("thread-id", ""))
-                        if owner.audit is not None:
-                            audit_id = owner.audit.request(
-                                original_body, body, path=self.path, sequence=sequence,
-                                decisions=decisions)
-                    headers = {
-                        key: value for key, value in self.headers.items()
-                        if key.lower() not in HOP_HEADERS
-                    }
-                    connection.request(self.command, self.path, body=body, headers=headers)
+                        dispatch_hook = getattr(owner, "dispatch_with_commit_fence", None)
+                        if callable(dispatch_hook) and getattr(owner, "goal_protocol_version", 2) == 3:
+                            try:
+                                audit_id, dispatch_meta = dispatch_hook(
+                                    request=request,
+                                    original_body=original_body,
+                                    compact=(self.path.split("?", 1)[0] == "/v1/responses/compact"),
+                                    command=self.command,
+                                    path=self.path,
+                                    headers=headers,
+                                    thread_id_header=self.headers.get("thread-id", ""),
+                                    connection=connection,
+                                    project_fn=project_provider_history,
+                                    omit_native_questions_fn=(_without_native_questions if owner.omit_native_questions else None),
+                                )
+                                sse_tracker = _SSEDispatchTracker()
+                                dispatched_via_fence = True
+                            except BaseException as fence_exc:
+                                rec_aid = getattr(fence_exc, "uaea_v3_audit_id", None)
+                                rec_meta = getattr(fence_exc, "uaea_v3_dispatch_meta", None)
+                                if rec_aid is not None and audit_id is None:
+                                    audit_id = rec_aid
+                                if rec_meta is not None and dispatch_meta is None:
+                                    dispatch_meta = rec_meta
+                                    if sse_tracker is None:
+                                        sse_tracker = _SSEDispatchTracker()
+                                raise
+                        else:
+                            projection = project_provider_history(request, max_goal_history_bytes=owner.max_recovery_bytes)
+                            projected, compatibility = projection.request, ()
+                            if owner.omit_native_questions:
+                                projected, compatibility = _without_native_questions(projected)
+                            forwarded, restoration = owner.restore_runtime_context(
+                                projected, compact=self.path.split("?", 1)[0] == "/v1/responses/compact")
+                            decisions = projection.decisions + compatibility + tuple(restoration)
+                            if decisions or forwarded != request:
+                                body = json.dumps(forwarded, ensure_ascii=False).encode("utf-8")
+                            sequence = owner._record(decisions, self.headers.get("thread-id", ""))
+                            if owner.audit is not None:
+                                audit_id = owner.audit.request(
+                                    original_body, body, path=self.path, sequence=sequence,
+                                    decisions=decisions)
+                    if not dispatched_via_fence:
+                        connection.request(self.command, self.path, body=body, headers=headers)
                     if owner.timeout is None and connection.sock is not None:
                         connection.sock.settimeout(None)
                     response = connection.getresponse()
@@ -182,6 +358,8 @@ class ProviderHistoryBridge:
                     # HTTPResponse.read1 preserves incremental SSE delivery.
                     while chunk := response.read1(65536):
                         received += len(chunk)
+                        if sse_tracker is not None:
+                            sse_tracker.feed(chunk)
                         owner._observe_stream('upstream', audit_id, chunk)
                         self.wfile.write(chunk)
                         self.wfile.flush()
@@ -243,9 +421,35 @@ class ProviderHistoryBridge:
                 except (BrokenPipeError, ConnectionResetError) as exc:
                     transport_error = type(exc).__name__
                 except (OSError, ValueError, TypeError, http.client.HTTPException) as exc:
-                    transport_error = type(exc).__name__
-                    if not headers_sent:
-                        self.send_error(502, "Local provider transport failed")
+                    if getattr(exc, "uaea_v3_dispatch_blocked", False):
+                        block_code = str(getattr(exc, "code", "V3_DISPATCH_BLOCKED"))
+                        if owner.audit is not None:
+                            owner.audit.write({
+                                "schema": "uaea.model_http_audit.v1",
+                                "event": "request_blocked",
+                                "protocol_version": 3,
+                                "reason": block_code,
+                                "detail": str(exc),
+                                "upstream_forwarded": False,
+                                "task_retained": True,
+                                "original_bytes_sha256": hashlib.sha256(original_body).hexdigest(),
+                            })
+                        transport_error = block_code
+                        if not headers_sent:
+                            error = json.dumps({"error": {
+                                "type": "uaea_v3_dispatch_blocked",
+                                "code": block_code,
+                                "message": str(exc),
+                            }}, ensure_ascii=False).encode("utf-8")
+                            self.send_response(400)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(error)))
+                            self.end_headers()
+                            self.wfile.write(error)
+                    else:
+                        transport_error = type(exc).__name__
+                        if not headers_sent:
+                            self.send_error(502, "Local provider transport failed")
                 finally:
                     if audit_id is not None:
                         try:
@@ -256,6 +460,74 @@ class ProviderHistoryBridge:
                         except OSError:
                             # A response audit failure cannot cause a second model/tool execution.
                             owner.audit_errors += 1
+                    if dispatch_meta is not None:
+                        term_status = (
+                            sse_tracker.terminal_status(
+                                transport_error=transport_error,
+                                upstream_eof=upstream_eof,
+                                response_status=response_status,
+                            )
+                            if sse_tracker is not None
+                            else "unknown"
+                        )
+                        up_resp_id = sse_tracker.upstream_response_id if sse_tracker is not None else None
+                        wire_write_state = str(dispatch_meta.get("wire_write_state", "unknown"))
+                        if wire_write_state not in ("not_sent", "written", "unknown"):
+                            wire_write_state = "unknown"
+                        response_received = isinstance(response_status, int)
+                        complete_delivery = (
+                            wire_write_state == "written"
+                            and response_status == 200
+                            and transport_error is None
+                            and upstream_eof is True
+                            and term_status == "completed"
+                        )
+                        if wire_write_state == "not_sent":
+                            delivery_status = "TRANSPORT_FAILED_AFTER_PREPARED"
+                        elif wire_write_state == "unknown":
+                            delivery_status = "TRANSPORT_WRITE_UNKNOWN"
+                        else:
+                            delivery_status = (
+                                "DELIVERED"
+                                if complete_delivery
+                                else ("WRITTEN_NO_RESPONSE" if not response_received else "TRANSPORT_INCOMPLETE")
+                            )
+                        if owner.audit is not None:
+                            try:
+                                owner.audit.write({
+                                    "schema": "uaea.model_http_audit.v1",
+                                    "event": "v3_dispatch_completion_join",
+                                    "protocol_version": 3,
+                                    "request_id": audit_id,
+                                    "outbound_dispatch_id": dispatch_meta["outbound_dispatch_id"],
+                                    "forwarded_bytes_sha256": dispatch_meta["forwarded_bytes_sha256"],
+                                    "linearized_commit_seq": dispatch_meta["linearized_commit_seq"],
+                                    "upstream_response_id": up_resp_id,
+                                    "terminal_sse_status": term_status,
+                                    "http_status": response_status,
+                                    "transport_error": transport_error,
+                                    "wire_write_state": wire_write_state,
+                                    "response_received": response_received,
+                                    "complete_delivery": complete_delivery,
+                                    "delivery_status": delivery_status,
+                                })
+                            except OSError:
+                                owner.audit_errors += 1
+                        fin_hook = getattr(owner, "finalize_v3_dispatch_proof", None)
+                        if callable(fin_hook):
+                            try:
+                                fin_hook(
+                                    dispatch_meta,
+                                    upstream_response_id=up_resp_id,
+                                    terminal_sse_status=term_status,
+                                    http_status=response_status,
+                                    transport_error=transport_error,
+                                    wire_write_state=wire_write_state,
+                                    response_received=response_received,
+                                    complete_delivery=complete_delivery,
+                                )
+                            except Exception:
+                                pass
                     owner._observe_stream('finished', audit_id,
                                           upstream_eof=upstream_eof,
                                           bytes_received=received,
