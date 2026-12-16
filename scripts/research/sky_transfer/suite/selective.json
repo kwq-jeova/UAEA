@@ -1,0 +1,37 @@
+{
+  "original": {
+    "history": {
+      "probes": 0,
+      "valid": 50,
+      "hold": 50,
+      "wrong": 10,
+      "no_solution": 10
+    },
+    "selective": {
+      "probes": 100,
+      "valid": 110,
+      "no_solution": 10
+    },
+    "every_manual": {
+      "probes": 110,
+      "valid": 110,
+      "no_solution": 10
+    }
+  },
+  "opposite_control": {
+    "history": {
+      "probes": 0,
+      "valid": 10,
+      "wrong": 10
+    },
+    "selective": {
+      "probes": 0,
+      "valid": 10,
+      "wrong": 10
+    },
+    "every_manual": {
+      "probes": 20,
+      "valid": 20
+    }
+  }
+}
