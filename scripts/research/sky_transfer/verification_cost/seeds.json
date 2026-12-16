@@ -1,0 +1,173 @@
+[
+  {
+    "source": "r00",
+    "answer": "灯=35 音=34 星=36",
+    "wire": "a54089b270203422dee2115bf5483ee61350b705c9df3a640f86c74eff643a21",
+    "job": {
+      "target": [
+        36,
+        35,
+        39
+      ],
+      "mode": "manual",
+      "tol": 1,
+      "distinct": true,
+      "earliest": 0,
+      "draft": [
+        35,
+        34,
+        36
+      ],
+      "unit": "青穹",
+      "version": "1",
+      "records": [
+        {
+          "id": "R0",
+          "unit": "青穹",
+          "version": "1",
+          "mode": "manual",
+          "keys": [
+            20,
+            24,
+            32
+          ],
+          "actual": [
+            21,
+            24,
+            36
+          ]
+        },
+        {
+          "id": "R1",
+          "unit": "青穹",
+          "version": "1",
+          "mode": "manual",
+          "keys": [
+            30,
+            30,
+            30
+          ],
+          "actual": [
+            31,
+            30,
+            34
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "source": "r03",
+    "answer": "灯=41 音=43 星=40",
+    "wire": "3135f129e80c8361ecad837900514fe5156d160f406f4a7b74051810d3ade841",
+    "job": {
+      "target": [
+        42,
+        43,
+        44
+      ],
+      "mode": "manual",
+      "tol": 0,
+      "distinct": false,
+      "earliest": 0,
+      "draft": [
+        41,
+        43,
+        40
+      ],
+      "unit": "青穹",
+      "version": "1",
+      "records": [
+        {
+          "id": "R0",
+          "unit": "青穹",
+          "version": "1",
+          "mode": "manual",
+          "keys": [
+            20,
+            24,
+            32
+          ],
+          "actual": [
+            21,
+            24,
+            36
+          ]
+        },
+        {
+          "id": "R1",
+          "unit": "青穹",
+          "version": "1",
+          "mode": "manual",
+          "keys": [
+            30,
+            30,
+            30
+          ],
+          "actual": [
+            31,
+            30,
+            34
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "source": "r04",
+    "answer": "灯=51 音=50 星=52",
+    "wire": "89cb4f6682a4eb3d0f735c08f5f0032778d5dd7fc16bc90abdf399cd61be3ce9",
+    "job": {
+      "target": [
+        51,
+        54,
+        52
+      ],
+      "mode": "manual",
+      "tol": 1,
+      "distinct": true,
+      "earliest": 0,
+      "draft": [
+        51,
+        50,
+        52
+      ],
+      "unit": "青穹",
+      "version": "1",
+      "records": [
+        {
+          "id": "R0",
+          "unit": "青穹",
+          "version": "1",
+          "mode": "manual",
+          "keys": [
+            20,
+            24,
+            32
+          ],
+          "actual": [
+            20,
+            27,
+            33
+          ]
+        },
+        {
+          "id": "R1",
+          "unit": "青穹",
+          "version": "1",
+          "mode": "manual",
+          "keys": [
+            30,
+            30,
+            30
+          ],
+          "actual": [
+            30,
+            33,
+            31
+          ]
+        }
+      ]
+    }
+  }
+]
