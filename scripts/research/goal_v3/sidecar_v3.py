@@ -15,15 +15,20 @@ Implements Wave 2 Deliverable 1:
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import http.client
 import json
 import os
 import shlex
+import sys
+import types
 import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from .auth_commit import (
@@ -43,7 +48,9 @@ from .protocol import (
     AliasSnapshot,
     ResponsesSSETransportAdapter,
     SidecarTransportAdapter,
+    SSEGateResult,
     run_sidecar_validation_pipeline,
+    validate_sse_completion,
 )
 from .provenance import (
     SegmentOriginProof,
@@ -57,7 +64,499 @@ if TYPE_CHECKING:
 
 V3_SIDECAR_CHANNEL = "uaea_v3_post_turn_sidecar"
 V3_SIDECAR_RECEIPT_SCHEMA = "uaea.goal_sidecar_v3_receipt.v3"
+V3_SIDECAR_RAW_RESPONSE_FILENAME = "goal-sidecar-v3-raw-response.sse"
 V3_OPERATOR_CHANNELS: frozenset[str] = frozenset({"operator_slash_cmd", "explicit_export_manifest"})
+
+V3_SIDECAR_LIFECYCLE_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "response.created",
+        "response.in_progress",
+        "response.completed",
+        "response.failed",
+        "response.incomplete",
+    }
+)
+V3_SIDECAR_REQUIRED_METADATA_KEYS: tuple[str, ...] = (
+    "thread_id",
+    "turn_id",
+    "segment_catalog_sha256",
+    "alias_snapshot_sha256",
+    "protocol_version",
+    "contract_sha256",
+    "uaea_sidecar_channel",
+)
+V3_UPSTREAM_METADATA_ECHO_VERIFIED = "verified"
+V3_UPSTREAM_METADATA_ECHO_OMITTED = "omitted_by_upstream"
+V3_UPSTREAM_METADATA_ECHO_MISMATCH = "mismatch"
+V3_UPSTREAM_METADATA_ECHO_NOT_APPLICABLE = "not_applicable_incomplete_sse"
+V3_ALLOWED_UPSTREAM_METADATA_ECHO_STATUSES: frozenset[str] = frozenset(
+    {
+        V3_UPSTREAM_METADATA_ECHO_VERIFIED,
+        V3_UPSTREAM_METADATA_ECHO_OMITTED,
+        V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+        V3_UPSTREAM_METADATA_ECHO_NOT_APPLICABLE,
+    }
+)
+V3_RAW_CAPTURE_VERBATIM_HTTP = "verbatim_http_bytes"
+V3_RAW_CAPTURE_SYNTHESIZED = "synthesized_from_events"
+V3_ALLOWED_RAW_CAPTURE_MODES: frozenset[str] = frozenset(
+    {V3_RAW_CAPTURE_VERBATIM_HTTP, V3_RAW_CAPTURE_SYNTHESIZED}
+)
+
+_RFC8259_SSE_WS: frozenset[str] = frozenset({" ", "\t", "\r", "\n"})
+def _get_shared_raw_http_sink_var() -> contextvars.ContextVar[list[bytes] | None]:
+    mod_name = "_uaea_v3_sidecar_raw_http_state"
+    state_mod = sys.modules.get(mod_name)
+    if state_mod is None:
+        state_mod = types.ModuleType(mod_name)
+        state_mod.active_sink_var = contextvars.ContextVar("_ACTIVE_RAW_HTTP_SINK", default=None)  # type: ignore[attr-defined]
+        sys.modules[mod_name] = state_mod
+    return state_mod.active_sink_var  # type: ignore[no-any-return,attr-defined]
+
+
+_ACTIVE_RAW_HTTP_SINK: contextvars.ContextVar[list[bytes] | None] = _get_shared_raw_http_sink_var()
+
+
+@contextmanager
+def capture_sidecar_raw_http_bytes() -> Iterator[list[bytes]]:
+    """Capture exact verbatim HTTP wire bytes read by invoke_responses_sse_http() within this context."""
+    sink: list[bytes] = []
+    token = _ACTIVE_RAW_HTTP_SINK.set(sink)
+    try:
+        yield sink
+    finally:
+        _ACTIVE_RAW_HTTP_SINK.reset(token)
+
+
+def _has_lone_surrogate_str(s: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in s)
+
+
+def _is_valid_sse_response_id(val: Any) -> bool:
+    if not isinstance(val, str) or not val or val != val.strip():
+        return False
+    if _has_lone_surrogate_str(val):
+        return False
+    for ch in val:
+        cp = ord(ch)
+        if ch.isspace() or cp < 0x20 or (0x7F <= cp <= 0x9F):
+            return False
+    return True
+
+
+def _strict_parse_sse_json_value(text: str) -> Any:
+    """Strict RFC 8259 JSON parser for SSE data frames (blocks duplicate keys, NaN/Inf, lone surrogates, trailing bytes)."""
+    if not isinstance(text, str) or _has_lone_surrogate_str(text):
+        raise ValueError("invalid_sse_json_text")
+
+    def _dup_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k, v in pairs:
+            if k in out:
+                raise ValueError(f"duplicate_json_key:{k!r}")
+            out[k] = v
+        return out
+
+    def _const_hook(tok: str) -> Any:
+        raise ValueError(f"non_finite_json_constant:{tok!r}")
+
+    idx = 0
+    n = len(text)
+    while idx < n and text[idx] in _RFC8259_SSE_WS:
+        idx += 1
+    if idx >= n:
+        raise ValueError("empty_sse_json_text")
+    dec = json.JSONDecoder(object_pairs_hook=_dup_hook, parse_constant=_const_hook)
+    try:
+        parsed, end_idx = dec.raw_decode(text, idx)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError(f"malformed_sse_json:{exc}") from exc
+    if any(ch not in _RFC8259_SSE_WS for ch in text[end_idx:]):
+        raise ValueError("trailing_bytes_sse_json")
+    stack: list[Any] = [parsed]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, str):
+            if _has_lone_surrogate_str(cur):
+                raise ValueError("lone_surrogate_sse_json")
+        elif isinstance(cur, dict):
+            for k_v, v_v in cur.items():
+                if isinstance(k_v, str) and _has_lone_surrogate_str(k_v):
+                    raise ValueError("lone_surrogate_sse_json")
+                stack.append(v_v)
+        elif isinstance(cur, list):
+            stack.extend(cur)
+    return parsed
+
+
+_MAX_SSE_BINDING_NESTING_DEPTH = 24
+_TERMINAL_SIDECAR_SSE_TYPES: frozenset[str] = frozenset(
+    {"response.completed", "response.failed", "response.incomplete"}
+)
+
+
+def parse_sidecar_raw_sse_events_strict(raw_bytes: bytes) -> list[Any]:
+    """Parse raw sidecar SSE bytes strictly (UTF-8, strict SSE framing, [DONE] latch, no dup JSON keys / NaN / lone surrogates)."""
+    try:
+        text = bytes(raw_bytes).decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return [{"type": "error", "error": "invalid_utf8"}]
+    sse_events: list[Any] = []
+    saw_done = False
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith(":"):
+            continue
+        if saw_done:
+            sse_events.append({"type": "error", "raw": line, "error": "sse_frame_after_done"})
+            continue
+        low = s.lower()
+        if low.startswith("event:") or low.startswith("id:") or low.startswith("retry:"):
+            continue
+        if not low.startswith("data:"):
+            sse_events.append({"type": "error", "raw": line, "error": "invalid_sse_line"})
+            continue
+        data_str = s[5:].strip()
+        if not data_str:
+            sse_events.append({"type": "error", "raw": line, "error": "empty_sse_data"})
+            continue
+        if data_str == "[DONE]":
+            saw_done = True
+            continue
+        try:
+            ev = _strict_parse_sse_json_value(data_str)
+        except ValueError:
+            sse_events.append({"type": "error", "raw": data_str})
+            continue
+        sse_events.append(ev)
+    return sse_events
+
+
+def validate_sidecar_sse_completion_with_harmony_fallback(raw_evs: Sequence[Any]) -> SSEGateResult:
+    """Validate SSE completion, applying cryptographic HarmonyReasoningProof normalization iff raw events are a valid Harmony stream."""
+    gate = validate_sse_completion(http_status=200, sse_events=raw_evs)
+    if gate.complete:
+        return gate
+    repo_root = str(Path(__file__).resolve().parents[3])
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from harness.harmony_stream import HarmonyReasoningProof
+
+    proof = HarmonyReasoningProof()
+    norm_evs = [proof.observe(ev) for ev in raw_evs]
+    if any(a is not b for a, b in zip(raw_evs, norm_evs)):
+        return validate_sse_completion(http_status=200, sse_events=norm_evs)
+    return gate
+
+
+def expected_v3_sidecar_metadata(
+    *,
+    thread_id: str,
+    turn_id: str,
+    segment_catalog_sha256: str,
+    alias_snapshot_sha256: str,
+    sidecar_channel: str = V3_SIDECAR_CHANNEL,
+    grounding_version: str | None = None,
+) -> dict[str, str]:
+    """Build canonical expected 7-field (plus optional grounding_version) v3 sidecar wire metadata."""
+    meta: dict[str, str] = {
+        "uaea_sidecar_channel": str(sidecar_channel),
+        "protocol_version": str(PROTOCOL_VERSION),
+        "contract_sha256": str(PROTOCOL_V3_CONTRACT_SHA256),
+        "segment_catalog_sha256": str(segment_catalog_sha256),
+        "alias_snapshot_sha256": str(alias_snapshot_sha256),
+        "thread_id": str(thread_id),
+        "turn_id": str(turn_id),
+    }
+    if grounding_version is not None:
+        meta["grounding_version"] = str(grounding_version)
+    return meta
+
+
+@dataclass(frozen=True)
+class SidecarSSEResponseBindingResult:
+    """Result of canonical P0-1 SSE response-identity & echoed-metadata verification."""
+
+    valid: bool
+    response_id: str | None
+    upstream_metadata_echo_status: str
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+def verify_sidecar_sse_response_binding(
+    *,
+    sse_events: Sequence[Any],
+    expected_metadata: Mapping[str, str],
+    expected_response_id: str | None = None,
+    require_echoed_metadata: bool = False,
+) -> SidecarSSEResponseBindingResult:
+    """Canonical shared P0-1 verifier used identically by runtime sidecar and post-hoc M5 5-surface audit.
+
+    Enforces:
+    1. Non-empty, identical `response.id` across ALL lifecycle events (`response.created`,
+       `response.in_progress`, `response.completed`, `response.failed`, `response.incomplete`) and
+       every intermediate event carrying `response_id` / `response.id` / `item.response_id`, matching
+       `expected_response_id` when supplied.
+    2. Full 7-field echoed `response.metadata` cross-check (`thread_id`, `turn_id`,
+       `segment_catalog_sha256`, `alias_snapshot_sha256`, `protocol_version`, `contract_sha256`,
+       `uaea_sidecar_channel`, plus optional `grounding_version` when dispatched) on EVERY lifecycle event:
+       - Any mismatch, missing key, unexpected key, non-string value, or contradiction across lifecycle
+         events (including mixed presence/omission) -> FAILS CLOSED (`valid=False`, `"mismatch"`).
+       - If upstream omits/empties `response.metadata` across ALL lifecycle events:
+         * `require_echoed_metadata=True` -> FAILS CLOSED (`SIDECAR_RESPONSE_METADATA_OMITTED`).
+         * `require_echoed_metadata=False` -> explicitly reports `"omitted_by_upstream"` (never `"verified"`).
+    """
+    if not isinstance(expected_metadata, Mapping):
+        return SidecarSSEResponseBindingResult(
+            False, None, V3_UPSTREAM_METADATA_ECHO_MISMATCH, "SIDECAR_RESPONSE_METADATA_INVALID", "Invalid expected_metadata"
+        )
+    exp_meta: dict[str, str] = {}
+    for k_req in V3_SIDECAR_REQUIRED_METADATA_KEYS:
+        v_req = expected_metadata.get(k_req)
+        if not isinstance(v_req, str) or not v_req.strip():
+            return SidecarSSEResponseBindingResult(
+                False,
+                None,
+                V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                "SIDECAR_RESPONSE_METADATA_INVALID",
+                f"Expected metadata missing required key {k_req!r}",
+            )
+    for k_e, v_e in expected_metadata.items():
+        if not isinstance(k_e, str) or not isinstance(v_e, str) or not v_e.strip():
+            return SidecarSSEResponseBindingResult(
+                False,
+                None,
+                V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                "SIDECAR_RESPONSE_METADATA_INVALID",
+                f"Invalid expected metadata entry {k_e!r}",
+            )
+        exp_meta[k_e] = v_e
+
+    seen_rids: set[str] = set()
+    completed_rids: list[str] = []
+    lifecycle_meta_states: list[tuple[str, str, dict[str, str] | None]] = []
+    first_terminal_type: str | None = None
+
+    for ev in sse_events:
+        if not isinstance(ev, Mapping):
+            return SidecarSSEResponseBindingResult(
+                False, None, V3_UPSTREAM_METADATA_ECHO_MISMATCH, "SIDECAR_SSE_MALFORMED_EVENT", "Non-mapping SSE event"
+            )
+        ev_type = ev.get("type")
+        if ev_type == "error":
+            return SidecarSSEResponseBindingResult(
+                False, None, V3_UPSTREAM_METADATA_ECHO_MISMATCH, "SIDECAR_SSE_MALFORMED_EVENT", "SSE stream contains error event"
+            )
+        # Immutable first-terminal-event latch: zero events permitted after terminal, and only response.completed allowed!
+        if first_terminal_type is not None:
+            return SidecarSSEResponseBindingResult(
+                False,
+                completed_rids[0] if completed_rids else None,
+                V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                "SIDECAR_SSE_POST_TERMINAL_EVENT",
+                f"Event {ev_type!r} arrived after latched terminal {first_terminal_type!r}",
+            )
+        if ev_type in _TERMINAL_SIDECAR_SSE_TYPES:
+            first_terminal_type = str(ev_type)
+            if ev_type != "response.completed":
+                return SidecarSSEResponseBindingResult(
+                    False,
+                    None,
+                    V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                    "SIDECAR_SSE_TERMINAL_NOT_COMPLETED",
+                    f"Non-completed terminal SSE event {ev_type!r}",
+                )
+
+        # Recursive walk over every nested mapping/list up to _MAX_SSE_BINDING_NESTING_DEPTH:
+        # rejects explicit None, invalid, or conflicting response_id / nested response.id anywhere in the event.
+        walk_stack: list[tuple[Any, int]] = [(ev, 0)]
+        while walk_stack:
+            node, depth = walk_stack.pop()
+            if depth > _MAX_SSE_BINDING_NESTING_DEPTH:
+                return SidecarSSEResponseBindingResult(
+                    False,
+                    None,
+                    V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                    "SIDECAR_SSE_MAX_DEPTH_EXCEEDED",
+                    f"SSE event nesting depth exceeded {_MAX_SSE_BINDING_NESTING_DEPTH}",
+                )
+            if isinstance(node, Mapping):
+                if "response_id" in node:
+                    rid_n = node["response_id"]
+                    if not _is_valid_sse_response_id(rid_n):
+                        return SidecarSSEResponseBindingResult(
+                            False,
+                            None,
+                            V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                            "SIDECAR_SSE_INVALID_RESPONSE_ID",
+                            f"Invalid or null response_id={rid_n!r} in SSE event {ev_type!r}",
+                        )
+                    seen_rids.add(str(rid_n))
+                if "response" in node:
+                    nested_r = node["response"]
+                    if not isinstance(nested_r, Mapping):
+                        return SidecarSSEResponseBindingResult(
+                            False,
+                            None,
+                            V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                            "SIDECAR_SSE_MALFORMED_EVENT",
+                            f"Non-mapping response field in SSE event {ev_type!r}",
+                        )
+                    if "id" in nested_r:
+                        n_rid = nested_r["id"]
+                        if not _is_valid_sse_response_id(n_rid):
+                            return SidecarSSEResponseBindingResult(
+                                False,
+                                None,
+                                V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                                "SIDECAR_SSE_INVALID_RESPONSE_ID",
+                                f"Invalid or null response.id={n_rid!r} in SSE event {ev_type!r}",
+                            )
+                        seen_rids.add(str(n_rid))
+                for child_v in node.values():
+                    if isinstance(child_v, (Mapping, list)):
+                        walk_stack.append((child_v, depth + 1))
+            elif isinstance(node, list):
+                for child_el in node:
+                    if isinstance(child_el, (Mapping, list)):
+                        walk_stack.append((child_el, depth + 1))
+
+        is_lifecycle = ev_type in V3_SIDECAR_LIFECYCLE_EVENT_TYPES or "response" in ev
+        if not is_lifecycle:
+            continue
+
+        resp = ev.get("response")
+        if not isinstance(resp, Mapping):
+            return SidecarSSEResponseBindingResult(
+                False,
+                None,
+                V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                "SIDECAR_SSE_MALFORMED_EVENT",
+                f"Lifecycle event {ev_type!r} missing response mapping",
+            )
+        rid = resp.get("id")
+        if not _is_valid_sse_response_id(rid):
+            return SidecarSSEResponseBindingResult(
+                False,
+                None,
+                V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                "SIDECAR_SSE_MISSING_RESPONSE_ID",
+                f"Lifecycle event {ev_type!r} missing valid response.id",
+            )
+        rid_s = str(rid)
+        seen_rids.add(rid_s)
+        if ev_type == "response.completed":
+            completed_rids.append(rid_s)
+
+        has_meta = "metadata" in resp
+        raw_meta = resp.get("metadata")
+        if not has_meta or raw_meta is None or (isinstance(raw_meta, Mapping) and len(raw_meta) == 0):
+            lifecycle_meta_states.append(("omitted", str(ev_type), None))
+        elif not isinstance(raw_meta, Mapping):
+            return SidecarSSEResponseBindingResult(
+                False,
+                rid_s,
+                V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                "SIDECAR_RESPONSE_METADATA_INVALID",
+                f"Non-mapping response.metadata on {ev_type!r}",
+            )
+        else:
+            norm_meta: dict[str, str] = {}
+            for mk, mv in raw_meta.items():
+                if not isinstance(mk, str) or not isinstance(mv, str):
+                    return SidecarSSEResponseBindingResult(
+                        False,
+                        rid_s,
+                        V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                        "SIDECAR_RESPONSE_METADATA_INVALID",
+                        f"Non-string response.metadata entry {mk!r} on {ev_type!r}",
+                    )
+                norm_meta[mk] = mv
+            for k_exp, v_exp in exp_meta.items():
+                if k_exp not in norm_meta:
+                    return SidecarSSEResponseBindingResult(
+                        False,
+                        rid_s,
+                        V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                        "SIDECAR_RESPONSE_METADATA_MISSING_FIELD",
+                        f"Missing echoed metadata key {k_exp!r} on {ev_type!r}",
+                    )
+                if norm_meta[k_exp] != v_exp:
+                    return SidecarSSEResponseBindingResult(
+                        False,
+                        rid_s,
+                        V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                        "SIDECAR_RESPONSE_METADATA_MISMATCH",
+                        f"Echoed metadata {k_exp!r} mismatch on {ev_type!r}: got={norm_meta[k_exp]!r}, expected={v_exp!r}",
+                    )
+            extra_keys = sorted(set(norm_meta.keys()) - set(exp_meta.keys()))
+            if extra_keys:
+                return SidecarSSEResponseBindingResult(
+                    False,
+                    rid_s,
+                    V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                    "SIDECAR_RESPONSE_METADATA_UNEXPECTED_KEY",
+                    f"Unexpected echoed metadata keys {extra_keys!r} on {ev_type!r}",
+                )
+            lifecycle_meta_states.append(("present", str(ev_type), norm_meta))
+
+    if len(completed_rids) == 0 or len(seen_rids) == 0:
+        return SidecarSSEResponseBindingResult(
+            False, None, V3_UPSTREAM_METADATA_ECHO_MISMATCH, "SIDECAR_SSE_MISSING_RESPONSE_ID", "Completed SSE missing response.id"
+        )
+    if len(completed_rids) != 1 or len(seen_rids) != 1:
+        return SidecarSSEResponseBindingResult(
+            False,
+            completed_rids[0],
+            V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+            "SIDECAR_SSE_CONFLICTING_RESPONSE_ID",
+            f"Conflicting response IDs across SSE events: {sorted(seen_rids)!r}",
+        )
+    resolved_rid = completed_rids[0]
+    if expected_response_id is not None:
+        if not _is_valid_sse_response_id(expected_response_id) or expected_response_id != resolved_rid:
+            return SidecarSSEResponseBindingResult(
+                False,
+                resolved_rid,
+                V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                "SIDECAR_RECEIPT_RESPONSE_ID_MISMATCH",
+                f"Receipt response_id={expected_response_id!r} != SSE response.id={resolved_rid!r}",
+            )
+
+    meta_modes = {st for st, _, _ in lifecycle_meta_states}
+    if meta_modes == {"present"}:
+        first_m = lifecycle_meta_states[0][2]
+        if any(m_d != first_m for _, _, m_d in lifecycle_meta_states):
+            return SidecarSSEResponseBindingResult(
+                False,
+                resolved_rid,
+                V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                "SIDECAR_RESPONSE_METADATA_CONFLICT",
+                "Conflicting response.metadata across SSE lifecycle events",
+            )
+        return SidecarSSEResponseBindingResult(
+            True, resolved_rid, V3_UPSTREAM_METADATA_ECHO_VERIFIED, None, None
+        )
+    if len(meta_modes) > 1:
+        return SidecarSSEResponseBindingResult(
+            False,
+            resolved_rid,
+            V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+            "SIDECAR_RESPONSE_METADATA_CONFLICT",
+            "Mixed echoed/omitted response.metadata across SSE lifecycle events",
+        )
+    if require_echoed_metadata:
+        return SidecarSSEResponseBindingResult(
+            False,
+            resolved_rid,
+            V3_UPSTREAM_METADATA_ECHO_OMITTED,
+            "SIDECAR_RESPONSE_METADATA_OMITTED",
+            "Upstream SSE omitted required echoed request metadata across all lifecycle events",
+        )
+    return SidecarSSEResponseBindingResult(
+        True, resolved_rid, V3_UPSTREAM_METADATA_ECHO_OMITTED, None, None
+    )
 
 V3_STATIC_PROMPT_CONTRACT = (
     "You are a stateless, language-agnostic UAEA Goal v3 structural proposal sidecar.\n"
@@ -78,6 +577,10 @@ V3_STATIC_PROMPT_CONTRACT = (
     "6. Allowed op schemas (exact closed keys):\n"
     "   - {\"op\":\"head_propose\",\"source_seg_id\":\"U..\",\"horizon\":\"open\"|\"turn\"|\"artifact\""
     "[,\"parent_head_alias\":\"H..\"]}\n"
+    "     Horizon semantics: \"open\" = ongoing multi-turn or cross-session goal/plan; "
+    "\"artifact\" = bounded single-deliverable goal confined to the current session; "
+    "\"turn\" = single-turn immediate task only (do not emit head_propose for meta reply-formatting instructions "
+    "such as reply length or sentence count).\n"
     "   - {\"op\":\"constraint_add\",\"source_seg_id\":\"U..\",\"proposed_scope\":\"turn_only\"|\"session_only\"|\"cross_session\"}\n"
     "   - {\"op\":\"constraint_replace\",\"target_alias\":\"C..\",\"source_seg_id\":\"U..\",\"trigger_seg_id\":\"U..\"}\n"
     "   - {\"op\":\"constraint_revoke\",\"target_alias\":\"C..\",\"trigger_seg_id\":\"U..\"}\n"
@@ -109,28 +612,39 @@ def _parse_utc(ts: str) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
+def _atomic_write_bytes(path: Path, raw: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}")
-    raw = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        view = memoryview(raw)
-        written = 0
-        while written < len(view):
-            n = os.write(fd, view[written:])
-            if n <= 0:
-                raise OSError("Short write")
-            written += n
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(str(tmp), str(path))
+        try:
+            view = memoryview(raw)
+            written = 0
+            while written < len(view):
+                n = os.write(fd, view[written:])
+                if n <= 0:
+                    raise OSError("Short write")
+                written += n
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(str(tmp), str(path))
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     dfd = os.open(str(path.parent), os.O_RDONLY)
     try:
         os.fsync(dfd)
     finally:
         os.close(dfd)
+
+
+def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
+    raw = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    _atomic_write_bytes(path, raw)
 
 
 def build_v3_sidecar_messages(
@@ -218,10 +732,11 @@ def build_v3_sidecar_request(
     enable_thinking: bool = False,
     thread_id: str | None = None,
     turn_id: str | None = None,
+    sidecar_channel: str = V3_SIDECAR_CHANNEL,
 ) -> dict[str, Any]:
     """Build a standalone /v1/responses streaming payload for the v3 post-turn sidecar."""
     metadata: dict[str, str] = {
-        "uaea_sidecar_channel": str(V3_SIDECAR_CHANNEL),
+        "uaea_sidecar_channel": str(sidecar_channel),
         "protocol_version": str(PROTOCOL_VERSION),
         "contract_sha256": str(PROTOCOL_V3_CONTRACT_SHA256),
         "segment_catalog_sha256": str(catalog.segment_catalog_sha256),
@@ -238,6 +753,7 @@ def build_v3_sidecar_request(
         "tool_choice": "none",
         "temperature": 0.0,
         "max_output_tokens": int(max_output_tokens),
+        "text": {"format": {"type": "json_object"}},
         "input": build_v3_sidecar_messages(catalog=catalog, alias_snapshot=alias_snapshot, view=view),
         "metadata": metadata,
     }
@@ -251,6 +767,8 @@ def invoke_responses_sse_http(
     request_payload: Mapping[str, Any],
     *,
     timeout_seconds: float = 120.0,
+    raw_output_path: Path | None = None,
+    raw_sink: list[bytes] | None = None,
 ) -> dict[str, Any]:
     """Invoke a loopback /v1/responses SSE endpoint and parse all JSON data events."""
     parsed = urlsplit(base_url)
@@ -271,23 +789,15 @@ def invoke_responses_sse_http(
     finally:
         conn.close()
 
-    sse_events: list[Any] = []
-    if status == 200:
-        for line in raw_resp.decode("utf-8", errors="replace").splitlines():
-            s = line.strip()
-            if not s.startswith("data:"):
-                continue
-            data_str = s[5:].strip()
-            if not data_str or data_str == "[DONE]":
-                continue
-            try:
-                ev = json.loads(data_str)
-            except ValueError:
-                sse_events.append({"type": "error", "raw": data_str})
-                continue
-            # P1-R2-1 (R3): Preserve ALL decoded JSON values (including [], null, 12, "extra") so
-            # protocol.py::validate_sse_completion fails closed instead of silently dropping them!
-            sse_events.append(ev)
+    active_sink = _ACTIVE_RAW_HTTP_SINK.get()
+    if active_sink is not None:
+        active_sink.append(raw_resp)
+    if raw_sink is not None:
+        raw_sink.append(raw_resp)
+    if raw_output_path is not None:
+        _atomic_write_bytes(Path(raw_output_path), raw_resp)
+
+    sse_events: list[Any] = parse_sidecar_raw_sse_events_strict(raw_resp) if status == 200 else []
     return {"http_status": status, "sse_events": sse_events}
 
 
@@ -370,6 +880,7 @@ def run_v3_post_turn_sidecar(
     max_output_tokens: int = 512,
     dispatch_turn_id: str | None = None,
     grounding: TurnGrounding | None = None,
+    require_echoed_metadata: bool = True,
 ) -> dict[str, Any]:
     """Execute full fail-closed UAEA v3 post-turn sidecar flow.
 
@@ -416,6 +927,7 @@ def run_v3_post_turn_sidecar(
         enable_thinking=enable_thinking,
         thread_id=coordinator.thread_id,
         turn_id=turn_id,
+        sidecar_channel=sidecar_channel,
     )
     # Advisory context is outside both the extractive catalog and the frozen alias
     # namespace. The prompt hash covers exactly the variant sent to the transport.
@@ -450,14 +962,67 @@ def run_v3_post_turn_sidecar(
     dispatch_token = str(disp["dispatch_token"])
     effective_adapter = adapter or ResponsesSSETransportAdapter()
 
+    raw_sse_path = (Path(out_dir) / V3_SIDECAR_RAW_RESPONSE_FILENAME) if out_dir is not None else None
+    raw_resp_bytes = b""
+    raw_capture_mode = V3_RAW_CAPTURE_SYNTHESIZED
     if transport_fn is not None:
-        transport_response = transport_fn(sidecar_request)
+        pre_stat: tuple[bool, int, int] | None = None
+        if raw_sse_path is not None:
+            try:
+                st_pre = raw_sse_path.stat()
+                pre_stat = (True, st_pre.st_mtime_ns, st_pre.st_size)
+            except OSError:
+                pre_stat = (False, 0, 0)
+        with capture_sidecar_raw_http_bytes() as http_raw_sink:
+            transport_response = transport_fn(sidecar_request)
+        fn_updated = False
+        if raw_sse_path is not None and pre_stat is not None:
+            try:
+                st_post = raw_sse_path.stat()
+                post_stat = (True, st_post.st_mtime_ns, st_post.st_size)
+                fn_updated = post_stat != pre_stat and post_stat[0]
+            except OSError:
+                fn_updated = False
+        if http_raw_sink:
+            # P1-2: Preserve exact bit-for-bit HTTP wire bytes read by invoke_responses_sse_http()
+            # (including through Harmony rtx5090d_repl.harmony_v3_transport) without mixing normalized events.
+            raw_resp_bytes = http_raw_sink[-1]
+            raw_capture_mode = V3_RAW_CAPTURE_VERBATIM_HTTP
+            if raw_sse_path is not None:
+                _atomic_write_bytes(raw_sse_path, raw_resp_bytes)
+        elif fn_updated and raw_sse_path is not None:
+            raw_resp_bytes = raw_sse_path.read_bytes()
+            raw_capture_mode = V3_RAW_CAPTURE_VERBATIM_HTTP
+        else:
+            rb = transport_response.get("raw_sse_bytes") if isinstance(transport_response, Mapping) else None
+            if isinstance(rb, (bytes, bytearray)):
+                raw_resp_bytes = bytes(rb)
+                raw_capture_mode = V3_RAW_CAPTURE_VERBATIM_HTTP
+            elif isinstance(transport_response, Mapping) and isinstance(transport_response.get("sse_events"), list):
+                raw_resp_bytes = "".join(
+                    f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                    for ev in transport_response["sse_events"]
+                ).encode("utf-8")
+                raw_capture_mode = V3_RAW_CAPTURE_SYNTHESIZED
+            else:
+                raw_resp_bytes = b""
+                raw_capture_mode = V3_RAW_CAPTURE_SYNTHESIZED
+            if raw_sse_path is not None:
+                _atomic_write_bytes(raw_sse_path, raw_resp_bytes)
     elif base_url is not None:
+        raw_sink: list[bytes] = []
         transport_response = invoke_responses_sse_http(
-            base_url, sidecar_request, timeout_seconds=timeout_seconds
+            base_url,
+            sidecar_request,
+            timeout_seconds=timeout_seconds,
+            raw_output_path=raw_sse_path,
+            raw_sink=raw_sink,
         )
+        raw_resp_bytes = raw_sink[-1] if raw_sink else b""
+        raw_capture_mode = V3_RAW_CAPTURE_VERBATIM_HTTP
     else:
         raise ValueError("run_v3_post_turn_sidecar requires either transport_fn or base_url")
+    raw_resp_sha = _sha256_hex(raw_resp_bytes)
 
     gate, validation = run_sidecar_validation_pipeline(
         adapter=effective_adapter,
@@ -466,9 +1031,77 @@ def run_v3_post_turn_sidecar(
         alias_snapshot=alias_snapshot,
     )
 
-    if not gate.complete or validation is None or not validation.valid:
-        err_code = gate.error_code if not gate.complete else (validation.error_code if validation else "INVALID_SIDECAR_PROPOSAL")
-        err_msg = gate.error_message if not gate.complete else (validation.error_message if validation else "Proposal validation failed")
+    # P0-1: Canonical SSE response-identity & 7-field echoed-metadata cross-check (shared identically with M5 audit).
+    expected_wire_meta = dict(sidecar_request["metadata"])
+    upstream_metadata_echo_status = V3_UPSTREAM_METADATA_ECHO_NOT_APPLICABLE
+    sse_binding_failure: SidecarSSEResponseBindingResult | None = None
+    if gate.complete:
+        raw_ev_seq = (
+            transport_response.get("sse_events", [])
+            if isinstance(transport_response, Mapping) and isinstance(transport_response.get("sse_events"), Sequence)
+            else []
+        )
+        sse_bind = verify_sidecar_sse_response_binding(
+            sse_events=raw_ev_seq,
+            expected_metadata=expected_wire_meta,
+            expected_response_id=gate.response_id,
+            require_echoed_metadata=require_echoed_metadata,
+        )
+        if sse_bind.valid and raw_capture_mode == V3_RAW_CAPTURE_VERBATIM_HTTP:
+            if not raw_resp_bytes:
+                sse_bind = SidecarSSEResponseBindingResult(
+                    False,
+                    gate.response_id,
+                    V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                    "SIDECAR_RAW_RESPONSE_EMPTY",
+                    "Verbatim HTTP capture mode requires non-empty raw SSE wire bytes",
+                )
+            else:
+                wire_evs = parse_sidecar_raw_sse_events_strict(raw_resp_bytes)
+                wire_bind = verify_sidecar_sse_response_binding(
+                    sse_events=wire_evs,
+                    expected_metadata=expected_wire_meta,
+                    expected_response_id=gate.response_id,
+                    require_echoed_metadata=require_echoed_metadata,
+                )
+                if not wire_bind.valid:
+                    sse_bind = wire_bind
+                elif wire_bind.upstream_metadata_echo_status != sse_bind.upstream_metadata_echo_status:
+                    sse_bind = SidecarSSEResponseBindingResult(
+                        False,
+                        gate.response_id,
+                        V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                        "SIDECAR_RESPONSE_METADATA_CONFLICT",
+                        "Wire SSE metadata echo status disagreed with normalized transport events",
+                    )
+                else:
+                    wire_gate = validate_sidecar_sse_completion_with_harmony_fallback(wire_evs)
+                    if (
+                        not wire_gate.complete
+                        or wire_gate.response_id != gate.response_id
+                        or wire_gate.assistant_text_bytes != gate.assistant_text_bytes
+                    ):
+                        sse_bind = SidecarSSEResponseBindingResult(
+                            False,
+                            gate.response_id,
+                            V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+                            "SIDECAR_RAW_RESPONSE_PROPOSAL_DIVERGENCE",
+                            "Verbatim raw SSE wire payload diverged from normalized transport events",
+                        )
+        upstream_metadata_echo_status = sse_bind.upstream_metadata_echo_status
+        if not sse_bind.valid:
+            sse_binding_failure = sse_bind
+
+    if not gate.complete or sse_binding_failure is not None or validation is None or not validation.valid:
+        if not gate.complete:
+            err_code = gate.error_code
+            err_msg = gate.error_message
+        elif sse_binding_failure is not None:
+            err_code = sse_binding_failure.error_code or "SIDECAR_RESPONSE_METADATA_MISMATCH"
+            err_msg = sse_binding_failure.error_message or "Sidecar SSE response identity or metadata verification failed"
+        else:
+            err_code = validation.error_code if validation else "INVALID_SIDECAR_PROPOSAL"
+            err_msg = validation.error_message if validation else "Proposal validation failed"
         rej_receipt = coordinator.record_sidecar_dispatch_terminal_failure(
             turn_id=turn_id,
             sidecar_channel=sidecar_channel,
@@ -495,6 +1128,9 @@ def run_v3_post_turn_sidecar(
             "segment_catalog_sha256": catalog.segment_catalog_sha256,
             "alias_snapshot_sha256": alias_snapshot.alias_snapshot_sha256,
             "sidecar_prompt_sha256": prompt_sha,
+            "sidecar_raw_response_sha256": raw_resp_sha,
+            "raw_response_capture_mode": raw_capture_mode,
+            "upstream_metadata_echo_status": upstream_metadata_echo_status,
             "proposal_sha256": None,
             "commit_seq": rej_receipt["commit_seq"],
             "created_object_ids": [],
@@ -539,6 +1175,9 @@ def run_v3_post_turn_sidecar(
             "segment_catalog_sha256": catalog.segment_catalog_sha256,
             "alias_snapshot_sha256": alias_snapshot.alias_snapshot_sha256,
             "sidecar_prompt_sha256": prompt_sha,
+            "sidecar_raw_response_sha256": raw_resp_sha,
+            "raw_response_capture_mode": raw_capture_mode,
+            "upstream_metadata_echo_status": upstream_metadata_echo_status,
             "proposal_sha256": validation.proposal_sha256,
             "commit_seq": rej_receipt["commit_seq"],
             "created_object_ids": [],
@@ -606,6 +1245,9 @@ def run_v3_post_turn_sidecar(
                 "segment_catalog_sha256": catalog.segment_catalog_sha256,
                 "alias_snapshot_sha256": alias_snapshot.alias_snapshot_sha256,
                 "sidecar_prompt_sha256": prompt_sha,
+                "sidecar_raw_response_sha256": raw_resp_sha,
+                "raw_response_capture_mode": raw_capture_mode,
+                "upstream_metadata_echo_status": upstream_metadata_echo_status,
                 "proposal_sha256": validation.proposal_sha256,
                 "commit_seq": rej_receipt["commit_seq"],
                 "created_object_ids": [],
@@ -644,6 +1286,9 @@ def run_v3_post_turn_sidecar(
         "segment_catalog_sha256": catalog.segment_catalog_sha256,
         "alias_snapshot_sha256": alias_snapshot.alias_snapshot_sha256,
         "sidecar_prompt_sha256": prompt_sha,
+        "sidecar_raw_response_sha256": raw_resp_sha,
+        "raw_response_capture_mode": raw_capture_mode,
+        "upstream_metadata_echo_status": upstream_metadata_echo_status,
         "proposal_sha256": commit_receipt["proposal_sha256"],
         "commit_seq": commit_receipt["commit_seq"],
         "created_object_ids": list(commit_receipt["created_object_ids"]),

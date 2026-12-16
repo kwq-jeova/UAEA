@@ -50,7 +50,7 @@ class ProposalGroundingTests(unittest.TestCase):
             answer = json.dumps(dict(version=3, ops=ops))
             item = dict(type="message", role="assistant", status="completed",
                         content=[dict(type="output_text", text=answer)])
-            response = dict(id="response", status="completed", output=[item])
+            response = dict(id="response", status="completed", metadata=deepcopy(req["metadata"]), output=[item])
             return dict(http_status=200, sse_events=[dict(type="response.completed", response=response)])
 
         path = self.root / turn / "app-server-events.jsonl"

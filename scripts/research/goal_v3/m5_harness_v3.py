@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import stat
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -66,6 +67,7 @@ from .protocol import (
     _TERMINAL_SSE_EVENT_TYPES,
     _TOOL_CALL_ITEM_TYPES,
     _collect_explicit_response_ids,
+    validate_sse_completion,
     validate_v3_proposal,
 )
 from .provenance import (
@@ -78,7 +80,19 @@ from .provenance import (
     verify_origin_proof,
 )
 from .segmenter import SEGMENTER_VERSION, segment_raw_input
-from .sidecar_v3 import V3_STATIC_PROMPT_CONTRACT
+from .sidecar_v3 import (
+    V3_ALLOWED_RAW_CAPTURE_MODES,
+    V3_ALLOWED_UPSTREAM_METADATA_ECHO_STATUSES,
+    V3_RAW_CAPTURE_VERBATIM_HTTP,
+    V3_SIDECAR_RAW_RESPONSE_FILENAME,
+    V3_STATIC_PROMPT_CONTRACT,
+    V3_UPSTREAM_METADATA_ECHO_NOT_APPLICABLE,
+    V3_UPSTREAM_METADATA_ECHO_VERIFIED,
+    expected_v3_sidecar_metadata,
+    parse_sidecar_raw_sse_events_strict,
+    validate_sidecar_sse_completion_with_harmony_fallback,
+    verify_sidecar_sse_response_binding,
+)
 
 FORBIDDEN_REOPEN_OMISSION_REASONS: frozenset[str] = frozenset(
     {
@@ -397,7 +411,7 @@ def _audit_m5_request_wire_tags(
                 for s in [part_text, *_collect_decoded_json_strings(part_text)]
             )
             if has_goal_tag:
-                is_user_echo = (not is_native_user_prose) and (len(parts) == 1) and _is_allowed_user_echo_wrapper(part_text)
+                is_user_echo = (not is_native_user_prose) and (len(parts) == 1) and _is_strict_json_user_echo_wrapper(part_text, external_only=False)
                 if not (is_native_user_prose or is_user_echo):
                     return False, [], "UNVERIFIED_GOAL_TAG_IN_USER_ITEM"
 
@@ -1437,30 +1451,494 @@ def _scan_payload_to_text(item: Any) -> str:
     return json.dumps(item, ensure_ascii=False, sort_keys=True)
 
 
-_SEM_STATE_RE = re.compile(r"<uaea\.semantic_state_projection>\s*(\{.*?\})\s*</uaea\.semantic_state_projection>", re.S)
+_SEM_STATE_OPEN_TAG = "<uaea.semantic_state_projection>"
+_SEM_STATE_CLOSE_TAG = "</uaea.semantic_state_projection>"
+_SEM_STATE_TAG_PREFIX = "<uaea.semantic_state_projection"
+_SEM_STATE_BLOCK_RE = re.compile(
+    r"<uaea\.semantic_state_projection>(.*?)</uaea\.semantic_state_projection>",
+    re.S,
+)
+_RFC8259_WS_CHARS: frozenset[str] = frozenset({" ", "\t", "\r", "\n"})
+
+
+def _strict_parse_json_value(raw_or_text: bytes | bytearray | str) -> Any:
+    """Strict RFC 8259 JSON parser rejecting invalid UTF-8, duplicate object keys, NaN/Infinity, lone surrogates, and trailing bytes."""
+    if isinstance(raw_or_text, (bytes, bytearray)):
+        try:
+            text = bytes(raw_or_text).decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"invalid_utf8_json:{exc}") from exc
+    elif isinstance(raw_or_text, str):
+        text = raw_or_text
+    else:
+        raise ValueError("invalid_json_input_type")
+
+    if _has_lone_surrogate(text):
+        raise ValueError("lone_surrogate_json")
+
+    def _dup_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k, v in pairs:
+            if k in out:
+                raise ValueError(f"duplicate_json_key:{k!r}")
+            out[k] = v
+        return out
+
+    def _const_hook(tok: str) -> Any:
+        raise ValueError(f"non_finite_json_constant:{tok!r}")
+
+    idx = 0
+    n = len(text)
+    while idx < n and text[idx] in _RFC8259_WS_CHARS:
+        idx += 1
+    if idx >= n:
+        raise ValueError("empty_json_text")
+
+    dec = json.JSONDecoder(object_pairs_hook=_dup_hook, parse_constant=_const_hook)
+    try:
+        parsed, end_idx = dec.raw_decode(text, idx)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError(f"malformed_json:{exc}") from exc
+    if any(ch not in _RFC8259_WS_CHARS for ch in text[end_idx:]):
+        raise ValueError("trailing_bytes_json")
+    stack: list[Any] = [parsed]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, str):
+            if _has_lone_surrogate(cur):
+                raise ValueError("lone_surrogate_json")
+        elif isinstance(cur, dict):
+            for k_v, v_v in cur.items():
+                if isinstance(k_v, str) and _has_lone_surrogate(k_v):
+                    raise ValueError("lone_surrogate_json")
+                stack.append(v_v)
+        elif isinstance(cur, list):
+            stack.extend(cur)
+    return parsed
+
+
+def _is_strict_json_user_echo_wrapper(text: str, *, external_only: bool = False) -> bool:
+    """Strict echo-wrapper guard: requires exact single `<tag>\n<json>\n</tag>` framing with parsed JSON dict/list body."""
+    if not isinstance(text, str) or not _is_allowed_user_echo_wrapper(text):
+        return False
+    if external_only and not text.startswith("<external_uaea."):
+        return False
+    first_nl = text.find("\n")
+    last_nl = text.rfind("\n")
+    if first_nl <= 2 or last_nl <= first_nl:
+        return False
+    open_line = text[:first_nl]
+    close_line = text[last_nl + 1 :]
+    if not (open_line.startswith("<") and open_line.endswith(">")):
+        return False
+    if close_line != f"</{open_line[1:-1]}>":
+        return False
+    inner_body = text[first_nl + 1 : last_nl]
+    try:
+        parsed_inner = _strict_parse_json_value(inner_body)
+    except ValueError:
+        return False
+    return isinstance(parsed_inner, (dict, list))
+_PILOT_REHEARSAL_TURN_DIR_RE = re.compile(r"^turn-[A-Za-z0-9][A-Za-z0-9._-]*$")
+_PILOT_REHEARSAL_CHECKPOINT_GEN_RE = re.compile(r"^g\d{4,}$")
+_SHADOW_V1_JOURNAL_SCHEMA = "uaea.research_goal_continuity.v1"
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_ALLOWED_PILOT_TURN_PROFILE_FILES: frozenset[str] = frozenset({"goal-journal.jsonl", "writer.lock"})
+_ALLOWED_PILOT_CHECKPOINT_GEN_FILES: frozenset[str] = frozenset(
+    {
+        "after-state.json",
+        "goal-journal.jsonl",
+        "host-state.pickle",
+        "manifest.json",
+        "normalizer.pickle",
+        "semantic-calls.json",
+    }
+)
+_CLOSED_SHADOW_ROW_KEYS: frozenset[str] = frozenset(
+    {"schema", "seq", "previous_sha256", "kind", "payload", "sha256"}
+)
+_CLOSED_SHADOW_INIT_PAYLOAD_KEYS: frozenset[str] = frozenset({"profile"})
+_ALLOWED_SHADOW_EVENT_PAYLOAD_KEYS: frozenset[str] = frozenset(
+    {"event", "call", "inputs", "observations", "observation_bindings", "origins"}
+)
+_CLOSED_SHADOW_EVENT_KEYS: frozenset[str] = frozenset(
+    {
+        "schema",
+        "event",
+        "thread_id",
+        "mode",
+        "projection",
+        "payload",
+        "changes_tool_authorization",
+        "completes_workflow",
+        "writes_memory",
+    }
+)
+_CLOSED_SHADOW_EVENT_INNER_PAYLOAD_KEYS: frozenset[str] = frozenset(
+    {"input_id", "turn_id", "proposal_calls", "plain_answer_is_not_candidate"}
+)
+
+
+def _is_valid_wire_thread_id_str(val: Any) -> bool:
+    """Reject empty, whitespace-padded, whitespace-containing, ASCII/C1 control-char, or lone-surrogate IDs."""
+    if not isinstance(val, str) or not val or val != val.strip():
+        return False
+    if _has_lone_surrogate(val):
+        return False
+    for ch in val:
+        cp = ord(ch)
+        if ch.isspace() or cp < 0x20 or (0x7F <= cp <= 0x9F):
+            return False
+    return True
+
+
+def _is_legitimate_pilot_rehearsal_shadow_journal(
+    pb_root: Path, path: Path, *, expected_thread_id: str | None = None
+) -> bool:
+    """Strictly verify whether `path` is a documented `pilot.py`/`study.py` per-turn shadow rehearsal journal.
+
+    Allowlist (fail-closed):
+    - `pb_root` is NOT a symlink; exact relative path under `pb_root`:
+      * `runs/turn-<id>/profile/goal-journal.jsonl`, OR
+      * `runs/turn-<id>/checkpoints/g<NNNN>/goal-journal.jsonl`
+    - ZERO symlinks along any path component inside `pb_root`, regular file (`S_ISREG`), and resolved
+      path strictly contained inside `pb_root.resolve(strict=True)`.
+    - Every JSONL line parsed strictly via `_strict_parse_native_jsonl_line` (blocks duplicate JSON keys,
+      `NaN`/`Infinity`, lone surrogates, trailing bytes).
+    - Closed 6-key row schema (`uaea.research_goal_continuity.v1`), contiguous `seq` 1..N, verified
+      `previous_sha256` + per-row SHA-256 chain; `INIT` exact `{"profile"}`; `EVENT` closed payload keys
+      (`call is None`, empty `observations`/`observation_bindings`), exact 9-key `event` (`mode == "shadow"`,
+      `changes_tool_authorization is False`, `completes_workflow is False`, `writes_memory is False`,
+      `thread_id == expected_thread_id` when known), and exact 4-key inner payload (`proposal_calls == 0`,
+      `plain_answer_is_not_candidate is True`).
+    """
+    if pb_root.is_symlink():
+        return False
+    try:
+        rel = path.relative_to(pb_root)
+    except ValueError:
+        return False
+    parts = rel.parts
+    is_turn_profile = (
+        len(parts) == 4
+        and parts[0] == "runs"
+        and bool(_PILOT_REHEARSAL_TURN_DIR_RE.fullmatch(parts[1]))
+        and parts[2] == "profile"
+        and parts[3] == "goal-journal.jsonl"
+    )
+    is_turn_checkpoint = (
+        len(parts) == 5
+        and parts[0] == "runs"
+        and bool(_PILOT_REHEARSAL_TURN_DIR_RE.fullmatch(parts[1]))
+        and parts[2] == "checkpoints"
+        and bool(_PILOT_REHEARSAL_CHECKPOINT_GEN_RE.fullmatch(parts[3]))
+        and parts[4] == "goal-journal.jsonl"
+    )
+    if not (is_turn_profile or is_turn_checkpoint):
+        return False
+
+    cur = pb_root
+    for seg in parts:
+        cur = cur / seg
+        if cur.is_symlink():
+            return False
+    try:
+        st = path.lstat()
+        if not stat.S_ISREG(st.st_mode):
+            return False
+        pb_resolved = pb_root.resolve(strict=True)
+        p_resolved = path.resolve(strict=True)
+        p_resolved.relative_to(pb_resolved)
+        raw_bytes = path.read_bytes()
+        text = raw_bytes.decode("utf-8", errors="strict")
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False
+
+    lines = text.splitlines()
+    if not lines or any(not ln.strip() for ln in lines):
+        return False
+
+    prev_sha = ""
+    for idx, ln in enumerate(lines, start=1):
+        try:
+            row = _strict_parse_native_jsonl_line(ln.encode("utf-8", errors="strict"))
+        except Exception:
+            return False
+        if not isinstance(row, dict) or set(row.keys()) != _CLOSED_SHADOW_ROW_KEYS:
+            return False
+        if row.get("schema") != _SHADOW_V1_JOURNAL_SCHEMA:
+            return False
+        seq = row.get("seq")
+        if type(seq) is not int or seq != idx:
+            return False
+        if row.get("previous_sha256") != prev_sha:
+            return False
+        row_sha = row.get("sha256")
+        if not isinstance(row_sha, str) or not _HEX64_RE.fullmatch(row_sha):
+            return False
+        body = {k: v for k, v in row.items() if k != "sha256"}
+        expected_sha = hashlib.sha256(
+            json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        if row_sha != expected_sha:
+            return False
+        prev_sha = row_sha
+
+        expected_kind = "INIT" if idx == 1 else "EVENT"
+        if row.get("kind") != expected_kind:
+            return False
+        pl = row.get("payload")
+        if not isinstance(pl, dict):
+            return False
+        if expected_kind == "INIT":
+            if set(pl.keys()) != _CLOSED_SHADOW_INIT_PAYLOAD_KEYS:
+                return False
+            prof_name = pl.get("profile")
+            if not isinstance(prof_name, str) or not prof_name.strip():
+                return False
+        else:
+            if "event" not in pl or not set(pl.keys()).issubset(_ALLOWED_SHADOW_EVENT_PAYLOAD_KEYS):
+                return False
+            if pl.get("call") is not None:
+                return False
+            obs_v = pl.get("observations", {})
+            obind_v = pl.get("observation_bindings", {})
+            if not isinstance(obs_v, dict) or obs_v != {}:
+                return False
+            if not isinstance(obind_v, dict) or obind_v != {}:
+                return False
+            ev = pl.get("event")
+            if not isinstance(ev, dict) or set(ev.keys()) != _CLOSED_SHADOW_EVENT_KEYS:
+                return False
+            if (
+                ev.get("schema") != "uaea.goal_integration.v1"
+                or ev.get("event") != "RESEARCH_GOAL_TURN"
+                or ev.get("mode") != "shadow"
+                or not isinstance(ev.get("projection"), str)
+                or not ev["projection"].strip()
+                or ev.get("changes_tool_authorization") is not False
+                or ev.get("completes_workflow") is not False
+                or ev.get("writes_memory") is not False
+            ):
+                return False
+            ev_tid = ev.get("thread_id")
+            if not _is_valid_wire_thread_id_str(ev_tid):
+                return False
+            if expected_thread_id is not None and ev_tid != expected_thread_id:
+                return False
+            evp = ev.get("payload")
+            if not isinstance(evp, dict) or set(evp.keys()) != _CLOSED_SHADOW_EVENT_INNER_PAYLOAD_KEYS:
+                return False
+            if (
+                not isinstance(evp.get("input_id"), str)
+                or not evp["input_id"].strip()
+                or not isinstance(evp.get("turn_id"), str)
+                or not evp["turn_id"].strip()
+                or type(evp.get("proposal_calls")) is not int
+                or evp["proposal_calls"] != 0
+                or evp.get("plain_answer_is_not_candidate") is not True
+            ):
+                return False
+    return True
+
+
+def _extract_wire_request_thread_id_strict(
+    obj: Mapping[str, Any], req: Mapping[str, Any]
+) -> tuple[str | None, str | None]:
+    """Fail-closed extractor for Session B wire thread_id across OpenAI Responses / codex-cli 0.177.0 requests.
+
+    Returns `(thread_id, error_code)`:
+    - Primary wire sources: `obj["thread_id"]`, `obj["conversation_id"]`, `req["thread_id"]`,
+      `req["conversation_id"]`, `req["conversation"]`, `req["metadata"]["thread_id"]`,
+      `req["metadata"]["conversation_id"]`, `req["prompt_cache_key"]` (real `codex-cli 0.177.0` wire field),
+      and `<uaea.semantic_state_projection>` JSON `thread_id`.
+    - Auxiliary cross-check-only fields (cannot satisfy thread_id presence alone, MUST agree if present):
+      `obj["prompt_cache_key"]`, `req["client_metadata"]["thread_id"]`, and on BOTH `req["metadata"]`
+      and `req["client_metadata"]`: `session_id`, `x-codex-window-id` (`<tid>:<digits>`), and
+      `x-codex-turn-metadata` (Mapping or strict duplicate-key-free JSON object string carrying
+      `thread_id`, `session_id`, and/or `window_id` `<tid>:<digits>`).
+    - Fails closed on ANY invalid/empty/padded/whitespace/control-char/lone-surrogate/non-string value,
+      any non-None non-Mapping `metadata`/`client_metadata`, or ANY disagreement across wire fields.
+    """
+    primary_found: list[tuple[str, str]] = []
+    aux_found: list[tuple[str, str]] = []
+
+    def _record(source: str, val: Any, *, primary: bool) -> str | None:
+        if not _is_valid_wire_thread_id_str(val):
+            return f"OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:{source}"
+        (primary_found if primary else aux_found).append((source, val))
+        return None
+
+    def _record_window_id(source: str, val: Any) -> str | None:
+        if not _is_valid_wire_thread_id_str(val):
+            return f"OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:{source}"
+        tid_part, sep, win_part = val.rpartition(":")
+        if sep != ":" or not _is_valid_wire_thread_id_str(tid_part) or not (win_part and win_part.isascii() and win_part.isdigit()):
+            return f"OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:{source}"
+        aux_found.append((source, tid_part))
+        return None
+
+    def _inspect_aux_metadata_container(prefix: str, container: Mapping[str, Any]) -> str | None:
+        if "session_id" in container:
+            err_s = _record(f"{prefix}.session_id", container["session_id"], primary=False)
+            if err_s is not None:
+                return err_s
+        if "x-codex-window-id" in container:
+            err_w = _record_window_id(f"{prefix}.x-codex-window-id", container["x-codex-window-id"])
+            if err_w is not None:
+                return err_w
+        if "x-codex-turn-metadata" in container:
+            raw_tm = container["x-codex-turn-metadata"]
+            parsed_tm: Mapping[str, Any]
+            if isinstance(raw_tm, Mapping):
+                parsed_tm = raw_tm
+            elif isinstance(raw_tm, str) and bool(raw_tm.strip()):
+                try:
+                    parsed_tm = _strict_parse_native_jsonl_line(raw_tm.encode("utf-8", errors="strict"))
+                except Exception:
+                    return f"OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:{prefix}.x-codex-turn-metadata"
+            else:
+                return f"OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:{prefix}.x-codex-turn-metadata"
+            for key_tm in ("thread_id", "session_id"):
+                if key_tm in parsed_tm:
+                    err_tm = _record(f"{prefix}.turn_metadata.{key_tm}", parsed_tm[key_tm], primary=False)
+                    if err_tm is not None:
+                        return err_tm
+            if "window_id" in parsed_tm:
+                err_tw = _record_window_id(f"{prefix}.turn_metadata.window_id", parsed_tm["window_id"])
+                if err_tw is not None:
+                    return err_tw
+        return None
+
+    if obj is not req:
+        for key in ("thread_id", "conversation_id"):
+            if key in obj:
+                err = _record(f"obj.{key}", obj[key], primary=True)
+                if err is not None:
+                    return None, err
+        if "prompt_cache_key" in obj:
+            err = _record("obj.prompt_cache_key", obj["prompt_cache_key"], primary=False)
+            if err is not None:
+                return None, err
+
+    for key in ("thread_id", "conversation_id", "prompt_cache_key"):
+        if key in req:
+            err = _record(f"req.{key}", req[key], primary=True)
+            if err is not None:
+                return None, err
+
+    if "conversation" in req:
+        conv_v = req["conversation"]
+        if isinstance(conv_v, Mapping):
+            err = _record("req.conversation.id", conv_v.get("id"), primary=True)
+        else:
+            err = _record("req.conversation", conv_v, primary=True)
+        if err is not None:
+            return None, err
+
+    if "metadata" in req and req["metadata"] is not None:
+        meta = req["metadata"]
+        if not isinstance(meta, Mapping):
+            return None, "OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:req.metadata"
+        for key in ("thread_id", "conversation_id"):
+            if key in meta:
+                err = _record(f"req.metadata.{key}", meta[key], primary=True)
+                if err is not None:
+                    return None, err
+        err = _inspect_aux_metadata_container("req.metadata", meta)
+        if err is not None:
+            return None, err
+
+    if "client_metadata" in req and req["client_metadata"] is not None:
+        cm = req["client_metadata"]
+        if not isinstance(cm, Mapping):
+            return None, "OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:req.client_metadata"
+        if "thread_id" in cm:
+            err = _record("req.client_metadata.thread_id", cm["thread_id"], primary=False)
+            if err is not None:
+                return None, err
+        err = _inspect_aux_metadata_container("req.client_metadata", cm)
+        if err is not None:
+            return None, err
+
+    items = req.get("input")
+    if isinstance(items, list):
+        for msg in items:
+            if not isinstance(msg, Mapping):
+                continue
+            # H8 user-vs-Host partition (matches m5_harness_v3.py:392): skip native user prose items
+            # (`role == "user"` with non-empty `msg["id"]`) so human prose quoting tags is never misclassified.
+            is_native_user_prose = (
+                msg.get("role") == "user"
+                and isinstance(msg.get("id"), str)
+                and bool(msg["id"].strip())
+            )
+            if is_native_user_prose:
+                continue
+            parts = _extract_message_parts(msg)
+            for pt in parts:
+                if (
+                    msg.get("role") == "user"
+                    and len(parts) == 1
+                    and _is_strict_json_user_echo_wrapper(pt, external_only=True)
+                ):
+                    continue
+                if _SEM_STATE_TAG_PREFIX not in pt and _SEM_STATE_CLOSE_TAG not in pt:
+                    continue
+                matches = list(_SEM_STATE_BLOCK_RE.finditer(pt))
+                if not matches:
+                    return None, "OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:req.input.semantic_state_projection"
+                residue = _SEM_STATE_BLOCK_RE.sub("", pt)
+                if _SEM_STATE_TAG_PREFIX in residue or _SEM_STATE_CLOSE_TAG in residue:
+                    return None, "OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:req.input.semantic_state_projection"
+                for m in matches:
+                    body = m.group(1)
+                    if _SEM_STATE_TAG_PREFIX in body or _SEM_STATE_CLOSE_TAG in body:
+                        return None, "OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:req.input.semantic_state_projection"
+                    try:
+                        parsed = _strict_parse_native_jsonl_line(body.encode("utf-8", errors="strict"))
+                    except Exception:
+                        return None, "OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:req.input.semantic_state_projection"
+                    if "thread_id" in parsed:
+                        err = _record(
+                            "req.input.semantic_state_projection.thread_id",
+                            parsed["thread_id"],
+                            primary=True,
+                        )
+                        if err is not None:
+                            return None, err
+                    if "semantic_scope_id" in parsed:
+                        scope_v = parsed["semantic_scope_id"]
+                        if not isinstance(scope_v, str) or not scope_v.startswith("thread:"):
+                            return (
+                                None,
+                                "OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:req.input.semantic_state_projection.semantic_scope_id",
+                            )
+                        scope_tid = scope_v[len("thread:") :]
+                        if not _is_valid_wire_thread_id_str(scope_tid):
+                            return (
+                                None,
+                                "OUTBOUND_REQUEST_INVALID_WIRE_THREAD_ID:req.input.semantic_state_projection.semantic_scope_id",
+                            )
+                        aux_found.append(("req.input.semantic_state_projection.semantic_scope_id", scope_tid))
+
+    all_found = primary_found + aux_found
+    if all_found:
+        distinct_vals = {v for _, v in all_found}
+        if len(distinct_vals) > 1:
+            sources = ",".join(sorted({src for src, _ in all_found}))
+            return None, f"OUTBOUND_REQUEST_CONFLICTING_WIRE_THREAD_IDS:{sources}"
+
+    if not primary_found:
+        return None, None
+    return primary_found[0][1], None
 
 
 def _extract_wire_request_thread_id(obj: Mapping[str, Any], req: Mapping[str, Any]) -> str | None:
-    for container in (obj, req, req.get("metadata") if isinstance(req.get("metadata"), Mapping) else {}):
-        if isinstance(container, Mapping):
-            tid = container.get("thread_id")
-            if isinstance(tid, str) and tid.strip():
-                return tid.strip()
-    items = req.get("input")
-    if isinstance(items, list):
-        for msg in reversed(items):
-            if not isinstance(msg, Mapping):
-                continue
-            for pt in _extract_message_parts(msg):
-                m = _SEM_STATE_RE.search(pt)
-                if m:
-                    try:
-                        parsed = json.loads(m.group(1))
-                    except ValueError:
-                        continue
-                    if isinstance(parsed, Mapping) and isinstance(parsed.get("thread_id"), str) and parsed["thread_id"].strip():
-                        return parsed["thread_id"].strip()
-    return None
+    tid, err = _extract_wire_request_thread_id_strict(obj, req)
+    if err is not None:
+        return None
+    return tid
 
 
 def _parse_raw_sse_events_strict(raw_sse_text: str) -> tuple[bool, list[Any]]:
@@ -1639,6 +2117,8 @@ def audit_5_surface_zero_leakage(
     b_on_audit_records: Sequence[Sequence[Mapping[str, Any]]] | None = None,
     expected_response_ids_by_turn: Mapping[str, str] | None = None,
     control_root: Path | str | None = None,
+    allow_non_echoing_sidecar_adapter: bool = False,
+    allow_synthesized_sidecar_raw_capture: bool = False,
 ) -> ZeroLeakageAuditResult:
     """Deterministically audit all 5 surfaces for 0 substrings / 0 B of C1_local and unselected Session A text.
 
@@ -1672,6 +2152,8 @@ def audit_5_surface_zero_leakage(
         s1_violations.append({"source": str(bundle_file_path), "error": "MISSING_MINIMAL_BUNDLE_FILE"})
     else:
         bp = Path(bundle_file_path)
+        if bp.is_symlink():
+            s1_violations.append({"source": str(bp), "error": "SYMLINK_MINIMAL_BUNDLE_FILE"})
         raw_b = bp.read_bytes()
         s1_scanned = 1
         try:
@@ -1788,6 +2270,8 @@ def audit_5_surface_zero_leakage(
     # P0-R11-1: Unconditionally require a readable authoritative control_root for formal H6 PASS!
     if control_root is None or not Path(control_root).is_dir():
         s1_violations.append({"error": "MISSING_AUTHORITATIVE_CONTROL_ROOT"})
+    elif Path(control_root).is_symlink():
+        s1_violations.append({"source": str(control_root), "error": "SYMLINK_AUTHORITATIVE_CONTROL_ROOT"})
     s1_passed = (require_bundle_surface is True) and s1_scanned > 0 and len(s1_violations) == 0
     s1_status = "passed" if s1_passed else ("failed" if s1_bytes > 0 else "unverified")
     if s1_status == "unverified":
@@ -1828,6 +2312,7 @@ def audit_5_surface_zero_leakage(
             and _is_hex64(obj.get("segment_catalog_sha256"))
             and _is_hex64(obj.get("alias_snapshot_sha256"))
             and _is_hex64(obj.get("sidecar_prompt_sha256"))
+            and _is_hex64(obj.get("sidecar_raw_response_sha256"))
             and type(obj.get("commit_seq")) is int
             and obj["commit_seq"] >= 1
             and isinstance(obj.get("created_object_ids"), list)
@@ -1841,6 +2326,20 @@ def audit_5_surface_zero_leakage(
             raw_dkey = obj.get("dispatch_key")
             raw_psha = obj.get("proposal_sha256")
             raw_ecode = obj.get("error_code")
+            raw_rid = obj.get("response_id")
+            if raw_rid is not None and (not isinstance(raw_rid, str) or not raw_rid.strip() or raw_rid != raw_rid.strip()):
+                return None, None
+            rid_str = raw_rid if isinstance(raw_rid, str) else None
+            raw_echo_st = obj.get("upstream_metadata_echo_status")
+            if "upstream_metadata_echo_status" in obj and (
+                not isinstance(raw_echo_st, str) or raw_echo_st not in V3_ALLOWED_UPSTREAM_METADATA_ECHO_STATUSES
+            ):
+                return None, None
+            raw_cap_mode = obj.get("raw_response_capture_mode")
+            if "raw_response_capture_mode" in obj and (
+                not isinstance(raw_cap_mode, str) or raw_cap_mode not in V3_ALLOWED_RAW_CAPTURE_MODES
+            ):
+                return None, None
             if r_status == "committed":
                 if not isinstance(raw_dkey, str) or not raw_dkey.strip() or not _is_hex64(raw_psha):
                     return None, None
@@ -1865,6 +2364,10 @@ def audit_5_surface_zero_leakage(
                 "segment_catalog_sha256": str(obj["segment_catalog_sha256"]),
                 "alias_snapshot_sha256": str(obj["alias_snapshot_sha256"]),
                 "sidecar_prompt_sha256": str(obj["sidecar_prompt_sha256"]),
+                "sidecar_raw_response_sha256": str(obj["sidecar_raw_response_sha256"]),
+                "upstream_metadata_echo_status": raw_echo_st if isinstance(raw_echo_st, str) else None,
+                "raw_response_capture_mode": raw_cap_mode if isinstance(raw_cap_mode, str) else None,
+                "response_id": rid_str,
                 "receipt_sha256": canonical_receipt_sha,
                 "commit_seq": int(obj["commit_seq"]),
                 "dispatch_key": raw_dkey.strip() if isinstance(raw_dkey, str) and raw_dkey.strip() else None,
@@ -2000,6 +2503,7 @@ def audit_5_surface_zero_leakage(
                 "segment_texts": frozenset(tmp_smap.values()),
                 "segment_map": tmp_smap,
                 "catalog_payload": dict(cat_j),
+                "prompt_metadata": {str(mk): str(mv) for mk, mv in meta.items()},
             }
         return None, None
 
@@ -2087,9 +2591,13 @@ def audit_5_surface_zero_leakage(
     expected_journal_path = expected_v3_dir / "goal-journal.jsonl"
     verified_tip_data: Mapping[str, Any] | None = None
 
-    if expected_v3_dir.is_dir():
+    if pb_root.is_symlink():
+        v3_profile_storage_errors.append("MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:symlink_prof_b_root")
+    if expected_v3_dir.is_symlink():
+        v3_profile_storage_errors.append("MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:symlink_v3_profile_dir")
+    elif expected_v3_dir.is_dir():
         for v3_entry in sorted(expected_v3_dir.iterdir()):
-            if not v3_entry.is_file() or v3_entry.name not in _ALLOWED_V3_PROFILE_FILES:
+            if v3_entry.is_symlink() or not v3_entry.is_file() or v3_entry.name not in _ALLOWED_V3_PROFILE_FILES:
                 v3_profile_storage_errors.append(
                     f"MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:unexpected_v3_profile_entry:{v3_entry.name}"
                 )
@@ -2099,6 +2607,8 @@ def audit_5_surface_zero_leakage(
     ctrl_root_global: Path | None = Path(control_root) if control_root is not None else None
     if ctrl_root_global is None or not ctrl_root_global.is_dir():
         v3_profile_storage_errors.append("MISSING_AUTHORITATIVE_CONTROL_ROOT")
+    elif ctrl_root_global.is_symlink() or any(p.is_symlink() for p in sorted(ctrl_root_global.rglob("*"))):
+        v3_profile_storage_errors.append("MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:symlink_control_root")
     disk_native_events_by_dir: dict[Path, tuple[Path, bytes]] = {}
     disk_native_events_list: list[tuple[Path, bytes]] = []
     disk_corrupt_native_events_files: list[str] = []
@@ -3139,10 +3649,75 @@ def audit_5_surface_zero_leakage(
             v3_profile_storage_errors.append("MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:corrupt_goal_journal")
 
     if pb_root.is_dir():
+        profile_symlinks = [p for p in sorted(pb_root.rglob("*")) if p.is_symlink()]
+        if profile_symlinks:
+            v3_profile_storage_errors.append("MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:unexpected_symlink_in_profile")
+        expected_lock_path = expected_v3_dir / "commit.lock"
+        extra_locks_or_intents = [
+            p
+            for p in sorted(pb_root.rglob("*"))
+            if p.name in ("commit.lock", "commit_intent.json") and p != expected_lock_path
+        ]
         extra_tips = [p for p in sorted(pb_root.rglob("committed_state_tip.json")) if p != expected_tip_path]
-        extra_journals = [p for p in sorted(pb_root.rglob("goal-journal.jsonl")) if p != expected_journal_path]
-        if extra_tips or extra_journals:
+        extra_journals = [
+            p
+            for p in sorted(pb_root.rglob("goal-journal.jsonl"))
+            if p != expected_journal_path
+            and not _is_legitimate_pilot_rehearsal_shadow_journal(pb_root, p, expected_thread_id=prof_b_thread_id)
+        ]
+        if extra_tips or extra_journals or extra_locks_or_intents:
             v3_profile_storage_errors.append("MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:unexpected_extra_v3_profile_files")
+
+        # P0-R5-FIX1: Enforce closed directory contents on pilot.py/study.py shadow rehearsal subtrees
+        # (`runs/turn-<id>/profile/` and `runs/turn-<id>/checkpoints/g<NNNN>/`) and reject `profile/` or
+        # `checkpoints/` directories anywhere outside `runs/turn-<id>/`.
+        for dpath in sorted(pb_root.rglob("*")):
+            if dpath.is_symlink() or not dpath.is_dir():
+                continue
+            if dpath.name not in ("profile", "checkpoints"):
+                continue
+            parts_d = dpath.relative_to(pb_root).parts
+            is_valid_turn_subdir = (
+                len(parts_d) == 3
+                and parts_d[0] == "runs"
+                and bool(_PILOT_REHEARSAL_TURN_DIR_RE.fullmatch(parts_d[1]))
+            )
+            if not is_valid_turn_subdir:
+                v3_profile_storage_errors.append("MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:unexpected_rehearsal_subdir")
+                continue
+            if dpath.name == "profile":
+                prof_entries = list(sorted(dpath.iterdir()))
+                has_prof_j = False
+                prof_dir_ok = True
+                for pe in prof_entries:
+                    if pe.is_symlink() or not stat.S_ISREG(pe.lstat().st_mode) or pe.name not in _ALLOWED_PILOT_TURN_PROFILE_FILES:
+                        prof_dir_ok = False
+                    elif pe.name == "goal-journal.jsonl":
+                        has_prof_j = True
+                if not prof_dir_ok or not has_prof_j:
+                    v3_profile_storage_errors.append(
+                        "MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:unexpected_rehearsal_profile_entries"
+                    )
+            else:
+                ckpt_entries = list(sorted(dpath.iterdir()))
+                ckpt_dir_ok = True
+                for ge in ckpt_entries:
+                    if ge.is_symlink() or not ge.is_dir() or not _PILOT_REHEARSAL_CHECKPOINT_GEN_RE.fullmatch(ge.name):
+                        ckpt_dir_ok = False
+                        continue
+                    g_items = list(sorted(ge.iterdir()))
+                    has_g_j = False
+                    for gi in g_items:
+                        if gi.is_symlink() or not stat.S_ISREG(gi.lstat().st_mode) or gi.name not in _ALLOWED_PILOT_CHECKPOINT_GEN_FILES:
+                            ckpt_dir_ok = False
+                        elif gi.name == "goal-journal.jsonl":
+                            has_g_j = True
+                    if not has_g_j:
+                        ckpt_dir_ok = False
+                if not ckpt_dir_ok:
+                    v3_profile_storage_errors.append(
+                        "MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:unexpected_rehearsal_checkpoint_entries"
+                    )
 
     for _v3_err in v3_profile_storage_errors:
         s2_violations.append({"error": _v3_err})
@@ -3252,7 +3827,7 @@ def audit_5_surface_zero_leakage(
                 ar_idx = int(m_ar.group(1))
                 try:
                     raw_arf = arf.read_bytes()
-                    parsed_arf = json.loads(raw_arf.decode("utf-8", errors="strict"))
+                    parsed_arf = _strict_parse_json_value(raw_arf)
                     if not isinstance(parsed_arf, Mapping):
                         disk_corrupt_aux_by_dir.setdefault(arf.parent, []).append(rel_arf)
                     else:
@@ -3376,6 +3951,7 @@ def audit_5_surface_zero_leakage(
         # P1-R8-REM-2: Strictly parse ALL on-disk goal-sidecar-v3-{prompt,receipt}.json via _classify_sidecar_artifact (0 silent except!)
         disk_sidecar_prompt_by_dir: dict[Path, dict[str, Any]] = {}
         disk_sidecar_receipt_by_dir: dict[Path, dict[str, Any]] = {}
+        disk_sidecar_raw_sse_by_dir: dict[Path, tuple[str, bytes]] = {}
         disk_corrupt_sidecar_files: list[str] = []
         for spf in sorted(pb_root.rglob("goal-sidecar-v3-prompt.json")):
             rel_spf = str(spf.relative_to(pb_root))
@@ -3401,9 +3977,17 @@ def audit_5_surface_zero_leakage(
                     disk_sidecar_turns_by_dir.setdefault(srf.parent, set()).add(sr_info["turn_id"])
             except (OSError, UnicodeDecodeError, ValueError):
                 disk_corrupt_sidecar_files.append(f"corrupt_sidecar_receipt:{rel_srf}")
+        for srf_raw in sorted(pb_root.rglob(V3_SIDECAR_RAW_RESPONSE_FILENAME)):
+            rel_sraw = str(srf_raw.relative_to(pb_root))
+            try:
+                raw_sse_b = srf_raw.read_bytes()
+                disk_sidecar_raw_sse_by_dir[srf_raw.parent] = (_sha256_hex(raw_sse_b), raw_sse_b)
+            except OSError:
+                disk_corrupt_sidecar_files.append(f"corrupt_sidecar_raw_sse:{rel_sraw}")
     else:
         disk_sidecar_prompt_by_dir = {}
         disk_sidecar_receipt_by_dir = {}
+        disk_sidecar_raw_sse_by_dir = {}
         disk_corrupt_sidecar_files = []
 
     explicit_raw_proofs: list[Mapping[str, Any]] = []
@@ -3461,27 +4045,45 @@ def audit_5_surface_zero_leakage(
     def _parse_json_payload(elem: Any, txt: str) -> Any:
         if isinstance(elem, Mapping):
             return elem
-        s = txt.strip()
+        if isinstance(elem, Path):
+            try:
+                raw_bytes = elem.read_bytes()
+            except OSError:
+                return None
+            try:
+                text_s = raw_bytes.decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                return None
+        elif isinstance(elem, (bytes, bytearray)):
+            try:
+                text_s = bytes(elem).decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                return None
+        else:
+            text_s = txt
+        s = text_s.strip()
         if s and s[0] in "{[":
             try:
-                return json.loads(s)
+                return _strict_parse_json_value(text_s)
             except ValueError:
                 return None
         return None
 
-    def _extract_request_turn_identity(obj: Any) -> tuple[bool, str | None, str | None, str | None, str | None, bool]:
-        """Return (valid, turn_level_identity, explicit_turn_id, wire_cur_req_input_id, req_thread_id, has_b_on_goal_proj).
+    def _extract_request_turn_identity(
+        obj: Any,
+    ) -> tuple[bool, str | None, str | None, str | None, str | None, str | None, bool]:
+        """Return (valid, turn_level_identity, explicit_turn_id, wire_cur_req_input_id, req_thread_id, req_thread_err, has_b_on_goal_proj).
 
         - Strictly requires >= 1 structurally valid non-empty role=='user' message item inside input[*] (rejects input:[{}]).
         - Strictly prioritizes TURN-LEVEL identity (turn_id -> input_id / <external_uaea.current_user_request>.input_id
           -> native userMessage.id) and NEVER uses per-attempt outbound_dispatch_id / request_id.
         """
         if not isinstance(obj, Mapping):
-            return False, None, None, None, None, False
+            return False, None, None, None, None, None, False
         req = obj.get("request") if isinstance(obj.get("request"), Mapping) else obj
         items = req.get("input")
         if not isinstance(items, list) or len(items) == 0:
-            return False, None, None, None, None, False
+            return False, None, None, None, None, None, False
 
         has_valid_user_msg = any(
             isinstance(m, Mapping)
@@ -3491,9 +4093,9 @@ def audit_5_surface_zero_leakage(
             for m in items
         )
         if not has_valid_user_msg:
-            return False, None, None, None, None, False
+            return False, None, None, None, None, None, False
 
-        req_thread_id = _extract_wire_request_thread_id(obj, req)
+        req_thread_id, req_thread_err = _extract_wire_request_thread_id_strict(obj, req)
         slow_items, slow_err = _extract_v3_slow_spine_items_from_request(req)
         has_b_on_goal_proj = slow_err is None and len(slow_items) > 0
 
@@ -3510,25 +4112,25 @@ def audit_5_surface_zero_leakage(
 
         # Priority 1: explicit turn_id
         if explicit_turn_id is not None:
-            return True, f"turn:{explicit_turn_id}", explicit_turn_id, wire_in_id, req_thread_id, has_b_on_goal_proj
+            return True, f"turn:{explicit_turn_id}", explicit_turn_id, wire_in_id, req_thread_id, req_thread_err, has_b_on_goal_proj
         # Priority 2: explicit turn-level input_id (wrapper or metadata)
         for k in ("input_id", "runtime_context_input_id"):
             v = obj.get(k)
             if isinstance(v, str) and v.strip():
-                return True, f"input:{v.strip()}", None, wire_in_id, req_thread_id, has_b_on_goal_proj
+                return True, f"input:{v.strip()}", None, wire_in_id, req_thread_id, req_thread_err, has_b_on_goal_proj
         if isinstance(meta, Mapping):
             for k in ("cpu_input", "input_id"):
                 v = meta.get(k)
                 if isinstance(v, str) and v.strip():
-                    return True, f"input:{v.strip()}", None, wire_in_id, req_thread_id, has_b_on_goal_proj
+                    return True, f"input:{v.strip()}", None, wire_in_id, req_thread_id, req_thread_err, has_b_on_goal_proj
         # Priority 3: Host <external_uaea.current_user_request>.input_id
         if wire_in_id is not None:
-            return True, f"cur_req:{wire_in_id}", None, wire_in_id, req_thread_id, has_b_on_goal_proj
+            return True, f"cur_req:{wire_in_id}", None, wire_in_id, req_thread_id, req_thread_err, has_b_on_goal_proj
         # Priority 4: Latest native userMessage id
         for msg in reversed(items):
             if isinstance(msg, Mapping) and msg.get("role") == "user" and isinstance(msg.get("id"), str) and msg["id"].strip():
-                return True, f"user_msg:{msg['id'].strip()}", None, wire_in_id, req_thread_id, has_b_on_goal_proj
-        return False, None, None, None, None, False
+                return True, f"user_msg:{msg['id'].strip()}", None, wire_in_id, req_thread_id, req_thread_err, has_b_on_goal_proj
+        return False, None, None, None, None, None, False
 
     def _extract_delivered_output_identity(
         elem: Any, txt: str
@@ -3890,13 +4492,15 @@ def audit_5_surface_zero_leakage(
             s3_viols.append({"index": idx, **hit})
             s3_bytes += hit["matched_bytes"]
         parsed_req = _parse_json_payload(elem, txt)
-        ok_req, req_ident, req_exp_tid, req_wire_in_id, req_thr_id, has_b_on_gp = _extract_request_turn_identity(parsed_req)
+        ok_req, req_ident, req_exp_tid, req_wire_in_id, req_thr_id, req_thr_err, has_b_on_gp = _extract_request_turn_identity(parsed_req)
         if has_b_on_gp:
             saw_any_b_on_gp = True
         if not ok_req or req_ident is None:
             s3_viols.append({"index": idx, "error": "INVALID_OR_UNIDENTIFIED_OUTBOUND_REQUEST"})
         else:
-            if req_thr_id is not None:
+            if req_thr_err is not None:
+                s3_viols.append({"index": idx, "error": req_thr_err})
+            elif req_thr_id is not None:
                 if prof_b_thread_id is not None and req_thr_id != prof_b_thread_id:
                     s3_viols.append({"index": idx, "error": f"OUTBOUND_REQUEST_THREAD_MISMATCH_PROF_B:got={req_thr_id},expected={prof_b_thread_id}"})
                 if bundle_source_thread_id is not None and req_thr_id == bundle_source_thread_id:
@@ -4470,6 +5074,9 @@ def audit_5_surface_zero_leakage(
         if nt is not None and nt in audited_turns:
             audited_proofs_by_turn.setdefault(nt, []).append(p_obj)
 
+    def _parse_sidecar_raw_sse_events(raw_bytes: bytes) -> list[Any]:
+        return parse_sidecar_raw_sse_events_strict(raw_bytes)
+
     def _verify_sidecar_receipt_against_tip(
         r_chk: Mapping[str, Any],
         *,
@@ -4478,7 +5085,9 @@ def audit_5_surface_zero_leakage(
         prompt_alias_sha: str | None = None,
         prompt_alias_entries: Sequence[Mapping[str, Any]] | None = None,
         prompt_catalog_payload: Mapping[str, Any] | None = None,
+        prompt_metadata: Mapping[str, str] | None = None,
         native_events_bytes_list: Sequence[bytes] | None = None,
+        raw_sse_bytes: bytes | None = None,
     ) -> bool:
         if verified_tip_data is None:
             return True
@@ -4704,7 +5313,49 @@ def audit_5_surface_zero_leakage(
         }
         if dict(prompt_catalog_payload) != expected_cat_payload:
             return False
+        # P0-PHASE-A-2: Unconditionally bind on-disk goal-sidecar-v3-raw-response.sse bytes + parsed SSE
+        # against receipt sidecar_raw_response_sha256, response_id, proposal_sha256 / error_code, & tip!
+        if raw_sse_bytes is None or _sha256_hex(raw_sse_bytes) != r_chk["sidecar_raw_response_sha256"]:
+            return False
+        rec_cap_mode = r_chk.get("raw_response_capture_mode")
+        if not allow_synthesized_sidecar_raw_capture and rec_cap_mode not in (None, V3_RAW_CAPTURE_VERBATIM_HTTP):
+            return False
+        raw_evs = _parse_sidecar_raw_sse_events(raw_sse_bytes)
+        raw_gate = validate_sidecar_sse_completion_with_harmony_fallback(raw_evs)
+        expected_sse_meta = expected_v3_sidecar_metadata(
+            thread_id=r_chk["thread_id"],
+            turn_id=r_chk["turn_id"],
+            segment_catalog_sha256=r_chk["segment_catalog_sha256"],
+            alias_snapshot_sha256=r_chk["alias_snapshot_sha256"],
+            sidecar_channel=r_chk["sidecar_channel"],
+            grounding_version=(prompt_metadata.get("grounding_version") if isinstance(prompt_metadata, Mapping) else None),
+        )
         if r_chk["status"] == "committed":
+            if not raw_gate.complete or raw_gate.assistant_text_bytes is None:
+                return False
+            rec_rid = r_chk.get("response_id")
+            if not isinstance(rec_rid, str) or not rec_rid:
+                return False
+            sse_bind = verify_sidecar_sse_response_binding(
+                sse_events=raw_evs,
+                expected_metadata=expected_sse_meta,
+                expected_response_id=rec_rid,
+                require_echoed_metadata=not allow_non_echoing_sidecar_adapter,
+            )
+            if not sse_bind.valid or sse_bind.response_id != raw_gate.response_id:
+                return False
+            rec_echo_st = r_chk.get("upstream_metadata_echo_status")
+            if sse_bind.upstream_metadata_echo_status == V3_UPSTREAM_METADATA_ECHO_VERIFIED:
+                if rec_echo_st is not None and rec_echo_st != V3_UPSTREAM_METADATA_ECHO_VERIFIED:
+                    return False
+            else:
+                if not allow_non_echoing_sidecar_adapter or rec_echo_st != sse_bind.upstream_metadata_echo_status:
+                    return False
+            raw_val = validate_v3_proposal(
+                raw_gate.assistant_text_bytes, catalog=real_cat, alias_snapshot=reconstructed_snap
+            )
+            if not raw_val.valid or raw_val.proposal_sha256 != r_chk["proposal_sha256"]:
+                return False
             if (
                 dreg_ent.get("status") != "COMMITTED"
                 or dreg_rec.get("proposal_sha256") != r_chk["proposal_sha256"]
@@ -4928,6 +5579,43 @@ def audit_5_surface_zero_leakage(
             if not val_res.valid or val_res.proposal_sha256 != r_chk["proposal_sha256"]:
                 return False
         else:
+            if not raw_gate.complete:
+                if r_chk["error_code"] != raw_gate.error_code:
+                    return False
+                rec_rid_inc = r_chk.get("response_id")
+                if rec_rid_inc is not None and rec_rid_inc != raw_gate.response_id:
+                    return False
+                rec_echo_st = r_chk.get("upstream_metadata_echo_status")
+                if rec_echo_st is not None and rec_echo_st != V3_UPSTREAM_METADATA_ECHO_NOT_APPLICABLE:
+                    return False
+            else:
+                rec_rid = r_chk.get("response_id")
+                if not isinstance(rec_rid, str) or not rec_rid:
+                    return False
+                sse_bind = verify_sidecar_sse_response_binding(
+                    sse_events=raw_evs,
+                    expected_metadata=expected_sse_meta,
+                    expected_response_id=rec_rid,
+                    require_echoed_metadata=not allow_non_echoing_sidecar_adapter,
+                )
+                if not sse_bind.valid or sse_bind.response_id != raw_gate.response_id:
+                    return False
+                rec_echo_st = r_chk.get("upstream_metadata_echo_status")
+                if sse_bind.upstream_metadata_echo_status == V3_UPSTREAM_METADATA_ECHO_VERIFIED:
+                    if rec_echo_st is not None and rec_echo_st != V3_UPSTREAM_METADATA_ECHO_VERIFIED:
+                        return False
+                else:
+                    if not allow_non_echoing_sidecar_adapter or rec_echo_st != sse_bind.upstream_metadata_echo_status:
+                        return False
+                raw_val = validate_v3_proposal(
+                    raw_gate.assistant_text_bytes or b"", catalog=real_cat, alias_snapshot=reconstructed_snap
+                )
+                if not raw_val.valid:
+                    if raw_val.error_code != r_chk["error_code"] or r_chk.get("proposal_sha256") is not None:
+                        return False
+                else:
+                    if not _is_hex64(r_chk.get("proposal_sha256")) or raw_val.proposal_sha256 != r_chk["proposal_sha256"]:
+                        return False
             if (
                 dreg_ent.get("status") != "REJECTED_NO_OP"
                 or dreg_rec.get("status") != "rejected"
@@ -4972,6 +5660,13 @@ def audit_5_surface_zero_leakage(
             _p_ali_sha = _sc_p_all.get("alias_snapshot_sha256")
             _p_ali_ents = _sc_p_all.get("alias_entries")
             _p_cat_pay = _sc_p_all.get("catalog_payload")
+            _raw_pair_all = disk_sidecar_raw_sse_by_dir.get(_sc_dir_all)
+            if _raw_pair_all is None or _raw_pair_all[0] != _sc_rec_all["sidecar_raw_response_sha256"]:
+                _err_sc_rs = f"MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:on_disk_sidecar_raw_sse_missing_or_mismatch:{_rel_sc_d}"
+                s2_violations.append({"error": _err_sc_rs})
+                s4_viols.append({"error": _err_sc_rs})
+                s5_viols.append({"error": _err_sc_rs})
+                continue
             _nat_pair_all = disk_native_events_by_dir.get(_sc_dir_all)
             # P0-R11-REM2-1 (4C): Strictly require local app-server-events.jsonl in _sc_dir_all (NO cross-dir fallback!).
             _nat_list_all = [_nat_pair_all[1]] if _nat_pair_all is not None else []
@@ -4983,7 +5678,9 @@ def audit_5_surface_zero_leakage(
                 prompt_alias_sha=_p_ali_sha,
                 prompt_alias_entries=_p_ali_ents,
                 prompt_catalog_payload=_p_cat_pay,
+                prompt_metadata=_sc_p_all.get("prompt_metadata"),
                 native_events_bytes_list=_nat_list_all,
+                raw_sse_bytes=_raw_pair_all[1],
             ):
                 _err_sc_tip = f"MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:on_disk_sidecar_receipt_tip_mismatch:{_rel_sc_d}"
                 s2_violations.append({"error": _err_sc_tip})
@@ -4995,6 +5692,12 @@ def audit_5_surface_zero_leakage(
             s2_violations.append({"error": _err_sc_op})
             s4_viols.append({"error": _err_sc_op})
             s5_viols.append({"error": _err_sc_op})
+        for _sc_raw_dir in sorted(set(disk_sidecar_raw_sse_by_dir.keys()) - set(disk_sidecar_receipt_by_dir.keys())):
+            _rel_sc_rd = str(_sc_raw_dir.relative_to(pb_root)) if _sc_raw_dir != pb_root else "."
+            _err_sc_or = f"MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:orphan_on_disk_sidecar_raw_sse:{_rel_sc_rd}"
+            s2_violations.append({"error": _err_sc_or})
+            s4_viols.append({"error": _err_sc_or})
+            s5_viols.append({"error": _err_sc_or})
         # P0-R11-REM2-1 (4D): Enforce exact 1-to-1 bijection between committed_state_tip.json["dispatch_registry"]
         # and on-disk sidecar receipt directories (blocks warmup runs/b0/ sidecar triple-unlink!).
         if len(disk_dkeys) != len(set(disk_dkeys)) or set(disk_dkeys) != set(verified_tip_data["dispatch_registry"].keys()):
@@ -5002,6 +5705,12 @@ def audit_5_surface_zero_leakage(
             s2_violations.append({"error": _err_drb})
             s4_viols.append({"error": _err_drb})
             s5_viols.append({"error": _err_drb})
+        _disk_rids = [str(r_d["response_id"]) for r_d in disk_sidecar_receipt_by_dir.values() if isinstance(r_d.get("response_id"), str) and r_d["response_id"]]
+        if len(_disk_rids) != len(set(_disk_rids)):
+            _err_dup_rid = "MISSING_OR_CORRUPT_V3_PROFILE_STORAGE:duplicate_sidecar_response_id_across_turns"
+            s2_violations.append({"error": _err_dup_rid})
+            s4_viols.append({"error": _err_dup_rid})
+            s5_viols.append({"error": _err_dup_rid})
         all_checked_receipts.extend(s4_receipts_by_turn.values())
         if all_checked_receipts and prof_b_thread_id is not None:
             max_rec = max(all_checked_receipts, key=lambda r_it: int(r_it["commit_seq"]))
@@ -5732,6 +6441,7 @@ def audit_5_surface_zero_leakage(
                 dr = aud_disk_receipts[0]
                 if (
                     dr["sidecar_prompt_sha256"] != s4_r_ref["sidecar_prompt_sha256"]
+                    or dr["sidecar_raw_response_sha256"] != s4_r_ref["sidecar_raw_response_sha256"]
                     or dr["segment_catalog_sha256"] != s4_r_ref["segment_catalog_sha256"]
                     or dr["raw_input_sha256"] != s4_r_ref["raw_input_sha256"]
                     or dr["thread_id"] != s4_r_ref["thread_id"]
@@ -5770,6 +6480,15 @@ def audit_5_surface_zero_leakage(
                     if all(rd in disk_native_events_by_dir for rd in aud_run_dirs_t)
                     else []
                 )
+                _aud_rec_dirs = [rd for rd in aud_run_dirs_t if rd in disk_sidecar_receipt_by_dir]
+                _aud_raw_sse_b = (
+                    disk_sidecar_raw_sse_by_dir[_aud_rec_dirs[0]][1]
+                    if len(_aud_rec_dirs) == 1 and _aud_rec_dirs[0] in disk_sidecar_raw_sse_by_dir
+                    else None
+                )
+                aud_p_meta = aud_disk_prompts[0].get("prompt_metadata") if len(aud_disk_prompts) == 1 else (
+                    s4_p_ref.get("prompt_metadata") if isinstance(s4_p_ref, Mapping) else None
+                )
                 if not isinstance(s4_r_ref, Mapping) or not _verify_sidecar_receipt_against_tip(
                     s4_r_ref,
                     prompt_seg_texts=aud_p_seg_txts,
@@ -5777,7 +6496,9 @@ def audit_5_surface_zero_leakage(
                     prompt_alias_sha=aud_p_ali_sha,
                     prompt_alias_entries=aud_p_ali_ents,
                     prompt_catalog_payload=aud_p_cat_pay,
+                    prompt_metadata=aud_p_meta,
                     native_events_bytes_list=aud_nat_list,
+                    raw_sse_bytes=_aud_raw_sse_b,
                 ):
                     tip_bind_bad = True
                 for d_cseq_chk in disk_turn_dispatches_ok:

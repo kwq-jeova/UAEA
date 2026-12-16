@@ -42,10 +42,9 @@ _THIS_FILE = Path(__file__).resolve()
 _RESEARCH_DIR = _THIS_FILE.parent.parent
 _UAEA_ROOT = _RESEARCH_DIR.parent.parent
 _WORKSPACE_ROOT = _UAEA_ROOT.parent
-if str(_RESEARCH_DIR) not in sys.path:
-    sys.path.insert(0, str(_RESEARCH_DIR))
-if str(_THIS_FILE.parent) not in sys.path:
-    sys.path.insert(0, str(_THIS_FILE.parent))
+for _sys_p in (_RESEARCH_DIR, _THIS_FILE.parent, _UAEA_ROOT, _UAEA_ROOT / "scripts"):
+    if str(_sys_p) not in sys.path:
+        sys.path.insert(0, str(_sys_p))
 
 import daily_cf3_projection  # noqa: E402
 from goal_v3 import (  # noqa: E402
@@ -3775,16 +3774,25 @@ class TestGroup9ExternalAuditRegressions(unittest.TestCase):
         self.assertEqual(meta["protocol_version"], "3")
         self.assertEqual(meta["uaea_sidecar_channel"], V3_SIDECAR_CHANNEL)
         self.assertEqual(meta["contract_sha256"], PROTOCOL_V3_CONTRACT_SHA256)
+        self.assertEqual(req["text"], {"format": {"type": "json_object"}})
+        dev_contract = req["input"][0]["content"][0]["text"]
+        self.assertIn("Horizon semantics:", dev_contract)
+        self.assertIn('"open" = ongoing multi-turn or cross-session goal/plan', dev_contract)
+        self.assertIn('"artifact" = bounded single-deliverable goal confined to the current session', dev_contract)
+        self.assertIn('"turn" = single-turn immediate task only', dev_contract)
+        self.assertIn("meta reply-formatting instructions", dev_contract)
+        self.assertIn(PROTOCOL_V3_CONTRACT_SHA256, dev_contract)
         self.assertEqual(req["chat_template_kwargs"], {"enable_thinking": False})
         self.assertEqual(req["tools"], [])
         self.assertEqual(req["tool_choice"], "none")
         self.assertTrue(req["stream"])
         self.assertEqual(req["max_output_tokens"], 512)
 
-        # Optional thread_id/turn_id omitted still yields strictly dict[str, str]
+        # Optional thread_id/turn_id omitted still yields strictly dict[str, str] + standard text.format
         req_min = build_v3_sidecar_request(catalog=cat, alias_snapshot=AliasSnapshot.from_targets(()))
         self.assertTrue(all(type(k) is str and type(v) is str for k, v in req_min["metadata"].items()))
         self.assertEqual(req_min["metadata"]["protocol_version"], str(PROTOCOL_VERSION))
+        self.assertEqual(req_min["text"], {"format": {"type": "json_object"}})
 
         # Pure-CPU parity check against real vLLM ResponsesRequest Pydantic schema (0 GPU, 0 :8003)
         vllm_py = _WORKSPACE_ROOT / "nemotron-bolt" / "venv" / "bin" / "python"
@@ -3794,7 +3802,9 @@ class TestGroup9ExternalAuditRegressions(unittest.TestCase):
                 "from pydantic import ValidationError\n"
                 "from vllm.entrypoints.openai.responses.protocol import ResponsesRequest\n"
                 "req = json.loads(sys.stdin.read())\n"
-                "ResponsesRequest.model_validate(req)\n"
+                "parsed = ResponsesRequest.model_validate(req)\n"
+                "sp = parsed.to_sampling_params(default_max_tokens=512, default_sampling_params={})\n"
+                "assert sp.structured_outputs is not None and sp.structured_outputs.json_object is True, sp.structured_outputs\n"
                 "bad = json.loads(json.dumps(req))\n"
                 "bad['metadata']['protocol_version'] = 3\n"
                 "try:\n"
@@ -3819,6 +3829,980 @@ class TestGroup9ExternalAuditRegressions(unittest.TestCase):
                 f"vLLM ResponsesRequest parity failed: rc={proc.returncode}, stdout={proc.stdout!r}, stderr={proc.stderr!r}",
             )
             self.assertIn("VLLM_RESPONSES_REQUEST_PARITY_OK", proc.stdout)
+
+    def test_sidecar_raw_response_sse_persisted_verbatim_on_reject_and_commit(self) -> None:
+        """Phase A diagnostic capture: verbatim sidecar raw SSE bytes persisted on rejections & commits."""
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from goal_v3.sidecar_v3 import (
+            V3_SIDECAR_RAW_RESPONSE_FILENAME,
+            invoke_responses_sse_http,
+            run_v3_post_turn_sidecar,
+        )
+
+        def _make_sse(rid: str, text: str) -> bytes:
+            evs = [
+                {"type": "response.created", "response": {"id": rid, "status": "in_progress"}},
+                {"type": "response.output_text.delta", "response_id": rid, "delta": text},
+                {
+                    "type": "response.completed",
+                    "response": {
+                        "id": rid,
+                        "status": "completed",
+                        "output": [
+                            {
+                                "type": "message",
+                                "role": "assistant",
+                                "status": "completed",
+                                "content": [{"type": "output_text", "text": text}],
+                            }
+                        ],
+                    },
+                },
+            ]
+            return "".join(f"data: {json.dumps(e, ensure_ascii=False)}\n\n" for e in evs).encode("utf-8")
+
+        cases: list[tuple[str, int, bytes, str, str | None]] = [
+            (
+                "invalid_json_missing_comma",
+                200,
+                _make_sse("resp_bad_json", '{"version":3,"ops":[{"op":"head_propose" "source_seg_id":"U1"}]}'),
+                "rejected",
+                "INVALID_JSON_SYNTAX",
+            ),
+            (
+                "null_token_forbidden",
+                200,
+                _make_sse(
+                    "resp_null_tok",
+                    '{"version":3,"ops":[{"op":"head_propose","horizon":"open","source_seg_id":"U1","parent_head_alias":null}]}',
+                ),
+                "rejected",
+                "NULL_TOKEN_FORBIDDEN",
+            ),
+            (
+                "http_400_body",
+                400,
+                b'{"error":{"message":"synthetic_bad_request","type":"invalid_request_error"}}',
+                "rejected",
+                "UPSTREAM_SSE_INCOMPLETE",
+            ),
+            (
+                "valid_noop_commit",
+                200,
+                _make_sse("resp_ok_noop", '{"version":3,"ops":[]}'),
+                "committed",
+                None,
+            ),
+        ]
+        active: dict[str, Any] = {"status": 200, "body": b""}
+        captured_reqs: list[dict[str, Any]] = []
+
+        class _H(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                n = int(self.headers.get("Content-Length", "0"))
+                captured_reqs.append(json.loads(self.rfile.read(n).decode("utf-8")))
+                body = active["body"]
+                self.send_response(active["status"])
+                self.send_header("Content-Type", "text/event-stream" if active["status"] == 200 else "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base_url = f"http://127.0.0.1:{srv.server_port}"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                coord = ProfileCommitCoordinator(td_p / "v3-profile", thread_id="thr_raw_sse")
+                coord.initialize_if_missing()
+                for idx, (tag, http_st, wire_bytes, exp_status, exp_err) in enumerate(cases, start=1):
+                    active["status"] = http_st
+                    active["body"] = wire_bytes
+                    out_d = td_p / f"turn_{idx}_{tag}"
+                    rec = run_v3_post_turn_sidecar(
+                        coordinator=coord,
+                        turn_id=f"turn_raw_{idx}",
+                        user_request_text=f"User turn {idx} text for {tag}.",
+                        base_url=base_url,
+                        out_dir=out_d,
+                        require_echoed_metadata=False,
+                    )
+                    self.assertEqual(rec["status"], exp_status, f"{tag}: {rec}")
+                    self.assertEqual(rec.get("error_code"), exp_err, f"{tag}: {rec}")
+                    raw_file = out_d / V3_SIDECAR_RAW_RESPONSE_FILENAME
+                    self.assertTrue(raw_file.is_file(), f"Missing {raw_file} for {tag}")
+                    self.assertEqual(raw_file.read_bytes(), wire_bytes, f"Raw SSE bytes mismatch for {tag}")
+                    self.assertEqual(rec.get("sidecar_raw_response_sha256"), hashlib.sha256(wire_bytes).hexdigest())
+                    self.assertEqual(captured_reqs[-1]["text"], {"format": {"type": "json_object"}})
+
+                # Direct invoke_responses_sse_http without raw_output_path preserves exact 2-key return contract
+                active["status"] = 200
+                active["body"] = _make_sse("resp_direct_compat", '{"version":3,"ops":[]}')
+                direct = invoke_responses_sse_http(base_url, captured_reqs[-1])
+                self.assertEqual(set(direct.keys()), {"http_status", "sse_events"})
+                self.assertTrue(validate_sse_completion(**direct).complete)
+
+                # P1-PHASE-A-1 (a): Mid-write OSError(EIO) on os.fsync inside _atomic_write_bytes leaves ZERO .tmp.* files!
+                import errno
+                from unittest.mock import patch as _patch
+                from goal_v3.sidecar_v3 import _atomic_write_bytes
+
+                eio_dir = td_p / "eio_atomic_check"
+                eio_dir.mkdir()
+                eio_target = eio_dir / V3_SIDECAR_RAW_RESPONSE_FILENAME
+                with _patch("os.fsync", side_effect=OSError(errno.EIO, "synthetic_eio")):
+                    with self.assertRaises(OSError):
+                        _atomic_write_bytes(eio_target, b"data: partial_secret_canary\n\n")
+                self.assertFalse(eio_target.exists())
+                self.assertEqual(list(eio_dir.iterdir()), [], "Orphan .tmp.* survived mid-write OSError!")
+
+                # P1-PHASE-A-1 (b): Stale raw SSE file in out_dir MUST be overwritten on transport_fn branch!
+                stale_dir = td_p / "turn_stale_transport_fn"
+                stale_dir.mkdir()
+                stale_file = stale_dir / V3_SIDECAR_RAW_RESPONSE_FILENAME
+                stale_file.write_bytes(b"data: STALE_OLD_CONTENT\n\n")
+                def _fresh_tf(_req: dict[str, Any]) -> dict[str, Any]:
+                    _m = dict(_req["metadata"])
+                    return {
+                        "http_status": 200,
+                        "sse_events": [
+                            {"type": "response.created", "response": {"id": "resp_tf_fresh", "status": "in_progress", "metadata": _m}},
+                            {"type": "response.output_text.delta", "response_id": "resp_tf_fresh", "delta": '{"version":3,"ops":[]}'},
+                            {
+                                "type": "response.completed",
+                                "response": {
+                                    "id": "resp_tf_fresh",
+                                    "status": "completed",
+                                    "metadata": _m,
+                                    "output": [{"type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": '{"version":3,"ops":[]}'}]}],
+                                },
+                            },
+                        ],
+                    }
+
+                rec_tf = run_v3_post_turn_sidecar(
+                    coordinator=coord,
+                    turn_id="turn_raw_stale_tf",
+                    user_request_text="Fresh turn overwriting stale raw SSE.",
+                    transport_fn=_fresh_tf,
+                    out_dir=stale_dir,
+                )
+                self.assertEqual(rec_tf["status"], "committed")
+                new_raw = stale_file.read_bytes()
+                self.assertNotIn(b"STALE_OLD_CONTENT", new_raw)
+                self.assertIn(b"resp_tf_fresh", new_raw)
+                self.assertEqual(rec_tf["sidecar_raw_response_sha256"], hashlib.sha256(new_raw).hexdigest())
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
+    def test_ext_audit_p0_1_shared_sse_response_binding_and_metadata_matrix(self) -> None:
+        """External Audit P0-1: unified response_id + 7-field echoed metadata verifier across all lifecycle events & runtime."""
+        from goal_v3.sidecar_v3 import (
+            V3_RAW_CAPTURE_SYNTHESIZED,
+            V3_SIDECAR_CHANNEL,
+            V3_UPSTREAM_METADATA_ECHO_MISMATCH,
+            V3_UPSTREAM_METADATA_ECHO_OMITTED,
+            V3_UPSTREAM_METADATA_ECHO_VERIFIED,
+            expected_v3_sidecar_metadata,
+            parse_sidecar_raw_sse_events_strict,
+            run_v3_post_turn_sidecar,
+            verify_sidecar_sse_response_binding,
+        )
+
+        cat = segment_raw_input("Build deterministic sidecar metadata verifier.")
+        snap = AliasSnapshot.from_targets([])
+        exp_meta = expected_v3_sidecar_metadata(
+            thread_id="thr_p01_core",
+            turn_id="turn_p01_1",
+            segment_catalog_sha256=cat.segment_catalog_sha256,
+            alias_snapshot_sha256=snap.alias_snapshot_sha256,
+        )
+
+        def _make_evs(
+            *,
+            rid_created: str | None = "resp_p01_1",
+            rid_prog: str | None = "resp_p01_1",
+            rid_delta: str | None = "resp_p01_1",
+            rid_done: str | None = "resp_p01_1",
+            meta_created: Any = None,
+            meta_prog: Any = None,
+            meta_done: Any = None,
+            use_default_meta: bool = True,
+        ) -> list[dict[str, Any]]:
+            mc = dict(exp_meta) if (use_default_meta and meta_created is None) else meta_created
+            mp = dict(exp_meta) if (use_default_meta and meta_prog is None) else meta_prog
+            md = dict(exp_meta) if (use_default_meta and meta_done is None) else meta_done
+            r_c: dict[str, Any] = {"status": "in_progress"}
+            if rid_created is not None:
+                r_c["id"] = rid_created
+            if mc is not None:
+                r_c["metadata"] = mc
+            r_p: dict[str, Any] = {"status": "in_progress"}
+            if rid_prog is not None:
+                r_p["id"] = rid_prog
+            if mp is not None:
+                r_p["metadata"] = mp
+            r_d: dict[str, Any] = {
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": '{"version":3,"ops":[]}'}],
+                    }
+                ],
+            }
+            if rid_done is not None:
+                r_d["id"] = rid_done
+            if md is not None:
+                r_d["metadata"] = md
+            ev_delta: dict[str, Any] = {"type": "response.output_text.delta", "delta": '{"version":3,"ops":[]}'}
+            if rid_delta is not None:
+                ev_delta["response_id"] = rid_delta
+            return [
+                {"type": "response.created", "response": r_c},
+                {"type": "response.in_progress", "response": r_p},
+                ev_delta,
+                {"type": "response.completed", "response": r_d},
+            ]
+
+        # Positive: all 3 lifecycle events echo exact 7 fields & identical response_id
+        r_ok = verify_sidecar_sse_response_binding(
+            sse_events=_make_evs(),
+            expected_metadata=exp_meta,
+            expected_response_id="resp_p01_1",
+            require_echoed_metadata=True,
+        )
+        self.assertTrue(r_ok.valid)
+        self.assertEqual(r_ok.response_id, "resp_p01_1")
+        self.assertEqual(r_ok.upstream_metadata_echo_status, V3_UPSTREAM_METADATA_ECHO_VERIFIED)
+
+        # Missing/conflicting response_id across lifecycle or delta events -> FAIL CLOSED
+        self.assertFalse(
+            verify_sidecar_sse_response_binding(
+                sse_events=_make_evs(rid_created="resp_other"), expected_metadata=exp_meta, require_echoed_metadata=True
+            ).valid
+        )
+        self.assertFalse(
+            verify_sidecar_sse_response_binding(
+                sse_events=_make_evs(rid_prog="resp_other"), expected_metadata=exp_meta, require_echoed_metadata=True
+            ).valid
+        )
+        self.assertFalse(
+            verify_sidecar_sse_response_binding(
+                sse_events=_make_evs(rid_delta="resp_other"), expected_metadata=exp_meta, require_echoed_metadata=True
+            ).valid
+        )
+        self.assertFalse(
+            verify_sidecar_sse_response_binding(
+                sse_events=_make_evs(rid_done=""), expected_metadata=exp_meta, require_echoed_metadata=True
+            ).valid
+        )
+        self.assertFalse(
+            verify_sidecar_sse_response_binding(
+                sse_events=_make_evs(), expected_metadata=exp_meta, expected_response_id="resp_wrong", require_echoed_metadata=True
+            ).valid
+        )
+
+        # All 7 metadata fields: terminal-only mismatch AND all-3-lifecycle mismatch -> FAIL CLOSED
+        for field_k in (
+            "thread_id",
+            "turn_id",
+            "segment_catalog_sha256",
+            "alias_snapshot_sha256",
+            "protocol_version",
+            "contract_sha256",
+            "uaea_sidecar_channel",
+        ):
+            bad_m = dict(exp_meta)
+            bad_m[field_k] = "tampered_" + field_k
+            r_term = verify_sidecar_sse_response_binding(
+                sse_events=_make_evs(meta_done=bad_m), expected_metadata=exp_meta, require_echoed_metadata=False
+            )
+            self.assertFalse(r_term.valid, f"terminal-only {field_k}")
+            self.assertEqual(r_term.error_code, "SIDECAR_RESPONSE_METADATA_MISMATCH")
+            self.assertEqual(r_term.upstream_metadata_echo_status, V3_UPSTREAM_METADATA_ECHO_MISMATCH)
+
+            r_all3 = verify_sidecar_sse_response_binding(
+                sse_events=_make_evs(meta_created=bad_m, meta_prog=bad_m, meta_done=bad_m),
+                expected_metadata=exp_meta,
+                require_echoed_metadata=False,
+            )
+            self.assertFalse(r_all3.valid, f"all-3 {field_k}")
+            self.assertEqual(r_all3.error_code, "SIDECAR_RESPONSE_METADATA_MISMATCH")
+
+            # Missing field
+            miss_m = {k: v for k, v in exp_meta.items() if k != field_k}
+            r_miss = verify_sidecar_sse_response_binding(
+                sse_events=_make_evs(meta_created=miss_m, meta_prog=miss_m, meta_done=miss_m),
+                expected_metadata=exp_meta,
+                require_echoed_metadata=False,
+            )
+            self.assertFalse(r_miss.valid, f"missing {field_k}")
+            self.assertEqual(r_miss.error_code, "SIDECAR_RESPONSE_METADATA_MISSING_FIELD")
+
+        # Mixed presence/omission across lifecycle events -> SIDECAR_RESPONSE_METADATA_CONFLICT
+        r_mixed = verify_sidecar_sse_response_binding(
+            sse_events=_make_evs(meta_created=dict(exp_meta), meta_prog={}, meta_done=dict(exp_meta), use_default_meta=False),
+            expected_metadata=exp_meta,
+            require_echoed_metadata=False,
+        )
+        self.assertFalse(r_mixed.valid)
+        self.assertEqual(r_mixed.error_code, "SIDECAR_RESPONSE_METADATA_CONFLICT")
+
+        # Omitted across ALL lifecycle events: allowed only when require_echoed_metadata=False (explicitly recorded!)
+        evs_omitted = _make_evs(meta_created=None, meta_prog=None, meta_done=None, use_default_meta=False)
+        r_om_strict = verify_sidecar_sse_response_binding(
+            sse_events=evs_omitted, expected_metadata=exp_meta, require_echoed_metadata=True
+        )
+        self.assertFalse(r_om_strict.valid)
+        self.assertEqual(r_om_strict.error_code, "SIDECAR_RESPONSE_METADATA_OMITTED")
+        self.assertEqual(r_om_strict.upstream_metadata_echo_status, V3_UPSTREAM_METADATA_ECHO_OMITTED)
+
+        r_om_relaxed = verify_sidecar_sse_response_binding(
+            sse_events=evs_omitted, expected_metadata=exp_meta, require_echoed_metadata=False
+        )
+        self.assertTrue(r_om_relaxed.valid)
+        self.assertEqual(r_om_relaxed.upstream_metadata_echo_status, V3_UPSTREAM_METADATA_ECHO_OMITTED)
+
+        # Duplicate JSON key inside raw SSE response.metadata -> rejected by parse_sidecar_raw_sse_events_strict
+        dup_sse_line = (
+            'data: {"type":"response.completed","response":{"id":"resp_p01_1","status":"completed",'
+            '"metadata":{"thread_id":"thr_evil","thread_id":"thr_p01_core"},"output":[]}}\n\n'
+        ).encode("utf-8")
+        parsed_dup = parse_sidecar_raw_sse_events_strict(dup_sse_line)
+        self.assertEqual(parsed_dup[0]["type"], "error")
+        self.assertFalse(
+            verify_sidecar_sse_response_binding(
+                sse_events=parsed_dup, expected_metadata=exp_meta, require_echoed_metadata=False
+            ).valid
+        )
+
+        # Runtime check: metadata mismatch on terminal event -> REJECTED_NO_OP (never committed!)
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            coord = ProfileCommitCoordinator(td_p / "prof", thread_id="thr_p01_core")
+            coord.initialize_if_missing()
+            bad_term_meta = dict(exp_meta, turn_id="turn_SWAPPED")
+            rec_rej = run_v3_post_turn_sidecar(
+                coordinator=coord,
+                turn_id="turn_p01_1",
+                user_request_text="Build deterministic sidecar metadata verifier.",
+                transport_fn=lambda _req: {"http_status": 200, "sse_events": _make_evs(meta_done=bad_term_meta)},
+                out_dir=td_p / "out_rej",
+            )
+            self.assertEqual(rec_rej["status"], "rejected")
+            self.assertEqual(rec_rej["error_code"], "SIDECAR_RESPONSE_METADATA_MISMATCH")
+            self.assertEqual(rec_rej["upstream_metadata_echo_status"], V3_UPSTREAM_METADATA_ECHO_MISMATCH)
+            self.assertEqual(rec_rej["raw_response_capture_mode"], V3_RAW_CAPTURE_SYNTHESIZED)
+            self.assertEqual(rec_rej["response_id"], "resp_p01_1")
+            tip_rej = coord.read_committed_tip()
+            dkey_rej = f"thr_p01_core|turn_p01_1|{V3_SIDECAR_CHANNEL}"
+            self.assertEqual(tip_rej["dispatch_registry"][dkey_rej]["status"], "REJECTED_NO_OP")
+
+            # Runtime require_echoed_metadata=True rejects omitted metadata cleanly
+            rec_om = run_v3_post_turn_sidecar(
+                coordinator=coord,
+                turn_id="turn_p01_2",
+                user_request_text="Build deterministic sidecar metadata verifier.",
+                transport_fn=lambda _req: {"http_status": 200, "sse_events": evs_omitted},
+                out_dir=td_p / "out_om",
+                require_echoed_metadata=True,
+            )
+            self.assertEqual(rec_om["status"], "rejected")
+            self.assertEqual(rec_om["error_code"], "SIDECAR_RESPONSE_METADATA_OMITTED")
+            self.assertEqual(rec_om["upstream_metadata_echo_status"], V3_UPSTREAM_METADATA_ECHO_OMITTED)
+
+    def test_ext_audit_p1_2_harmony_transport_preserves_exact_verbatim_http_raw_bytes(self) -> None:
+        """External Audit P1-2: Harmony transport via rtx5090d_repl preserves bit-for-bit HTTP wire bytes (synthetic 729 B + real R5 B_OFF 11,489 B) while separating normalized events and capture modes."""
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+        _scripts_dir = str(Path(__file__).resolve().parents[2])
+        if _scripts_dir not in sys.path:
+            sys.path.insert(0, _scripts_dir)
+        from rtx5090d_repl import MODEL as HARMONY_MODEL, harmony_v3_transport
+        from goal_v3.sidecar_v3 import (
+            V3_RAW_CAPTURE_SYNTHESIZED,
+            V3_RAW_CAPTURE_VERBATIM_HTTP,
+            V3_SIDECAR_RAW_RESPONSE_FILENAME,
+            V3_UPSTREAM_METADATA_ECHO_VERIFIED,
+            invoke_responses_sse_http,
+            run_v3_post_turn_sidecar,
+        )
+
+        # 1. Synthetic Harmony SSE wire payload padded to EXACT 729 B with real SSE comment + event: + [DONE]
+        #    AND Harmony reasoning item status=None (proving normalized events stay separated from verbatim raw bytes!).
+        def _build_harmony_729b_wire(req_meta: dict[str, str]) -> bytes:
+            resp_base = {"id": "resp_harm_729", "model": HARMONY_MODEL, "status": "in_progress", "metadata": req_meta}
+            part = {"type": "reasoning_text", "text": "ok"}
+            reason = {"type": "reasoning", "id": "msg_a", "content": [part], "status": "completed"}
+            ref = {"output_index": 0, "item_id": "msg_a", "content_index": 0}
+            ans = {
+                "type": "message",
+                "id": "msg_c",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": '{"version":3,"ops":[]}'}],
+            }
+            raw_evs = [
+                {"type": "response.created", "response": resp_base},
+                {"type": "response.in_progress", "response": resp_base},
+                {"type": "response.output_item.added", "output_index": 0, "item": dict(reason, status="in_progress", content=[])},
+                {"type": "response.reasoning_part.added", **ref, "part": dict(part, text="")},
+                {"type": "response.reasoning_text.delta", **ref, "delta": "ok"},
+                {"type": "response.reasoning_text.done", **ref, "text": "ok"},
+                {"type": "response.reasoning_part.done", **ref, "part": part},
+                {"type": "response.output_item.done", "output_index": 0, "item": reason},
+                {"type": "response.output_item.added", "output_index": 1, "item": dict(ans, id="msg_b", status="in_progress")},
+                {"type": "response.output_text.delta", "output_index": 1, "item_id": "msg_b", "delta": '{"version":3,"ops":[]}'},
+                {"type": "response.output_item.done", "output_index": 1, "item": dict(ans, id="msg_b")},
+                {
+                    "type": "response.completed",
+                    "response": {
+                        **resp_base,
+                        "status": "completed",
+                        "output": [dict(reason, id="rs_z", status=None), ans],
+                    },
+                },
+            ]
+            evs = [dict(e, sequence_number=i) for i, e in enumerate(raw_evs)]
+            # Distinct non-canonical SSE framing (comments, event: headers, compact separators, [DONE]) that event-synthesis would NEVER reproduce!
+            parts = [b": harmony-wire-comment\n"]
+            for ev in evs:
+                parts.append(f"event: {ev['type']}\n".encode("utf-8"))
+                parts.append(b"data: " + json.dumps(ev, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n\n")
+            parts.append(b"data: [DONE]\n\n")
+            return b"".join(parts)
+
+        # Also construct an exact 729 B non-Harmony verbatim SSE payload for direct vs Harmony byte-exact parity!
+        def _make_exact_729b_sse(meta: dict[str, str]) -> bytes:
+            ev1 = {"type": "response.created", "response": {"id": "resp_729", "status": "in_progress", "metadata": meta}}
+            ev2 = {
+                "type": "response.completed",
+                "response": {
+                    "id": "resp_729",
+                    "status": "completed",
+                    "metadata": meta,
+                    "output": [
+                        {
+                            "type": "message",
+                            "role": "assistant",
+                            "status": "completed",
+                            "content": [{"type": "output_text", "text": '{"version":3,"ops":[]}'}],
+                        }
+                    ],
+                },
+            }
+            # Use compact valid SSE payload; pad SSE comment to reach exact 729 B if shorter, else keep exact wire bytes.
+            body = (
+                b"event: response.created\ndata: "
+                + json.dumps(ev1, separators=(",", ":")).encode("utf-8")
+                + b"\n\nevent: response.completed\ndata: "
+                + json.dumps(ev2, separators=(",", ":")).encode("utf-8")
+                + b"\n\ndata: [DONE]\n\n"
+            )
+            if len(body) < 729:
+                pad_len = 729 - len(body) - 2  # ": " + pad + "\n" -> wait: ":" + pad + "\n" = pad+2
+                body = (b":" + (b"x" * pad_len) + b"\n") + body
+            return body
+
+        # Mode switch for loopback HTTP server
+        state: dict[str, Any] = {"mode": "synth_729", "served_bytes": [], "fixed_bytes": b""}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                ln = int(self.headers.get("Content-Length", "0"))
+                req_j = json.loads(self.rfile.read(ln).decode("utf-8"))
+                meta = req_j.get("metadata") or {}
+                if state["mode"] == "harmony_wire":
+                    wire_b = _build_harmony_729b_wire(meta)
+                elif state["mode"] == "fixed":
+                    wire_b = state["fixed_bytes"]
+                else:
+                    # Pure 729 B synthetic SSE (without metadata bloat, testing exact 729 B wire preservation)
+                    ev_c = {"type": "response.created", "response": {"id": "resp_729", "status": "in_progress"}}
+                    ev_d = {
+                        "type": "response.completed",
+                        "response": {
+                            "id": "resp_729",
+                            "status": "completed",
+                            "output": [
+                                {
+                                    "type": "message",
+                                    "role": "assistant",
+                                    "status": "completed",
+                                    "content": [{"type": "output_text", "text": '{"version":3,"ops":[]}'}],
+                                }
+                            ],
+                        },
+                    }
+                    core_b = (
+                        b"event: response.created\ndata: "
+                        + json.dumps(ev_c, separators=(",", ":")).encode("utf-8")
+                        + b"\n\nevent: response.completed\ndata: "
+                        + json.dumps(ev_d, separators=(",", ":")).encode("utf-8")
+                        + b"\n\ndata: [DONE]\n\n"
+                    )
+                    assert len(core_b) < 729
+                    pad_n = 729 - len(core_b) - 2
+                    wire_b = b":" + (b"p" * pad_n) + b"\n" + core_b
+                    assert len(wire_b) == 729
+                state["served_bytes"].append(wire_b)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(wire_b)))
+                self.end_headers()
+                self.wfile.write(wire_b)
+
+        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
+        t_srv.start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_port}"
+            with tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                coord = ProfileCommitCoordinator(td_p / "prof", thread_id="thr_p12")
+                coord.initialize_if_missing()
+
+                # (a) Exact 729 B synthetic SSE: Direct HTTP vs Harmony transport MUST match wire bit-for-bit!
+                state["mode"] = "synth_729"
+                dir_direct = td_p / "direct_729"
+                dir_direct.mkdir()
+                rec_dir = run_v3_post_turn_sidecar(
+                    coordinator=coord,
+                    turn_id="t_direct_729",
+                    user_request_text="Check direct 729B raw SSE capture.",
+                    base_url=url,
+                    model=HARMONY_MODEL,
+                    out_dir=dir_direct,
+                    require_echoed_metadata=False,
+                )
+                wire_direct = state["served_bytes"][-1]
+                self.assertEqual(len(wire_direct), 729)
+                saved_direct = (dir_direct / V3_SIDECAR_RAW_RESPONSE_FILENAME).read_bytes()
+                self.assertEqual(saved_direct, wire_direct)
+                self.assertEqual(len(saved_direct), 729)
+                self.assertEqual(rec_dir["status"], "committed")
+                self.assertEqual(rec_dir["raw_response_capture_mode"], V3_RAW_CAPTURE_VERBATIM_HTTP)
+                self.assertEqual(rec_dir["sidecar_raw_response_sha256"], hashlib.sha256(wire_direct).hexdigest())
+
+                dir_harm_729 = td_p / "harm_729"
+                dir_harm_729.mkdir()
+                rec_h729 = run_v3_post_turn_sidecar(
+                    coordinator=coord,
+                    turn_id="t_harm_729",
+                    user_request_text="Check harmony 729B raw SSE capture.",
+                    model=HARMONY_MODEL,
+                    out_dir=dir_harm_729,
+                    require_echoed_metadata=False,
+                    transport_fn=lambda req: harmony_v3_transport(url, req, dir_harm_729),
+                )
+                wire_h729 = state["served_bytes"][-1]
+                self.assertEqual(len(wire_h729), 729)
+                saved_h729 = (dir_harm_729 / V3_SIDECAR_RAW_RESPONSE_FILENAME).read_bytes()
+                self.assertEqual(saved_h729, wire_h729)
+                self.assertEqual(len(saved_h729), 729)
+                self.assertEqual(rec_h729["status"], "committed")
+                self.assertEqual(rec_h729["raw_response_capture_mode"], V3_RAW_CAPTURE_VERBATIM_HTTP)
+                self.assertEqual(rec_h729["sidecar_raw_response_sha256"], hashlib.sha256(wire_h729).hexdigest())
+
+                # (b) Real Harmony reasoning status=None wire stream: normalized events commit cleanly while disk file stores EXACT wire bytes (with status=None intact, NOT normalized events!)
+                state["mode"] = "harmony_wire"
+                dir_harm_norm = td_p / "harm_norm"
+                dir_harm_norm.mkdir()
+                rec_hnorm = run_v3_post_turn_sidecar(
+                    coordinator=coord,
+                    turn_id="t_harm_norm",
+                    user_request_text="Verify Harmony normalized events remain separated from verbatim wire bytes.",
+                    model=HARMONY_MODEL,
+                    out_dir=dir_harm_norm,
+                    transport_fn=lambda req: harmony_v3_transport(url, req, dir_harm_norm),
+                )
+                wire_hnorm = state["served_bytes"][-1]
+                saved_hnorm = (dir_harm_norm / V3_SIDECAR_RAW_RESPONSE_FILENAME).read_bytes()
+                self.assertEqual(rec_hnorm["status"], "committed")
+                self.assertEqual(rec_hnorm["upstream_metadata_echo_status"], V3_UPSTREAM_METADATA_ECHO_VERIFIED)
+                self.assertEqual(rec_hnorm["raw_response_capture_mode"], V3_RAW_CAPTURE_VERBATIM_HTTP)
+                self.assertEqual(saved_hnorm, wire_hnorm)
+                self.assertIn(b'"status":null', saved_hnorm)  # Proves verbatim raw HTTP bytes, NOT Harmony-normalized events!
+                self.assertEqual(rec_hnorm["sidecar_raw_response_sha256"], hashlib.sha256(wire_hnorm).hexdigest())
+
+                # (c) Legacy mock transport_fn returning plain event list MUST record synthesized_from_events (never verbatim_http_bytes)
+                dir_mock = td_p / "mock_synth"
+                dir_mock.mkdir()
+                rec_mock = run_v3_post_turn_sidecar(
+                    coordinator=coord,
+                    turn_id="t_mock_synth",
+                    user_request_text="Legacy mock transport_fn check.",
+                    out_dir=dir_mock,
+                    transport_fn=lambda _req: {
+                        "http_status": 200,
+                        "sse_events": [
+                            {"type": "response.created", "response": {"id": "resp_mock_s", "status": "in_progress", "metadata": dict(_req["metadata"])}},
+                            {
+                                "type": "response.completed",
+                                "response": {
+                                    "id": "resp_mock_s",
+                                    "status": "completed",
+                                    "metadata": dict(_req["metadata"]),
+                                    "output": [{"type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": '{"version":3,"ops":[]}'}]}],
+                                },
+                            },
+                        ],
+                    },
+                )
+                self.assertEqual(rec_mock["status"], "committed")
+                self.assertEqual(rec_mock["raw_response_capture_mode"], V3_RAW_CAPTURE_SYNTHESIZED)
+
+                # (d) Direct invoke_responses_sse_http return dict still strictly 2 keys (backward compatibility with **result unpacking)
+                state["mode"] = "synth_729"
+                direct_ret = invoke_responses_sse_http(url, {"model": HARMONY_MODEL, "stream": True, "input": []})
+                self.assertEqual(set(direct_ret.keys()), {"http_status", "sse_events"})
+
+                # (e) Real R5 B_OFF raw SSE (11,489 B) served through Harmony transport -> exact 11,489 B & exact SHA-256!
+                r5_boff_dir = Path("/home/wqkan_wsl/uaea-n1x/research-records/v3-live-compliance-smoke-20261216-r5/rehearsal-profiles/smoke_b_off/runs/turn-20261216T093759-cfd0f554")
+                r5_boff_sse = r5_boff_dir / V3_SIDECAR_RAW_RESPONSE_FILENAME
+                if r5_boff_sse.is_file():
+                    r5_raw_bytes = r5_boff_sse.read_bytes()
+                    self.assertEqual(len(r5_raw_bytes), 11489)
+                    state["mode"] = "fixed"
+                    state["fixed_bytes"] = r5_raw_bytes
+                    dir_r5_harm = td_p / "harm_r5_boff"
+                    dir_r5_harm.mkdir()
+                    rec_r5h = run_v3_post_turn_sidecar(
+                        coordinator=coord,
+                        turn_id="t_r5_boff_wire_check",
+                        user_request_text="Check 11489B real R5 B_OFF wire bytes through Harmony.",
+                        model=HARMONY_MODEL,
+                        out_dir=dir_r5_harm,
+                        transport_fn=lambda req: harmony_v3_transport(url, req, dir_r5_harm),
+                    )
+                    saved_r5h = (dir_r5_harm / V3_SIDECAR_RAW_RESPONSE_FILENAME).read_bytes()
+                    self.assertEqual(len(saved_r5h), 11489)
+                    self.assertEqual(saved_r5h, r5_raw_bytes)
+                    self.assertEqual(rec_r5h["sidecar_raw_response_sha256"], hashlib.sha256(r5_raw_bytes).hexdigest())
+                    self.assertEqual(rec_r5h["raw_response_capture_mode"], V3_RAW_CAPTURE_VERBATIM_HTTP)
+                    # Note: metadata belongs to R5 smoke_b_off thread/turn, so P0-1 rightly rejects commit while preserving exact 11,489 B!
+                    self.assertEqual(rec_r5h["status"], "rejected")
+                    self.assertEqual(rec_r5h["error_code"], "SIDECAR_RESPONSE_METADATA_MISMATCH")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
+    def test_ext_audit_p01_p12_6_auditor_hardening_findings_closed(self) -> None:
+        """Close #1174 findings 1-5: script-entrypoint imports, empty/divergent raw_sse_bytes rejection, nested/null/post-terminal verify_sidecar_sse_response_binding, and strict [DONE]/empty-data/garbage SSE framing."""
+        from goal_v3.sidecar_v3 import (
+            expected_v3_sidecar_metadata,
+            parse_sidecar_raw_sse_events_strict,
+            run_v3_post_turn_sidecar,
+            verify_sidecar_sse_response_binding,
+        )
+
+        cat = segment_raw_input("Verify strict SSE framing and nested response_id checks.")
+        snap = AliasSnapshot.from_targets([])
+        exp_meta = expected_v3_sidecar_metadata(
+            thread_id="thr_6fix",
+            turn_id="t_6fix_1",
+            segment_catalog_sha256=cat.segment_catalog_sha256,
+            alias_snapshot_sha256=snap.alias_snapshot_sha256,
+        )
+        base_created = {"type": "response.created", "response": {"id": "resp_6fix", "status": "in_progress", "metadata": dict(exp_meta)}}
+        base_completed = {
+            "type": "response.completed",
+            "response": {
+                "id": "resp_6fix",
+                "status": "completed",
+                "metadata": dict(exp_meta),
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": '{"version":3,"ops":[]}'}],
+                    }
+                ],
+            },
+        }
+
+        # Finding 4a: nested conflicting response_id inside output[0] -> FAIL CLOSED
+        ev_nested = json.loads(json.dumps(base_completed))
+        ev_nested["response"]["output"][0]["response_id"] = "resp_FOREIGN_NESTED"
+        r_4a = verify_sidecar_sse_response_binding(
+            sse_events=[base_created, ev_nested], expected_metadata=exp_meta, require_echoed_metadata=True
+        )
+        self.assertFalse(r_4a.valid)
+        self.assertEqual(r_4a.error_code, "SIDECAR_SSE_CONFLICTING_RESPONSE_ID")
+
+        # Finding 4b: post-terminal response.failed / response.incomplete / trailing event -> FAIL CLOSED
+        ev_failed = {"type": "response.failed", "response": {"id": "resp_6fix", "status": "failed", "metadata": dict(exp_meta)}}
+        ev_incomp = {"type": "response.incomplete", "response": {"id": "resp_6fix", "status": "incomplete", "metadata": dict(exp_meta)}}
+        for bad_seq, exp_ec in (
+            ([base_created, base_completed, ev_failed], "SIDECAR_SSE_POST_TERMINAL_EVENT"),
+            ([base_created, base_completed, base_created], "SIDECAR_SSE_POST_TERMINAL_EVENT"),
+            ([base_created, ev_failed, base_completed], "SIDECAR_SSE_TERMINAL_NOT_COMPLETED"),
+            ([base_created, ev_incomp, base_completed], "SIDECAR_SSE_TERMINAL_NOT_COMPLETED"),
+        ):
+            r_4b = verify_sidecar_sse_response_binding(
+                sse_events=bad_seq, expected_metadata=exp_meta, require_echoed_metadata=True
+            )
+            self.assertFalse(r_4b.valid)
+            self.assertEqual(r_4b.error_code, exp_ec)
+
+        # Finding 4c: explicit response_id: None on event or nested dict -> FAIL CLOSED
+        ev_null_top = {"type": "response.output_text.delta", "response_id": None, "delta": ""}
+        ev_null_nested = json.loads(json.dumps(base_completed))
+        ev_null_nested["response"]["output"][0]["response_id"] = None
+        for seq_n in ([base_created, ev_null_top, base_completed], [base_created, ev_null_nested]):
+            r_4c = verify_sidecar_sse_response_binding(
+                sse_events=seq_n, expected_metadata=exp_meta, require_echoed_metadata=True
+            )
+            self.assertFalse(r_4c.valid)
+            self.assertEqual(r_4c.error_code, "SIDECAR_SSE_INVALID_RESPONSE_ID")
+
+        # Finding 5: post-[DONE] frame, empty data: frame, and non-SSE garbage line -> emit error & FAIL CLOSED
+        c_line = b"data: " + json.dumps(base_created).encode("utf-8") + b"\n\n"
+        d_line = b"data: " + json.dumps(base_completed).encode("utf-8") + b"\n\n"
+        for bad_wire, lbl in (
+            (c_line + b"data: [DONE]\n\n" + d_line, "event_after_done"),
+            (c_line + d_line + b"data: [DONE]\n\nevent: ping\n\n", "header_after_done"),
+            (c_line + b"data:\n\n" + d_line, "empty_data_line"),
+            (c_line + b"NOT_AN_SSE_LINE\n" + d_line, "garbage_line"),
+        ):
+            evs_p = parse_sidecar_raw_sse_events_strict(bad_wire)
+            self.assertTrue(any(isinstance(e, dict) and e.get("type") == "error" for e in evs_p), lbl)
+            self.assertFalse(
+                verify_sidecar_sse_response_binding(
+                    sse_events=evs_p, expected_metadata=exp_meta, require_echoed_metadata=True
+                ).valid,
+                lbl,
+            )
+
+        # Finding 3: empty raw_sse_bytes=b"" OR proposal-divergent raw_sse_bytes -> runtime REJECTED_NO_OP (never committed!)
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            coord = ProfileCommitCoordinator(td_p / "prof", thread_id="thr_6fix")
+            coord.initialize_if_missing()
+
+            # 3a: empty b"" raw_sse_bytes
+            rec_empty = run_v3_post_turn_sidecar(
+                coordinator=coord,
+                turn_id="t_6fix_1",
+                user_request_text="Verify strict SSE framing and nested response_id checks.",
+                require_echoed_metadata=True,
+                out_dir=td_p / "out_empty",
+                transport_fn=lambda req: {
+                    "http_status": 200,
+                    "raw_sse_bytes": b"",
+                    "sse_events": [
+                        {"type": "response.created", "response": {"id": "resp_e1", "status": "in_progress", "metadata": dict(req["metadata"])}},
+                        {
+                            "type": "response.completed",
+                            "response": {
+                                "id": "resp_e1",
+                                "status": "completed",
+                                "metadata": dict(req["metadata"]),
+                                "output": [{"type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": '{"version":3,"ops":[]}'}]}],
+                            },
+                        },
+                    ],
+                },
+            )
+            self.assertEqual(rec_empty["status"], "rejected")
+            self.assertEqual(rec_empty["error_code"], "SIDECAR_RAW_RESPONSE_EMPTY")
+
+            # 3b: proposal-divergent raw_sse_bytes (raw wire carries head_propose while sse_events carries noop!)
+            def _div_tf(req: dict[str, Any]) -> dict[str, Any]:
+                m = dict(req["metadata"])
+                wire_evs_d = [
+                    {"type": "response.created", "response": {"id": "resp_d1", "status": "in_progress", "metadata": m}},
+                    {
+                        "type": "response.completed",
+                        "response": {
+                            "id": "resp_d1",
+                            "status": "completed",
+                            "metadata": m,
+                            "output": [{"type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": '{"version":3,"ops":[{"op":"head_propose","horizon":"turn","source_seg_id":"U1"}]}'}]}],
+                        },
+                    },
+                ]
+                norm_evs_d = [
+                    {"type": "response.created", "response": {"id": "resp_d1", "status": "in_progress", "metadata": m}},
+                    {
+                        "type": "response.completed",
+                        "response": {
+                            "id": "resp_d1",
+                            "status": "completed",
+                            "metadata": m,
+                            "output": [{"type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": '{"version":3,"ops":[]}'}]}],
+                        },
+                    },
+                ]
+                return {
+                    "http_status": 200,
+                    "raw_sse_bytes": "".join(f"data: {json.dumps(e)}\n\n" for e in wire_evs_d).encode("utf-8"),
+                    "sse_events": norm_evs_d,
+                }
+
+            rec_div = run_v3_post_turn_sidecar(
+                coordinator=coord,
+                turn_id="t_6fix_2",
+                user_request_text="Verify strict SSE framing and nested response_id checks.",
+                require_echoed_metadata=True,
+                out_dir=td_p / "out_div",
+                transport_fn=_div_tf,
+            )
+            self.assertEqual(rec_div["status"], "rejected")
+            self.assertEqual(rec_div["error_code"], "SIDECAR_RAW_RESPONSE_PROPOSAL_DIVERGENCE")
+
+
+    def test_ext_audit_p0_1_default_require_echoed_metadata_true_paired_reopen(self) -> None:
+        """External Audit P0-1 default-entry closure: run_v3_post_turn_sidecar() defaults to require_echoed_metadata=True (B3 echoed commits; A3 & B_OFF T1 omitted reject before commit with 0 new candidates on journal reopen; explicit False opt-in records omitted_by_upstream)."""
+        import inspect
+        from goal_v3.auth_commit import ProfileCommitCoordinator
+        from goal_v3.projection_v3 import authoritative_committed_view
+        from goal_v3.sidecar_v3 import (
+            V3_SIDECAR_CHANNEL,
+            V3_UPSTREAM_METADATA_ECHO_OMITTED,
+            V3_UPSTREAM_METADATA_ECHO_VERIFIED,
+            run_v3_post_turn_sidecar,
+        )
+
+        # Verify default parameter is strictly True
+        sig = inspect.signature(run_v3_post_turn_sidecar)
+        self.assertIs(sig.parameters["require_echoed_metadata"].default, True)
+
+        def _make_sse_transport(*, response_id: str, assistant_json: str, echo_metadata: bool):
+            def _tf(req: dict[str, Any]) -> dict[str, Any]:
+                resp_c: dict[str, Any] = {"id": response_id, "status": "in_progress"}
+                resp_d: dict[str, Any] = {
+                    "id": response_id,
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "message",
+                            "role": "assistant",
+                            "status": "completed",
+                            "content": [{"type": "output_text", "text": assistant_json}],
+                        }
+                    ],
+                }
+                if echo_metadata:
+                    meta = dict(req["metadata"])
+                    self.assertEqual(len(meta), 7)
+                    resp_c["metadata"] = dict(meta)
+                    resp_d["metadata"] = dict(meta)
+                evs = [
+                    {"type": "response.created", "response": resp_c},
+                    {"type": "response.in_progress", "response": dict(resp_c)},
+                    {"type": "response.output_text.delta", "response_id": response_id, "delta": assistant_json},
+                    {"type": "response.completed", "response": resp_d},
+                ]
+                raw = "".join(f"data: {json.dumps(e, separators=(',', ':'))}\n\n" for e in evs) + "data: [DONE]\n\n"
+                return {"http_status": 200, "raw_sse_bytes": raw.encode("utf-8"), "sse_events": evs}
+            return _tf
+
+        noop_json = json.dumps({"version": 3, "ops": []}, separators=(",", ":"))
+        propose_json = json.dumps(
+            {"version": 3, "ops": [{"op": "head_propose", "source_seg_id": "U1", "horizon": "open"}]},
+            separators=(",", ":"),
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            prof_dir = td_p / "v3-profile"
+            coord = ProfileCommitCoordinator(prof_dir, thread_id="thr_default_echo", working_memory_mode="open_hypotheses")
+            coord.initialize_if_missing()
+
+            def _reopen_counts() -> tuple[int, int, dict[str, Any]]:
+                reopened = ProfileCommitCoordinator(prof_dir, thread_id="thr_default_echo", working_memory_mode="open_hypotheses")
+                tip = reopened.read_committed_tip()
+                view = authoritative_committed_view(prof_dir, "thr_default_echo")
+                self.assertEqual(len(tip.get("objects", {})), len(view.raw_tip.get("objects", {})))
+                self.assertEqual(len(view.working_memory_candidates), len(tip.get("objects", {})))
+                return len(tip.get("objects", {})), len(tip.get("pending_change_requests", {})), tip
+
+            # 1. Normal B3 with full 7-field echoed metadata (NO require_echoed_metadata kwarg) -> committed, 0 new candidates after reopen
+            rec_b3 = run_v3_post_turn_sidecar(
+                coordinator=coord,
+                turn_id="turn_b3_echoed",
+                user_request_text="Summarize the current architecture without introducing new goals.",
+                out_dir=td_p / "out_b3",
+                transport_fn=_make_sse_transport(response_id="resp_b3_echoed", assistant_json=noop_json, echo_metadata=True),
+            )
+            self.assertEqual(rec_b3["status"], "committed")
+            self.assertEqual(rec_b3["response_id"], "resp_b3_echoed")
+            self.assertEqual(rec_b3["upstream_metadata_echo_status"], V3_UPSTREAM_METADATA_ECHO_VERIFIED)
+            self.assertEqual(rec_b3["created_object_ids"], [])
+            obj_n, req_n, tip1 = _reopen_counts()
+            self.assertEqual((obj_n, req_n), (0, 0))
+            self.assertEqual(tip1["dispatch_registry"][rec_b3["dispatch_key"]]["status"], "COMMITTED")
+
+            # 2. A3 with completely omitted response.metadata (NO require_echoed_metadata kwarg) -> rejected before commit, 0 new candidates after reopen
+            rec_a3 = run_v3_post_turn_sidecar(
+                coordinator=coord,
+                turn_id="turn_a3_omitted",
+                user_request_text="Replayed A3 turn with stripped upstream metadata.",
+                out_dir=td_p / "out_a3",
+                transport_fn=_make_sse_transport(response_id="resp_a3_omitted", assistant_json=noop_json, echo_metadata=False),
+            )
+            self.assertEqual(rec_a3["status"], "rejected")
+            self.assertEqual(rec_a3["error_code"], "SIDECAR_RESPONSE_METADATA_OMITTED")
+            self.assertEqual(rec_a3["response_id"], "resp_a3_omitted")
+            self.assertEqual(rec_a3["upstream_metadata_echo_status"], V3_UPSTREAM_METADATA_ECHO_OMITTED)
+            self.assertEqual(rec_a3["created_object_ids"], [])
+            obj_n, req_n, tip2 = _reopen_counts()
+            self.assertEqual((obj_n, req_n), (0, 0))
+            a3_reg = tip2["dispatch_registry"][f"thr_default_echo|turn_a3_omitted|{V3_SIDECAR_CHANNEL}"]
+            self.assertEqual(a3_reg["status"], "REJECTED_NO_OP")
+            self.assertEqual(a3_reg["receipt"]["error_code"], "SIDECAR_RESPONSE_METADATA_OMITTED")
+
+            # 3. B_OFF T1 with completely omitted response.metadata carrying a head_propose candidate (NO require_echoed_metadata kwarg) -> rejected before commit, 0 new candidates after reopen!
+            rec_boff = run_v3_post_turn_sidecar(
+                coordinator=coord,
+                turn_id="turn_boff_t1_omitted",
+                user_request_text="Preserve original oral histories as an enduring project goal.",
+                out_dir=td_p / "out_boff_t1",
+                transport_fn=_make_sse_transport(response_id="resp_boff_t1_omitted", assistant_json=propose_json, echo_metadata=False),
+            )
+            self.assertEqual(rec_boff["status"], "rejected")
+            self.assertEqual(rec_boff["error_code"], "SIDECAR_RESPONSE_METADATA_OMITTED")
+            self.assertEqual(rec_boff["response_id"], "resp_boff_t1_omitted")
+            self.assertEqual(rec_boff["upstream_metadata_echo_status"], V3_UPSTREAM_METADATA_ECHO_OMITTED)
+            self.assertEqual(rec_boff["created_object_ids"], [])
+            obj_n, req_n, tip3 = _reopen_counts()
+            self.assertEqual((obj_n, req_n), (0, 0))
+            boff_reg = tip3["dispatch_registry"][f"thr_default_echo|turn_boff_t1_omitted|{V3_SIDECAR_CHANNEL}"]
+            self.assertEqual(boff_reg["status"], "REJECTED_NO_OP")
+            self.assertEqual(boff_reg["receipt"]["error_code"], "SIDECAR_RESPONSE_METADATA_OMITTED")
+
+            # 4. Explicit require_echoed_metadata=False opt-in control still commits and records upstream_metadata_echo_status="omitted_by_upstream"
+            rec_opt = run_v3_post_turn_sidecar(
+                coordinator=coord,
+                turn_id="turn_optin_non_echoing",
+                user_request_text="Preserve original oral histories under explicit non-echoing opt-in.",
+                out_dir=td_p / "out_optin",
+                require_echoed_metadata=False,
+                transport_fn=_make_sse_transport(response_id="resp_optin_omitted", assistant_json=propose_json, echo_metadata=False),
+            )
+            self.assertEqual(rec_opt["status"], "committed")
+            self.assertEqual(rec_opt["response_id"], "resp_optin_omitted")
+            self.assertEqual(rec_opt["upstream_metadata_echo_status"], V3_UPSTREAM_METADATA_ECHO_OMITTED)
+            self.assertEqual(len(rec_opt["created_object_ids"]), 1)
+            obj_n, req_n, tip4 = _reopen_counts()
+            self.assertEqual((obj_n, req_n), (1, 0))
+            self.assertEqual(tip4["dispatch_registry"][rec_opt["dispatch_key"]]["status"], "COMMITTED")
 
 
 if __name__ == "__main__":

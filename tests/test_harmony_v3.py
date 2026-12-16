@@ -100,17 +100,23 @@ class HarmonyV3Tests(unittest.TestCase):
         # Exercise the shared request builder and the actual 5090D HTTP adapter together.
         op = dict(op="head_propose", source_seg_id="U1", horizon="open")
         events = stream(json.dumps(dict(version=3, ops=[op])))
-        frames = b"".join(b"data: " + json.dumps(e).encode() + b"\n\n" for e in events)
         requests = []
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
-                requests.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                requests.append((self.path, body))
+                meta = json.loads(body).get("metadata")
+                echoed = [deepcopy(e) for e in events]
+                for e in echoed:
+                    if isinstance(e.get("response"), dict):
+                        e["response"]["metadata"] = deepcopy(meta)
+                payload = b"".join(b"data: " + json.dumps(e).encode() + b"\n\n" for e in echoed)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Content-Length", str(len(frames)))
+                self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
-                self.wfile.write(frames)
+                self.wfile.write(payload)
 
             def log_message(self, *args):
                 pass
