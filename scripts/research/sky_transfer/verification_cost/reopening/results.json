@@ -1,0 +1,1007 @@
+{
+  "normal-silent": {
+    "mixture": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "wait": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "first": {
+      "totals": [
+        157164,
+        9,
+        15978,
+        3200,
+        13
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 9
+    },
+    "periodic": {
+      "totals": [
+        107985,
+        133,
+        10146,
+        2093,
+        6828
+      ],
+      "missed": 7,
+      "median": 35,
+      "any_wrong": 103
+    },
+    "look": {
+      "totals": [
+        90526,
+        200,
+        8477,
+        1190,
+        9333
+      ],
+      "missed": 1,
+      "median": 23,
+      "any_wrong": 123
+    },
+    "look_minus_periodic": [
+      -0.9093,
+      -1.0973,
+      -0.7343
+    ]
+  },
+  "normal-incidental": {
+    "mixture": {
+      "totals": [
+        128972,
+        73,
+        15574,
+        0,
+        3553
+      ],
+      "missed": 26,
+      "median": 47.0,
+      "any_wrong": 70
+    },
+    "wait": {
+      "totals": [
+        87068,
+        205,
+        9346,
+        0,
+        9649
+      ],
+      "missed": 0,
+      "median": 23.0,
+      "any_wrong": 127
+    },
+    "first": {
+      "totals": [
+        91120,
+        204,
+        6260,
+        3200,
+        9536
+      ],
+      "missed": 0,
+      "median": 24.0,
+      "any_wrong": 127
+    },
+    "periodic": {
+      "totals": [
+        82202,
+        232,
+        6967,
+        1394,
+        10607
+      ],
+      "missed": 0,
+      "median": 18.0,
+      "any_wrong": 137
+    },
+    "look": {
+      "totals": [
+        77197,
+        246,
+        6521,
+        1141,
+        11292
+      ],
+      "missed": 0,
+      "median": 15.0,
+      "any_wrong": 135
+    },
+    "look_minus_periodic": [
+      -0.2607,
+      -0.3115,
+      -0.21
+    ]
+  },
+  "normal-denied": {
+    "mixture": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "wait": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "first": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "periodic": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "look": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "look_minus_periodic": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "slow-silent": {
+    "mixture": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "wait": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "first": {
+      "totals": [
+        157164,
+        9,
+        15978,
+        3200,
+        13
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 9
+    },
+    "periodic": {
+      "totals": [
+        110383,
+        144,
+        10316,
+        2135,
+        6605
+      ],
+      "missed": 5,
+      "median": 36,
+      "any_wrong": 118
+    },
+    "look": {
+      "totals": [
+        90295,
+        197,
+        8519,
+        1147,
+        9337
+      ],
+      "missed": 4,
+      "median": 23.0,
+      "any_wrong": 137
+    },
+    "look_minus_periodic": [
+      -1.0463,
+      -1.2252,
+      -0.8736
+    ]
+  },
+  "slow-incidental": {
+    "mixture": {
+      "totals": [
+        128768,
+        74,
+        15541,
+        0,
+        3585
+      ],
+      "missed": 36,
+      "median": 47.0,
+      "any_wrong": 72
+    },
+    "wait": {
+      "totals": [
+        87260,
+        207,
+        9355,
+        0,
+        9638
+      ],
+      "missed": 1,
+      "median": 23,
+      "any_wrong": 140
+    },
+    "first": {
+      "totals": [
+        91736,
+        206,
+        6322,
+        3200,
+        9472
+      ],
+      "missed": 1,
+      "median": 24,
+      "any_wrong": 140
+    },
+    "periodic": {
+      "totals": [
+        83323,
+        233,
+        7085,
+        1407,
+        10475
+      ],
+      "missed": 0,
+      "median": 18.0,
+      "any_wrong": 152
+    },
+    "look": {
+      "totals": [
+        77860,
+        250,
+        6593,
+        1124,
+        11233
+      ],
+      "missed": 0,
+      "median": 16.0,
+      "any_wrong": 154
+    },
+    "look_minus_periodic": [
+      -0.2845,
+      -0.3407,
+      -0.2292
+    ]
+  },
+  "slow-denied": {
+    "mixture": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "wait": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "first": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "periodic": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "look": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "look_minus_periodic": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "unstable-silent": {
+    "mixture": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "wait": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "first": {
+      "totals": [
+        157164,
+        9,
+        15978,
+        3200,
+        13
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 9
+    },
+    "periodic": {
+      "totals": [
+        158748,
+        43,
+        15921,
+        3200,
+        36
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 40
+    },
+    "look": {
+      "totals": [
+        156904,
+        49,
+        17900,
+        1196,
+        55
+      ],
+      "missed": 199,
+      "median": 9,
+      "any_wrong": 41
+    },
+    "look_minus_periodic": [
+      -0.096,
+      -0.1418,
+      -0.051
+    ]
+  },
+  "unstable-incidental": {
+    "mixture": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "wait": {
+      "totals": [
+        156540,
+        67,
+        19065,
+        0,
+        68
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 51
+    },
+    "first": {
+      "totals": [
+        159488,
+        60,
+        15886,
+        3200,
+        54
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 49
+    },
+    "periodic": {
+      "totals": [
+        159522,
+        61,
+        15894,
+        3190,
+        55
+      ],
+      "missed": 198,
+      "median": 55.5,
+      "any_wrong": 49
+    },
+    "look": {
+      "totals": [
+        158094,
+        71,
+        17616,
+        1434,
+        79
+      ],
+      "missed": 198,
+      "median": 36.0,
+      "any_wrong": 52
+    },
+    "look_minus_periodic": [
+      -0.0744,
+      -0.1281,
+      -0.0197
+    ]
+  },
+  "unstable-denied": {
+    "mixture": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "wait": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "first": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "periodic": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "look": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "look_minus_periodic": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "short-silent": {
+    "mixture": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "wait": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "first": {
+      "totals": [
+        157164,
+        9,
+        15978,
+        3200,
+        13
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 9
+    },
+    "periodic": {
+      "totals": [
+        158986,
+        54,
+        15875,
+        3194,
+        77
+      ],
+      "missed": 194,
+      "median": 8.0,
+      "any_wrong": 49
+    },
+    "look": {
+      "totals": [
+        158677,
+        101,
+        17546,
+        1361,
+        192
+      ],
+      "missed": 192,
+      "median": 8.5,
+      "any_wrong": 72
+    },
+    "look_minus_periodic": [
+      -0.0161,
+      -0.0712,
+      0.0362
+    ]
+  },
+  "short-incidental": {
+    "mixture": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "wait": {
+      "totals": [
+        157464,
+        92,
+        18993,
+        0,
+        115
+      ],
+      "missed": 196,
+      "median": 10.0,
+      "any_wrong": 68
+    },
+    "first": {
+      "totals": [
+        160408,
+        84,
+        15821,
+        3200,
+        95
+      ],
+      "missed": 196,
+      "median": 7.5,
+      "any_wrong": 67
+    },
+    "periodic": {
+      "totals": [
+        161434,
+        118,
+        15728,
+        3170,
+        184
+      ],
+      "missed": 187,
+      "median": 8,
+      "any_wrong": 84
+    },
+    "look": {
+      "totals": [
+        161324,
+        164,
+        16933,
+        1780,
+        323
+      ],
+      "missed": 180,
+      "median": 8.5,
+      "any_wrong": 107
+    },
+    "look_minus_periodic": [
+      -0.0057,
+      -0.068,
+      0.0556
+    ]
+  },
+  "short-denied": {
+    "mixture": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "wait": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "first": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "periodic": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "look": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "look_minus_periodic": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "switch-silent": {
+    "mixture": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "wait": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "first": {
+      "totals": [
+        157164,
+        9,
+        15978,
+        3200,
+        13
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 9
+    },
+    "periodic": {
+      "totals": [
+        135327,
+        136,
+        12918,
+        2647,
+        3499
+      ],
+      "missed": 17,
+      "median": 56,
+      "any_wrong": 102
+    },
+    "look": {
+      "totals": [
+        109506,
+        332,
+        9252,
+        1730,
+        7886
+      ],
+      "missed": 4,
+      "median": 23.0,
+      "any_wrong": 178
+    },
+    "look_minus_periodic": [
+      -1.3448,
+      -1.5239,
+      -1.1627
+    ]
+  },
+  "switch-incidental": {
+    "mixture": {
+      "totals": [
+        150176,
+        10,
+        18697,
+        0,
+        493
+      ],
+      "missed": 155,
+      "median": 70,
+      "any_wrong": 10
+    },
+    "wait": {
+      "totals": [
+        108840,
+        352,
+        10965,
+        0,
+        7883
+      ],
+      "missed": 1,
+      "median": 23,
+      "any_wrong": 190
+    },
+    "first": {
+      "totals": [
+        113288,
+        354,
+        7906,
+        3200,
+        7740
+      ],
+      "missed": 1,
+      "median": 24,
+      "any_wrong": 191
+    },
+    "periodic": {
+      "totals": [
+        100468,
+        407,
+        7670,
+        1632,
+        9491
+      ],
+      "missed": 1,
+      "median": 18,
+      "any_wrong": 199
+    },
+    "look": {
+      "totals": [
+        93413,
+        429,
+        6712,
+        1553,
+        10506
+      ],
+      "missed": 0,
+      "median": 15.0,
+      "any_wrong": 200
+    },
+    "look_minus_periodic": [
+      -0.3674,
+      -0.4277,
+      -0.3097
+    ]
+  },
+  "switch-denied": {
+    "mixture": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "wait": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "first": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "periodic": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "look": {
+      "totals": [
+        153600,
+        0,
+        19200,
+        0,
+        0
+      ],
+      "missed": 200,
+      "median": null,
+      "any_wrong": 0
+    },
+    "look_minus_periodic": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  }
+}
