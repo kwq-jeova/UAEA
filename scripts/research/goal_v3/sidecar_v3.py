@@ -23,7 +23,7 @@ import shlex
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from .auth_commit import (
@@ -51,6 +51,9 @@ from .provenance import (
     verify_origin_proof,
 )
 from .segmenter import SEGMENTER_VERSION, SegmentCatalog, segment_raw_input
+
+if TYPE_CHECKING:
+    from .grounding import TurnGrounding
 
 V3_SIDECAR_CHANNEL = "uaea_v3_post_turn_sidecar"
 V3_SIDECAR_RECEIPT_SCHEMA = "uaea.goal_sidecar_v3_receipt.v3"
@@ -364,7 +367,9 @@ def run_v3_post_turn_sidecar(
     now_utc: str | None = None,
     timeout_seconds: float = 120.0,
     enable_thinking: bool = False,
+    max_output_tokens: int = 512,
     dispatch_turn_id: str | None = None,
+    grounding: TurnGrounding | None = None,
 ) -> dict[str, Any]:
     """Execute full fail-closed UAEA v3 post-turn sidecar flow.
 
@@ -407,26 +412,40 @@ def run_v3_post_turn_sidecar(
         alias_snapshot=alias_snapshot,
         view=view,
         model=model,
+        max_output_tokens=max_output_tokens,
         enable_thinking=enable_thinking,
         thread_id=coordinator.thread_id,
         turn_id=turn_id,
     )
+    # Advisory context is outside both the extractive catalog and the frozen alias
+    # namespace. The prompt hash covers exactly the variant sent to the transport.
+    context = None
+    if grounding is not None and source_reg is not None:
+        from .grounding import GROUNDING_GUIDANCE
+        context = grounding.render(view, turn_id, active_dispatch_turn_id)
+        if context is not None:
+            developer, user = sidecar_request["input"]
+            developer["content"][0]["text"] += GROUNDING_GUIDANCE
+            user_part = user["content"][0]
+            user_part["text"] = "<uaea.v3_grounding>\n" + context + "\n</uaea.v3_grounding>\n" + user_part["text"]
+            sidecar_request["metadata"]["grounding_version"] = "1"
     prompt_bytes = json.dumps(sidecar_request, ensure_ascii=False, sort_keys=True).encode("utf-8")
     prompt_sha = _sha256_hex(prompt_bytes)
-
-    if out_dir is not None:
-        _atomic_write_json(Path(out_dir) / "goal-sidecar-v3-prompt.json", sidecar_request)
 
     disp = coordinator.begin_sidecar_dispatch(
         turn_id=turn_id,
         sidecar_channel=sidecar_channel,
         catalog=catalog,
         alias_snapshot=alias_snapshot,
+        expected_tip_sha256=view.tip_sha256 if context is not None else None,
     )
     if disp["status"] in ("ALREADY_COMMITTED", "ALREADY_REJECTED"):
         prior = dict(disp["receipt"])
         prior["idempotent_replay"] = True
         return prior
+
+    if out_dir is not None:
+        _atomic_write_json(Path(out_dir) / "goal-sidecar-v3-prompt.json", sidecar_request)
 
     dispatch_token = str(disp["dispatch_token"])
     effective_adapter = adapter or ResponsesSSETransportAdapter()

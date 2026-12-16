@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet("menu", "sessions", "removed", "list", "status", "storage", "help", "h170", "h177", "research", "shadow", "rehearsal")]
+    [ValidateSet("menu", "sessions", "removed", "list", "status", "storage", "help", "h170", "h177", "research", "shadow", "rehearsal", "rehearsal-v3")]
     [string]$Action = "menu",
     [string]$Distro = $env:UAEA_LAUNCHER_DISTRO,
     [string]$DailyDir = $env:UAEA_DAILY_DIR,
@@ -25,9 +25,9 @@ $script:isRtx = $LauncherProfile -eq '5090d'
 if ($script:isRtx -and $PSBoundParameters.ContainsKey('LaunchMode')) {
     throw 'LaunchMode is only available for N1X Daily.'
 }
-if ($Action -in 'h170','h177','research','shadow','rehearsal') {
+if ($Action -in 'h170','h177','research','shadow','rehearsal','rehearsal-v3') {
     if (!$script:isRtx) { throw 'This profile requires the 5090D launcher.' }
-    $daily = $Action -in 'research','shadow','rehearsal'
+    $daily = $Action -in 'research','shadow','rehearsal','rehearsal-v3'
     $version = if ($daily -or $Action -eq 'h177') { '0.177.0' } else { '0.170.0' }
     $extra = @()
     if ($daily) { $extra = @('--rtx-daily', $Action) }
@@ -1759,7 +1759,7 @@ function Show-Launcher([bool]$Removed) {
 function Start-UaeaInterface([string]$Mode) {
     if ($script:isRtx -and $Mode -eq 'help') {
         Write-Host 'uaea 打开 5090D Daily 菜单：N 新建、Enter 续接、M 选 Goal、空格 / F1 操作、Esc 退出。'
-        Write-Host 'uaea list / status / storage / removed；h170 / h177 普通 REPL；research / shadow / rehearsal 研究快捷入口。'
+        Write-Host 'uaea list / status / storage / removed；h170 / h177 普通 REPL；research / shadow / rehearsal 研究快捷入口；rehearsal-v3 独立 Goal v3 演练。'
         Write-Host 'gpt-oss-20b 32K 随会话启动。Daily 内输入 /quit 停止，M 返回列表。'
         return
     }
