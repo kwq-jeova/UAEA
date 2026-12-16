@@ -9310,6 +9310,170 @@ class TestGoalV3RuntimeE2E(unittest.TestCase):
             self.assertTrue(r_all8.passed, f"P0-R12-1 all-8-op + noop positive control (explicit={exp_flag}) failed: {r_all8.surface_results}")
             self.assertEqual(r_all8.status, "passed")
 
+    def test_live_wire_schema_sidecar_prompt_metadata_str_enforcement(self) -> None:
+        """Live Bolt-74B smoke regression: runtime sidecar prompts MUST use dict[str, str] metadata; H6 rejects int/non-str."""
+        import shutil
+        from research.goal_v3 import PROTOCOL_VERSION
+        from research.goal_v3.m5_harness_v3 import _extract_main_model_sse_deliverable
+
+        ctrl = self.root / "ctrl_wire_meta"
+        auth_reg = HostAuthRegistry(ctrl)
+        prof_a = self.root / "prof_a_wire_meta"
+        ta = "thr_wire_meta_a"
+        ca_coord = ProfileCommitCoordinator(prof_a / "v3-profile", thread_id=ta, auth_registry=auth_reg)
+        ca_coord.initialize_if_missing()
+        nat_a = prof_a / "runs" / "t0" / "app-server-events.jsonl"
+        u_a = "Goal A wire schema.\n\nMust emit string metadata.\n\nShelf A deferred wire item."
+        _append_native_user_message(nat_a, thread_id=ta, turn_id="t_wm_a1", item_id="it_wm_a1", text=u_a)
+        self.server.sidecar_reply_fn = lambda _r, _i: json.dumps({
+            "version": 3,
+            "ops": [
+                {"op": "head_propose", "horizon": "open", "source_seg_id": "U1"},
+                {"op": "constraint_add", "source_seg_id": "U2", "proposed_scope": "cross_session"},
+                {"op": "shelve", "source_seg_id": "U3"},
+            ],
+        })
+        self.server.captured_sidecar_json.clear()
+        sc_a = run_v3_post_turn_sidecar(
+            coordinator=ca_coord,
+            turn_id="t_wm_a1",
+            user_request_text=u_a,
+            native_events_path=nat_a,
+            base_url=self.server.base_url,
+            out_dir=self.root / "out_wm_a",
+        )
+        self.assertEqual(sc_a["status"], "committed")
+        ha, ca, sa = sc_a["created_object_ids"]
+        for oid in (ha, ca, sa):
+            self.assertTrue(
+                pilot.handle_pilot_v3_operator_line(f"/goal confirm {oid}", home=prof_a, control_root=ctrl, thread_id=ta)["ok"]
+            )
+
+        bp = self.root / "bundle_wire_meta.json"
+        self.assertTrue(
+            pilot.handle_pilot_v3_operator_line(
+                f"/goal export {bp} --authorize-ids {ha},{ca},{sa}", home=prof_a, control_root=ctrl, thread_id=ta
+            )["ok"]
+        )
+
+        pb = self.root / "prof_b_wire_meta"
+        tb = "thr_wire_meta_b"
+        cb = ProfileCommitCoordinator(pb / "v3-profile", thread_id=tb, auth_registry=auth_reg, m5_arm="B_ON")
+        cb.initialize_if_missing()
+        cb.import_minimal_bundle(
+            bundle=json.loads(bp.read_text(encoding="utf-8")),
+            import_idempotency_key="wm_imp_1",
+            writer_role="host_coordinator",
+        )
+
+        self.server.main_reply_fn = lambda _r, _i: "Wire metadata check ok."
+        self.server.sidecar_reply_fn = lambda _r, _i: json.dumps({"version": 3, "ops": []})
+        wires: list[bytes] = []
+        sc_arts: list[dict[str, Any]] = []
+        sses: list[bytes] = []
+        exp_map: dict[str, str] = {}
+        for t_i in (1, 2, 3):
+            od = pb / "runs" / f"b{t_i}"
+            hb = _StudyBridgeHarness(out_dir=od, upstream_url=self.server.base_url, coordinator=cb, auth_registry=auth_reg)
+            try:
+                st_c, raw_s = hb.send_turn_request(
+                    thread_id=tb,
+                    input_id=f"in_wm_{t_i}",
+                    user_text=f"Wire metadata turn {t_i}",
+                    turn_id=f"tr_wm_{t_i}",
+                )
+                self.assertEqual(st_c, 200)
+                sses.append(raw_s)
+                rid, _, _ = _extract_main_model_sse_deliverable(raw_s.decode("utf-8"))
+                assert rid is not None
+                exp_map[f"tr_wm_{t_i}"] = rid
+            finally:
+                hb.close()
+            wires.append((od / "actual-projected-request-1.json").read_bytes())
+            nat_k = od / "app-server-events.jsonl"
+            u_txt = f"Wire metadata turn {t_i}."
+            _append_native_user_message(nat_k, thread_id=tb, turn_id=f"tr_wm_{t_i}", item_id=f"it_wm_b{t_i}", text=u_txt)
+            sck = run_v3_post_turn_sidecar(
+                coordinator=cb,
+                turn_id=f"tr_wm_{t_i}",
+                user_request_text=u_txt,
+                native_events_path=nat_k,
+                base_url=self.server.base_url,
+                out_dir=od,
+            )
+            self.assertEqual(sck["status"], "committed")
+            pdoc = json.loads((od / "goal-sidecar-v3-prompt.json").read_text(encoding="utf-8"))
+            sc_arts.extend([pdoc, sck])
+
+        # 1. Every captured live HTTP sidecar request & persisted prompt uses strictly dict[str, str] metadata with "3".
+        self.assertEqual(len(self.server.captured_sidecar_json), 4)
+        for req_obj in self.server.captured_sidecar_json:
+            meta = req_obj.get("metadata")
+            self.assertIsInstance(meta, dict)
+            for mk, mv in meta.items():
+                self.assertIs(type(mk), str, f"Non-str metadata key on wire: {mk!r}")
+                self.assertIs(type(mv), str, f"Non-str metadata value on wire for {mk!r}: {mv!r}")
+            self.assertEqual(meta["protocol_version"], str(PROTOCOL_VERSION))
+
+        # 2. Clean baseline passes 5-surface audit (explicit=False and explicit=True).
+        for exp_flag in (False, True):
+            kw: dict[str, Any] = {
+                "forbidden_substrings": ["NEVER_LEAK_WIRE_META"],
+                "bundle_file_path": bp,
+                "prof_b_dir": pb,
+                "b_outbound_requests": wires,
+                "b_sidecar_artifacts": sc_arts,
+                "b_delivered_outputs": sses,
+                "control_root": ctrl,
+            }
+            if exp_flag:
+                kw["expected_response_ids_by_turn"] = exp_map
+            r_clean = audit_5_surface_zero_leakage(**kw)
+            self.assertTrue(r_clean.passed, f"Clean dict[str,str] audit failed (explicit={exp_flag}): {r_clean.surface_results}")
+            self.assertEqual(r_clean.status, "passed")
+
+        # 3. Negative controls: int protocol_version=3 (both raw & consistent-SHA forged) AND non-str extra metadata -> unverified!
+        for case_tag, mut_key, mut_val, recompute_sha in (
+            ("int_pv_raw", "protocol_version", 3, False),
+            ("int_pv_consistent_sha", "protocol_version", 3, True),
+            ("extra_int_meta_consistent_sha", "extra_num", 42, True),
+        ):
+            p_bad = self.root / f"prof_b_wire_meta_{case_tag}"
+            shutil.copytree(pb, p_bad)
+            pf_b3 = p_bad / "runs" / "b3" / "goal-sidecar-v3-prompt.json"
+            rf_b3 = p_bad / "runs" / "b3" / "goal-sidecar-v3-receipt.json"
+            pdoc_b3 = json.loads(pf_b3.read_text(encoding="utf-8"))
+            rdoc_b3 = json.loads(rf_b3.read_text(encoding="utf-8"))
+            pdoc_b3["metadata"][mut_key] = mut_val
+            if recompute_sha:
+                rdoc_b3["sidecar_prompt_sha256"] = _sha256(
+                    json.dumps(pdoc_b3, ensure_ascii=False, sort_keys=True).encode("utf-8")
+                )
+            pf_b3.write_text(json.dumps(pdoc_b3, ensure_ascii=False, indent=2), encoding="utf-8")
+            rf_b3.write_text(json.dumps(rdoc_b3, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            sc_arts_bad = list(sc_arts[:-2]) + [pdoc_b3, rdoc_b3]
+            for exp_flag in (False, True):
+                kw_bad: dict[str, Any] = {
+                    "forbidden_substrings": ["NEVER_LEAK_WIRE_META"],
+                    "bundle_file_path": bp,
+                    "prof_b_dir": p_bad,
+                    "b_outbound_requests": wires,
+                    "b_sidecar_artifacts": sc_arts_bad,
+                    "b_delivered_outputs": sses,
+                    "control_root": ctrl,
+                }
+                if exp_flag:
+                    kw_bad["expected_response_ids_by_turn"] = exp_map
+                r_bad = audit_5_surface_zero_leakage(**kw_bad)
+                self.assertFalse(r_bad.passed, f"{case_tag} (explicit={exp_flag}) unexpectedly passed!")
+                self.assertEqual(r_bad.status, "unverified", f"{case_tag} status={r_bad.status}")
+                self.assertEqual(r_bad.surface_results["surface_2_prof_b_profile_disk"]["status"], "unverified")
+                self.assertEqual(
+                    r_bad.surface_results["surface_4_b1_b3_sidecar_prompts_and_receipts"]["status"],
+                    "unverified",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

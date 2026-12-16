@@ -1880,10 +1880,10 @@ def audit_5_surface_zero_leakage(
         inp = prompt_obj.get("input")
         if (
             isinstance(meta, Mapping)
+            and all(isinstance(mk, str) and isinstance(mv, str) for mk, mv in meta.items())
             and isinstance(meta.get("uaea_sidecar_channel"), str)
             and bool(meta["uaea_sidecar_channel"].strip())
-            and type(meta.get("protocol_version")) is int
-            and meta["protocol_version"] == PROTOCOL_VERSION
+            and meta.get("protocol_version") == str(PROTOCOL_VERSION)
             and meta.get("contract_sha256") == PROTOCOL_V3_CONTRACT_SHA256
             and isinstance(meta.get("turn_id"), str)
             and bool(meta["turn_id"].strip())

@@ -217,17 +217,17 @@ def build_v3_sidecar_request(
     turn_id: str | None = None,
 ) -> dict[str, Any]:
     """Build a standalone /v1/responses streaming payload for the v3 post-turn sidecar."""
-    metadata: dict[str, Any] = {
-        "uaea_sidecar_channel": V3_SIDECAR_CHANNEL,
-        "protocol_version": PROTOCOL_VERSION,
-        "contract_sha256": PROTOCOL_V3_CONTRACT_SHA256,
-        "segment_catalog_sha256": catalog.segment_catalog_sha256,
-        "alias_snapshot_sha256": alias_snapshot.alias_snapshot_sha256,
+    metadata: dict[str, str] = {
+        "uaea_sidecar_channel": str(V3_SIDECAR_CHANNEL),
+        "protocol_version": str(PROTOCOL_VERSION),
+        "contract_sha256": str(PROTOCOL_V3_CONTRACT_SHA256),
+        "segment_catalog_sha256": str(catalog.segment_catalog_sha256),
+        "alias_snapshot_sha256": str(alias_snapshot.alias_snapshot_sha256),
     }
     if thread_id is not None:
-        metadata["thread_id"] = thread_id
+        metadata["thread_id"] = str(thread_id)
     if turn_id is not None:
-        metadata["turn_id"] = turn_id
+        metadata["turn_id"] = str(turn_id)
     req: dict[str, Any] = {
         "model": model,
         "stream": True,

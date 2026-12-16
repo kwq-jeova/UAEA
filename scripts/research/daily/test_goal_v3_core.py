@@ -30,6 +30,7 @@ import hashlib
 import json
 import multiprocessing
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -50,8 +51,10 @@ import daily_cf3_projection  # noqa: E402
 from goal_v3 import (  # noqa: E402
     DEFAULT_SEALED_MANIFEST_PATH,
     PROTOCOL_V3_CONTRACT_SHA256,
+    PROTOCOL_VERSION,
     SEALED_HISTORICAL_V2_MANIFEST_SHA256,
     SEGMENTER_VERSION,
+    V3_SIDECAR_CHANNEL,
     AliasSnapshot,
     AliasTarget,
     AuthCommitError,
@@ -70,6 +73,7 @@ from goal_v3 import (  # noqa: E402
     build_goal_projection_envelope_item,
     build_origin_proof_from_native_events,
     build_sealed_historical_manifest,
+    build_v3_sidecar_request,
     classify_and_verify_journal,
     classify_record_protocol_version,
     compute_export_intent_digest,
@@ -1733,9 +1737,15 @@ class TestGroup7LegacyLineageP12(unittest.TestCase):
 
     def test_all_850_real_archive_journals_partitioned_cleanly(self) -> None:
         m = self.manifest
-        self.assertEqual(m["total_scanned_journals"], 850)
+        pinned = load_and_verify_sealed_manifest()
+        self.assertEqual(pinned["total_scanned_journals"], 850)
+        self.assertEqual(pinned["sealed_entry_count"], 432)
+        self.assertEqual(pinned["zero_goal_version_count"], 418)
+        self.assertEqual(pinned["unrecognized_count"], 0)
+
+        # 432/432 sealed historical entries MUST match the frozen manifest byte-exactly with 0 unrecognized journals.
         self.assertEqual(m["sealed_entry_count"], 432)
-        self.assertEqual(m["zero_goal_version_count"], 418)
+        self.assertEqual(m["entries"], pinned["entries"])
         self.assertEqual(m["unrecognized_count"], 0)
         self.assertEqual(
             m["variant_counts"],
@@ -1746,6 +1756,40 @@ class TestGroup7LegacyLineageP12(unittest.TestCase):
                 "v2_20261210_41k": 6,
             },
         )
+
+        # Preserve all 418 pre-freeze zero-goal journals; allow only post-freeze v3/m5 live/rehearsal journals beyond 418.
+        pinned_zero = set(pinned["zero_goal_version_relpaths"])
+        live_zero = set(m["zero_goal_version_relpaths"])
+        self.assertEqual(len(pinned_zero), 418)
+        self.assertTrue(pinned_zero.issubset(live_zero), f"Missing pre-freeze zero-goal journals: {sorted(pinned_zero - live_zero)}")
+        self.assertGreaterEqual(m["zero_goal_version_count"], 418)
+        self.assertGreaterEqual(m["total_scanned_journals"], 850)
+        self.assertEqual(
+            m["total_scanned_journals"],
+            m["sealed_entry_count"] + m["zero_goal_version_count"] + m["unrecognized_count"],
+        )
+
+        extra_zero = sorted(live_zero - pinned_zero)
+        for rel in extra_zero:
+            self.assertTrue(
+                rel.startswith(("research-records/v3-", "research-records/m5-")),
+                f"Unexpected pre-freeze historical archive drift in zero-goal journal: {rel}",
+            )
+            fp = _WORKSPACE_ROOT / rel
+            cls_res = classify_and_verify_journal(fp, archive_root=_WORKSPACE_ROOT)
+            if cls_res.status == "V3_ACTIVE":
+                continue
+            # Otherwise MUST be an empty/zero-proposal-call post-freeze rehearsal profile journal, never misclassified as legacy v2/step1.
+            self.assertNotIn(cls_res.status, ("V2_READ_ONLY", "STEP1_TOOL_READ_ONLY"), f"Post-freeze journal misclassified: {rel} -> {cls_res}")
+            rows = [json.loads(line) for line in fp.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertGreaterEqual(len(rows), 1, f"Empty post-freeze journal: {rel}")
+            self.assertEqual(rows[0].get("kind"), "INIT")
+            for row in rows[1:]:
+                ev = (row.get("payload") or {}).get("event") if isinstance(row.get("payload"), dict) else None
+                self.assertIsInstance(ev, dict, f"Unexpected non-rehearsal event in {rel}: {row}")
+                self.assertEqual(ev.get("event"), "RESEARCH_GOAL_TURN", f"Unexpected event type in {rel}: {ev}")
+                ev_payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+                self.assertEqual(ev_payload.get("proposal_calls"), 0, f"Unexpected non-zero legacy proposal_calls in {rel}: {ev}")
 
     def test_real_41k_29k_32k_21k_and_reordered_copy_rejection(self) -> None:
         m5_rel = "research-records/m4-human-ready-20261119-v1/real-user/m5_p01_a/runs/turn-20261211T175846-c3e69dea/profile/goal-journal.jsonl"
@@ -3676,6 +3720,105 @@ class TestGroup9ExternalAuditRegressions(unittest.TestCase):
             self.assertEqual(res_uniq.canonical_relpath, uniq_paths[0])
             self.assertFalse(res_uniq.path_ambiguity)
             self.assertEqual(res_uniq.ambiguous_duplicate_relpaths, ())
+
+    def test_live_wire_schema_sidecar_metadata_dict_str_str_and_vllm_parity(self) -> None:
+        """Live Bolt-74B smoke regression: sidecar HTTP metadata MUST be dict[str, str] & pass vLLM ResponsesRequest."""
+        cat = segment_raw_input("目标：完成最小路径验证。\n\n约束：保持零泄漏。")
+        snap = AliasSnapshot.from_targets(
+            [
+                AliasTarget(
+                    alias="H1",
+                    object_type="head",
+                    object_id="obj_head_wire_1",
+                    version_sha256="a" * 64,
+                    projection_eligibility="persistent",
+                    lifecycle_horizon="open",
+                ),
+                AliasTarget(
+                    alias="C1",
+                    object_type="constraint",
+                    object_id="obj_constraint_wire_1",
+                    version_sha256="b" * 64,
+                    projection_eligibility="persistent",
+                    lifecycle_horizon="open",
+                ),
+            ]
+        )
+        req = build_v3_sidecar_request(
+            catalog=cat,
+            alias_snapshot=snap,
+            view=None,
+            model="nemotron-bolt-n1x",
+            max_output_tokens=512,
+            enable_thinking=False,
+            thread_id="thr_live_wire_check",
+            turn_id="turn_live_wire_check",
+        )
+        meta = req["metadata"]
+        self.assertIsInstance(meta, dict)
+        self.assertEqual(
+            set(meta.keys()),
+            {
+                "uaea_sidecar_channel",
+                "protocol_version",
+                "contract_sha256",
+                "segment_catalog_sha256",
+                "alias_snapshot_sha256",
+                "thread_id",
+                "turn_id",
+            },
+        )
+        for k, v in meta.items():
+            self.assertIs(type(k), str, f"Non-str metadata key: {k!r}")
+            self.assertIs(type(v), str, f"Non-str metadata value for {k!r}: {v!r} ({type(v).__name__})")
+        self.assertEqual(meta["protocol_version"], str(PROTOCOL_VERSION))
+        self.assertEqual(meta["protocol_version"], "3")
+        self.assertEqual(meta["uaea_sidecar_channel"], V3_SIDECAR_CHANNEL)
+        self.assertEqual(meta["contract_sha256"], PROTOCOL_V3_CONTRACT_SHA256)
+        self.assertEqual(req["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertEqual(req["tools"], [])
+        self.assertEqual(req["tool_choice"], "none")
+        self.assertTrue(req["stream"])
+        self.assertEqual(req["max_output_tokens"], 512)
+
+        # Optional thread_id/turn_id omitted still yields strictly dict[str, str]
+        req_min = build_v3_sidecar_request(catalog=cat, alias_snapshot=AliasSnapshot.from_targets(()))
+        self.assertTrue(all(type(k) is str and type(v) is str for k, v in req_min["metadata"].items()))
+        self.assertEqual(req_min["metadata"]["protocol_version"], str(PROTOCOL_VERSION))
+
+        # Pure-CPU parity check against real vLLM ResponsesRequest Pydantic schema (0 GPU, 0 :8003)
+        vllm_py = _WORKSPACE_ROOT / "nemotron-bolt" / "venv" / "bin" / "python"
+        if vllm_py.is_file():
+            validator_code = (
+                "import json, sys\n"
+                "from pydantic import ValidationError\n"
+                "from vllm.entrypoints.openai.responses.protocol import ResponsesRequest\n"
+                "req = json.loads(sys.stdin.read())\n"
+                "ResponsesRequest.model_validate(req)\n"
+                "bad = json.loads(json.dumps(req))\n"
+                "bad['metadata']['protocol_version'] = 3\n"
+                "try:\n"
+                "    ResponsesRequest.model_validate(bad)\n"
+                "    raise SystemExit('EXPECTED_INT_PROTOCOL_VERSION_REJECTED')\n"
+                "except ValidationError as exc:\n"
+                "    msg = str(exc)\n"
+                "    assert 'metadata.protocol_version' in msg and 'string_type' in msg, msg\n"
+                "print('VLLM_RESPONSES_REQUEST_PARITY_OK')\n"
+            )
+            proc = subprocess.run(
+                [str(vllm_py), "-c", validator_code],
+                input=json.dumps(req, ensure_ascii=False),
+                text=True,
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"vLLM ResponsesRequest parity failed: rc={proc.returncode}, stdout={proc.stdout!r}, stderr={proc.stderr!r}",
+            )
+            self.assertIn("VLLM_RESPONSES_REQUEST_PARITY_OK", proc.stdout)
 
 
 if __name__ == "__main__":
