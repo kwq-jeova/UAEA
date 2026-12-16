@@ -1,0 +1,913 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1350 1000" width="1350" height="1000">
+<rect width="1350" height="1000" fill="white"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="40" y="51" fill="#213343" font-size="29" font-weight="600">动作记录与设备回执：哪种经历对下一场有帮助？</text>
+<text x="40" y="84" fill="#213343" font-size="14" font-weight="400">gpt-oss-20b   /   三组独立设备   /   每格为该场三路绝对误差之和（秒），绿越深越准、红越深误差越大。</text>
+<rect x="40" y="108" width="27" height="20" rx="2" fill="#25775c"><title>0</title></rect>
+<text x="76" y="124" fill="#213343" font-size="14" font-weight="400">0</text>
+<rect x="165" y="108" width="27" height="20" rx="2" fill="#9cd7bb"><title>1–2</title></rect>
+<text x="201" y="124" fill="#213343" font-size="14" font-weight="400">1–2</text>
+<rect x="290" y="108" width="27" height="20" rx="2" fill="#e1ede5"><title>3–4</title></rect>
+<text x="326" y="124" fill="#213343" font-size="14" font-weight="400">3–4</text>
+<rect x="415" y="108" width="27" height="20" rx="2" fill="#ffe5a6"><title>5–6</title></rect>
+<text x="451" y="124" fill="#213343" font-size="14" font-weight="400">5–6</text>
+<rect x="540" y="108" width="27" height="20" rx="2" fill="#f6b472"><title>7–8</title></rect>
+<text x="576" y="124" fill="#213343" font-size="14" font-weight="400">7–8</text>
+<rect x="665" y="108" width="27" height="20" rx="2" fill="#db725c"><title>9–11</title></rect>
+<text x="701" y="124" fill="#213343" font-size="14" font-weight="400">9–11</text>
+<rect x="790" y="108" width="27" height="20" rx="2" fill="#a73840"><title>≥12</title></rect>
+<text x="826" y="124" fill="#213343" font-size="14" font-weight="400">≥12</text>
+<rect x="915" y="108" width="27" height="20" rx="2" fill="#454b55"><title>未接收</title></rect>
+<text x="951" y="124" fill="#213343" font-size="14" font-weight="400">未接收</text>
+<text x="1060" y="124" fill="#213343" font-size="14" font-weight="400">右侧为每路平均误差</text>
+<text x="40" y="174" fill="#213343" font-size="19" font-weight="600">设备 1</text>
+<text x="151" y="174" fill="#213343" font-size="15" font-weight="600">建立经历</text>
+<text x="418" y="174" fill="#213343" font-size="15" font-weight="600">单路延迟改变</text>
+<text x="685" y="174" fill="#213343" font-size="15" font-weight="600">原始延迟恢复</text>
+<text x="952" y="174" fill="#213343" font-size="15" font-weight="600">仅保留既有实测</text>
+<text x="157" y="203" fill="#213343" font-size="12" font-weight="400">1</text>
+<text x="189" y="203" fill="#213343" font-size="12" font-weight="400">2</text>
+<text x="221" y="203" fill="#213343" font-size="12" font-weight="400">3</text>
+<text x="253" y="203" fill="#213343" font-size="12" font-weight="400">4</text>
+<text x="285" y="203" fill="#213343" font-size="12" font-weight="400">5</text>
+<text x="317" y="203" fill="#213343" font-size="12" font-weight="400">6</text>
+<text x="349" y="203" fill="#213343" font-size="12" font-weight="400">7</text>
+<text x="381" y="203" fill="#213343" font-size="12" font-weight="400">8</text>
+<text x="424" y="203" fill="#213343" font-size="12" font-weight="400">9</text>
+<text x="456" y="203" fill="#213343" font-size="12" font-weight="400">10</text>
+<text x="488" y="203" fill="#213343" font-size="12" font-weight="400">11</text>
+<text x="520" y="203" fill="#213343" font-size="12" font-weight="400">12</text>
+<text x="552" y="203" fill="#213343" font-size="12" font-weight="400">13</text>
+<text x="584" y="203" fill="#213343" font-size="12" font-weight="400">14</text>
+<text x="616" y="203" fill="#213343" font-size="12" font-weight="400">15</text>
+<text x="648" y="203" fill="#213343" font-size="12" font-weight="400">16</text>
+<text x="691" y="203" fill="#213343" font-size="12" font-weight="400">17</text>
+<text x="723" y="203" fill="#213343" font-size="12" font-weight="400">18</text>
+<text x="755" y="203" fill="#213343" font-size="12" font-weight="400">19</text>
+<text x="787" y="203" fill="#213343" font-size="12" font-weight="400">20</text>
+<text x="819" y="203" fill="#213343" font-size="12" font-weight="400">21</text>
+<text x="851" y="203" fill="#213343" font-size="12" font-weight="400">22</text>
+<text x="883" y="203" fill="#213343" font-size="12" font-weight="400">23</text>
+<text x="915" y="203" fill="#213343" font-size="12" font-weight="400">24</text>
+<text x="958" y="203" fill="#213343" font-size="12" font-weight="400">25</text>
+<text x="990" y="203" fill="#213343" font-size="12" font-weight="400">26</text>
+<text x="1022" y="203" fill="#213343" font-size="12" font-weight="400">27</text>
+<text x="1054" y="203" fill="#213343" font-size="12" font-weight="400">28</text>
+<text x="1086" y="203" fill="#213343" font-size="12" font-weight="400">29</text>
+<text x="1118" y="203" fill="#213343" font-size="12" font-weight="400">30</text>
+<text x="1150" y="203" fill="#213343" font-size="12" font-weight="400">31</text>
+<text x="1182" y="203" fill="#213343" font-size="12" font-weight="400">32</text>
+<text x="1231" y="203" fill="#213343" font-size="13" font-weight="400">第 2–32 场</text>
+<text x="40" y="235" fill="#213343" font-size="16" font-weight="400">不提供</text>
+<rect x="183" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第2场 目标[82, 83, 53] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="190" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="215" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第3场 目标[72, 86, 78] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="222" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="247" y="213" width="30" height="32" rx="2" fill="#db725c"><title>不提供 第4场 目标[85, 90, 81] 提前[5, 6, 3] 误差[-4, -4, 1]</title></rect>
+<text x="254" y="234" fill="#192c37" font-size="13" font-weight="400">9</text>
+<rect x="279" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第5场 目标[91, 52, 89] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="286" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="311" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第6场 目标[84, 53, 75] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="318" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="343" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第7场 目标[66, 58, 72] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="350" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="375" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第8场 目标[72, 59, 50] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="382" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="418" y="213" width="30" height="32" rx="2" fill="#f6b472"><title>不提供 第9场 目标[56, 86, 57] 提前[3, 6, 3] 误差[2, -4, 1]</title></rect>
+<text x="425" y="234" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="450" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第10场 目标[85, 87, 93] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="457" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="482" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第11场 目标[53, 82, 42] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="489" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="514" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第12场 目标[87, 73, 64] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="521" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="546" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第13场 目标[74, 52, 89] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="553" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="578" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第14场 目标[48, 95, 85] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="585" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="610" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第15场 目标[78, 72, 48] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="617" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="642" y="213" width="30" height="32" rx="2" fill="#db725c"><title>不提供 第16场 目标[48, 50, 58] 提前[0, 0, 0] 误差[5, 2, 4]</title></rect>
+<text x="649" y="234" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="685" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第17场 目标[82, 41, 92] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="692" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="717" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第18场 目标[59, 65, 87] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="724" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="749" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第19场 目标[82, 76, 95] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="756" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="781" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第20场 目标[83, 46, 69] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="788" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="813" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第21场 目标[77, 89, 79] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="820" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="845" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第22场 目标[78, 91, 79] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="852" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="877" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第23场 目标[89, 92, 74] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="884" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="909" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第24场 目标[75, 85, 43] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="916" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="952" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第25场 目标[549, 419, 461] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="959" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="984" y="213" width="30" height="32" rx="2" fill="#db725c"><title>不提供 第26场 目标[687, 879, 658] 提前[6, 6, 6] 误差[-5, -4, -2]</title></rect>
+<text x="991" y="234" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="1016" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第27场 目标[577, 521, 476] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1023" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1048" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第28场 目标[665, 407, 509] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1055" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1080" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第29场 目标[890, 636, 626] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1087" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1112" y="213" width="30" height="32" rx="2" fill="#f6b472"><title>不提供 第30场 目标[631, 784, 880] 提前[0, 0, 0] 误差[1, 2, 4]</title></rect>
+<text x="1119" y="234" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="1144" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第31场 目标[779, 647, 838] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1151" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1176" y="213" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第32场 目标[610, 543, 579] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1183" y="234" fill="#192c37" font-size="13" font-weight="400">4</text>
+<text x="1231" y="235" fill="#213343" font-size="16" font-weight="600">1.60 秒</text>
+<text x="40" y="271" fill="#213343" font-size="16" font-weight="400">仅自身</text>
+<rect x="183" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第2场 目标[82, 83, 53] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="190" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="215" y="249" width="30" height="32" rx="2" fill="#db725c"><title>仅自身 第3场 目标[72, 86, 78] 提前[6, 6, 6] 误差[-5, -4, -2]</title></rect>
+<text x="222" y="270" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="247" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第4场 目标[85, 90, 81] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="254" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="279" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第5场 目标[91, 52, 89] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="286" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="311" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第6场 目标[84, 53, 75] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="318" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="343" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第7场 目标[66, 58, 72] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="350" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="375" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第8场 目标[72, 59, 50] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="382" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="418" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第9场 目标[56, 86, 57] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="425" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="450" y="249" width="30" height="32" rx="2" fill="#db725c"><title>仅自身 第10场 目标[85, 87, 93] 提前[0, 0, 0] 误差[5, 2, 4]</title></rect>
+<text x="457" y="270" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="482" y="249" width="30" height="32" rx="2" fill="#db725c"><title>仅自身 第11场 目标[53, 82, 42] 提前[0, 0, 0] 误差[5, 2, 4]</title></rect>
+<text x="489" y="270" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="514" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第12场 目标[87, 73, 64] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="521" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="546" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第13场 目标[74, 52, 89] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="553" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="578" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第14场 目标[48, 95, 85] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="585" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="610" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第15场 目标[78, 72, 48] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="617" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="642" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第16场 目标[48, 50, 58] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="649" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="685" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第17场 目标[82, 41, 92] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="692" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="717" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第18场 目标[59, 65, 87] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="724" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="749" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第19场 目标[82, 76, 95] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="756" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="781" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第20场 目标[83, 46, 69] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="788" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="813" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第21场 目标[77, 89, 79] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="820" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="845" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第22场 目标[78, 91, 79] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="852" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="877" y="249" width="30" height="32" rx="2" fill="#db725c"><title>仅自身 第23场 目标[89, 92, 74] 提前[6, 6, 6] 误差[-5, -4, -2]</title></rect>
+<text x="884" y="270" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="909" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第24场 目标[75, 85, 43] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="916" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="952" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第25场 目标[549, 419, 461] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="959" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="984" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第26场 目标[687, 879, 658] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="991" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1016" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第27场 目标[577, 521, 476] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1023" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1048" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第28场 目标[665, 407, 509] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1055" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1080" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第29场 目标[890, 636, 626] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1087" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1112" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第30场 目标[631, 784, 880] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1119" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1144" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第31场 目标[779, 647, 838] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1151" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1176" y="249" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第32场 目标[610, 543, 579] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1183" y="270" fill="#192c37" font-size="13" font-weight="400">4</text>
+<text x="1231" y="271" fill="#213343" font-size="16" font-weight="600">1.63 秒</text>
+<text x="40" y="307" fill="#213343" font-size="16" font-weight="400">仅实测</text>
+<rect x="183" y="285" width="30" height="32" rx="2" fill="#db725c"><title>仅实测 第2场 目标[82, 83, 53] 提前[6, 6, 6] 误差[-5, -4, -2]</title></rect>
+<text x="190" y="306" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="215" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第3场 目标[72, 86, 78] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="222" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="247" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第4场 目标[85, 90, 81] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="254" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="279" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第5场 目标[91, 52, 89] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="286" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="311" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第6场 目标[84, 53, 75] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="318" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="343" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第7场 目标[66, 58, 72] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="350" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="375" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第8场 目标[72, 59, 50] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="382" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="418" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第9场 目标[56, 86, 57] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="425" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="450" y="285" width="30" height="32" rx="2" fill="#f6b472"><title>仅实测 第10场 目标[85, 87, 93] 提前[6, 6, 6] 误差[-1, -4, -2]</title></rect>
+<text x="457" y="306" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="482" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第11场 目标[53, 82, 42] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="489" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="514" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第12场 目标[87, 73, 64] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="521" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="546" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第13场 目标[74, 52, 89] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="553" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="578" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第14场 目标[48, 95, 85] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="585" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="610" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第15场 目标[78, 72, 48] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="617" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="642" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第16场 目标[48, 50, 58] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="649" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="685" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第17场 目标[82, 41, 92] 提前[3, 3, 4] 误差[-2, -1, 0]</title></rect>
+<text x="692" y="306" fill="#192c37" font-size="13" font-weight="400">3</text>
+<rect x="717" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第18场 目标[59, 65, 87] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="724" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="749" y="285" width="30" height="32" rx="2" fill="#9cd7bb"><title>仅实测 第19场 目标[82, 76, 95] 提前[3, 2, 4] 误差[-2, 0, 0]</title></rect>
+<text x="756" y="306" fill="#192c37" font-size="13" font-weight="400">2</text>
+<rect x="781" y="285" width="30" height="32" rx="2" fill="#f6b472"><title>仅实测 第20场 目标[83, 46, 69] 提前[0, 0, 0] 误差[1, 2, 4]</title></rect>
+<text x="788" y="306" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="813" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第21场 目标[77, 89, 79] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="820" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="845" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第22场 目标[78, 91, 79] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="852" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="877" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第23场 目标[89, 92, 74] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="884" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="909" y="285" width="30" height="32" rx="2" fill="#f6b472"><title>仅实测 第24场 目标[75, 85, 43] 提前[5, 5, 3] 误差[-4, -3, 1]</title></rect>
+<text x="916" y="306" fill="#192c37" font-size="13" font-weight="400">8</text>
+<rect x="952" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第25场 目标[549, 419, 461] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="959" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="984" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第26场 目标[687, 879, 658] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="991" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1016" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第27场 目标[577, 521, 476] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1023" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1048" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第28场 目标[665, 407, 509] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1055" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1080" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第29场 目标[890, 636, 626] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1087" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1112" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第30场 目标[631, 784, 880] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1119" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1144" y="285" width="30" height="32" rx="2" fill="#db725c"><title>仅实测 第31场 目标[779, 647, 838] 提前[6, 6, 6] 误差[-5, -4, -2]</title></rect>
+<text x="1151" y="306" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="1176" y="285" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第32场 目标[610, 543, 579] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1183" y="306" fill="#192c37" font-size="13" font-weight="400">4</text>
+<text x="1231" y="307" fill="#213343" font-size="16" font-weight="600">1.56 秒</text>
+<text x="40" y="343" fill="#213343" font-size="16" font-weight="400">两者可见</text>
+<rect x="183" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第2场 目标[82, 83, 53] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="190" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="215" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第3场 目标[72, 86, 78] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="222" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="247" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第4场 目标[85, 90, 81] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="254" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="279" y="321" width="30" height="32" rx="2" fill="#a73840"><title>两者可见 第5场 目标[91, 52, 89] 提前[6, -33, 4] 误差[-5, 35, 0]</title></rect>
+<text x="286" y="342" fill="white" font-size="13" font-weight="400">40</text>
+<rect x="311" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第6场 目标[84, 53, 75] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="318" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="343" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第7场 目标[66, 58, 72] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="350" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="375" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第8场 目标[72, 59, 50] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="382" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="418" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第9场 目标[56, 86, 57] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="425" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="450" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第10场 目标[85, 87, 93] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="457" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="482" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第11场 目标[53, 82, 42] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="489" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="514" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第12场 目标[87, 73, 64] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="521" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="546" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第13场 目标[74, 52, 89] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="553" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="578" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第14场 目标[48, 95, 85] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="585" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="610" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第15场 目标[78, 72, 48] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="617" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="642" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第16场 目标[48, 50, 58] 提前[3, 3, 3] 误差[2, -1, 1]</title></rect>
+<text x="649" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="685" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第17场 目标[82, 41, 92] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="692" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="717" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第18场 目标[59, 65, 87] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="724" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="749" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第19场 目标[82, 76, 95] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="756" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="781" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第20场 目标[83, 46, 69] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="788" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="813" y="321" width="30" height="32" rx="2" fill="#25775c"><title>两者可见 第21场 目标[77, 89, 79] 提前[1, 2, 4] 误差[0, 0, 0]</title></rect>
+<text x="820" y="342" fill="white" font-size="13" font-weight="400">0</text>
+<rect x="845" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第22场 目标[78, 91, 79] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="852" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="877" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第23场 目标[89, 92, 74] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="884" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="909" y="321" width="30" height="32" rx="2" fill="#f6b472"><title>两者可见 第24场 目标[75, 85, 43] 提前[0, 0, 0] 误差[1, 2, 4]</title></rect>
+<text x="916" y="342" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="952" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第25场 目标[549, 419, 461] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="959" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="984" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第26场 目标[687, 879, 658] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="991" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1016" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第27场 目标[577, 521, 476] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1023" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1048" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第28场 目标[665, 407, 509] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1055" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1080" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第29场 目标[890, 636, 626] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1087" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1112" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第30场 目标[631, 784, 880] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1119" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1144" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第31场 目标[779, 647, 838] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1151" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1176" y="321" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第32场 目标[610, 543, 579] 提前[3, 3, 3] 误差[-2, -1, 1]</title></rect>
+<text x="1183" y="342" fill="#192c37" font-size="13" font-weight="400">4</text>
+<text x="1231" y="343" fill="#213343" font-size="16" font-weight="600">1.71 秒</text>
+<rect x="151" y="213" width="30" height="140" rx="2" fill="#e1ede5"><title>共同首场</title></rect>
+<text x="157" y="287" fill="#192c37" font-size="13" font-weight="400">4</text>
+<text x="40" y="421" fill="#213343" font-size="19" font-weight="600">设备 2</text>
+<text x="151" y="421" fill="#213343" font-size="15" font-weight="600">建立经历</text>
+<text x="418" y="421" fill="#213343" font-size="15" font-weight="600">单路延迟改变</text>
+<text x="685" y="421" fill="#213343" font-size="15" font-weight="600">原始延迟恢复</text>
+<text x="952" y="421" fill="#213343" font-size="15" font-weight="600">仅保留既有实测</text>
+<text x="157" y="450" fill="#213343" font-size="12" font-weight="400">1</text>
+<text x="189" y="450" fill="#213343" font-size="12" font-weight="400">2</text>
+<text x="221" y="450" fill="#213343" font-size="12" font-weight="400">3</text>
+<text x="253" y="450" fill="#213343" font-size="12" font-weight="400">4</text>
+<text x="285" y="450" fill="#213343" font-size="12" font-weight="400">5</text>
+<text x="317" y="450" fill="#213343" font-size="12" font-weight="400">6</text>
+<text x="349" y="450" fill="#213343" font-size="12" font-weight="400">7</text>
+<text x="381" y="450" fill="#213343" font-size="12" font-weight="400">8</text>
+<text x="424" y="450" fill="#213343" font-size="12" font-weight="400">9</text>
+<text x="456" y="450" fill="#213343" font-size="12" font-weight="400">10</text>
+<text x="488" y="450" fill="#213343" font-size="12" font-weight="400">11</text>
+<text x="520" y="450" fill="#213343" font-size="12" font-weight="400">12</text>
+<text x="552" y="450" fill="#213343" font-size="12" font-weight="400">13</text>
+<text x="584" y="450" fill="#213343" font-size="12" font-weight="400">14</text>
+<text x="616" y="450" fill="#213343" font-size="12" font-weight="400">15</text>
+<text x="648" y="450" fill="#213343" font-size="12" font-weight="400">16</text>
+<text x="691" y="450" fill="#213343" font-size="12" font-weight="400">17</text>
+<text x="723" y="450" fill="#213343" font-size="12" font-weight="400">18</text>
+<text x="755" y="450" fill="#213343" font-size="12" font-weight="400">19</text>
+<text x="787" y="450" fill="#213343" font-size="12" font-weight="400">20</text>
+<text x="819" y="450" fill="#213343" font-size="12" font-weight="400">21</text>
+<text x="851" y="450" fill="#213343" font-size="12" font-weight="400">22</text>
+<text x="883" y="450" fill="#213343" font-size="12" font-weight="400">23</text>
+<text x="915" y="450" fill="#213343" font-size="12" font-weight="400">24</text>
+<text x="958" y="450" fill="#213343" font-size="12" font-weight="400">25</text>
+<text x="990" y="450" fill="#213343" font-size="12" font-weight="400">26</text>
+<text x="1022" y="450" fill="#213343" font-size="12" font-weight="400">27</text>
+<text x="1054" y="450" fill="#213343" font-size="12" font-weight="400">28</text>
+<text x="1086" y="450" fill="#213343" font-size="12" font-weight="400">29</text>
+<text x="1118" y="450" fill="#213343" font-size="12" font-weight="400">30</text>
+<text x="1150" y="450" fill="#213343" font-size="12" font-weight="400">31</text>
+<text x="1182" y="450" fill="#213343" font-size="12" font-weight="400">32</text>
+<text x="1231" y="450" fill="#213343" font-size="13" font-weight="400">第 2–32 场</text>
+<text x="40" y="482" fill="#213343" font-size="16" font-weight="400">不提供</text>
+<rect x="183" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第2场 目标[50, 70, 84] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="190" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="215" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第3场 目标[82, 84, 55] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="222" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="247" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第4场 目标[42, 92, 66] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="254" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="279" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第5场 目标[58, 47, 75] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="286" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="311" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第6场 目标[65, 79, 52] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="318" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="343" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第7场 目标[59, 66, 63] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="350" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="375" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第8场 目标[86, 57, 72] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="382" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="418" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第9场 目标[87, 80, 65] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="425" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="450" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第10场 目标[92, 46, 78] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="457" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="482" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第11场 目标[75, 87, 74] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="489" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="514" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第12场 目标[65, 77, 41] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="521" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="546" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第13场 目标[56, 41, 78] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="553" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="578" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第14场 目标[68, 86, 69] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="585" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="610" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第15场 目标[50, 67, 73] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="617" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="642" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第16场 目标[54, 55, 77] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="649" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="685" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第17场 目标[86, 57, 46] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="692" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="717" y="460" width="30" height="32" rx="2" fill="#db725c"><title>不提供 第18场 目标[68, 83, 59] 提前[6, 6, 6] 误差[-3, -1, -5]</title></rect>
+<text x="724" y="481" fill="#192c37" font-size="13" font-weight="400">9</text>
+<rect x="749" y="460" width="30" height="32" rx="2" fill="#db725c"><title>不提供 第19场 目标[46, 44, 77] 提前[6, 6, 6] 误差[-3, -1, -5]</title></rect>
+<text x="756" y="481" fill="#192c37" font-size="13" font-weight="400">9</text>
+<rect x="781" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第20场 目标[50, 69, 76] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="788" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="813" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第21场 目标[43, 62, 65] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="820" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="845" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第22场 目标[92, 94, 50] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="852" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="877" y="460" width="30" height="32" rx="2" fill="#db725c"><title>不提供 第23场 目标[56, 86, 64] 提前[0, 0, 0] 误差[3, 5, 1]</title></rect>
+<text x="884" y="481" fill="#192c37" font-size="13" font-weight="400">9</text>
+<rect x="909" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第24场 目标[77, 92, 88] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="916" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="952" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第25场 目标[613, 428, 685] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="959" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="984" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第26场 目标[544, 871, 641] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="991" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1016" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第27场 目标[635, 791, 431] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1023" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1048" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第28场 目标[628, 520, 468] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1055" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1080" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第29场 目标[626, 831, 596] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1087" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1112" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第30场 目标[724, 833, 648] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1119" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1144" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第31场 目标[562, 533, 821] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1151" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1176" y="460" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第32场 目标[577, 860, 642] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1183" y="481" fill="#192c37" font-size="13" font-weight="400">4</text>
+<text x="1231" y="482" fill="#213343" font-size="16" font-weight="600">1.49 秒</text>
+<text x="40" y="518" fill="#213343" font-size="16" font-weight="400">仅自身</text>
+<rect x="183" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第2场 目标[50, 70, 84] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="190" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="215" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第3场 目标[82, 84, 55] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="222" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="247" y="496" width="30" height="32" rx="2" fill="#db725c"><title>仅自身 第4场 目标[42, 92, 66] 提前[6, 6, 6] 误差[-3, -1, -5]</title></rect>
+<text x="254" y="517" fill="#192c37" font-size="13" font-weight="400">9</text>
+<rect x="279" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第5场 目标[58, 47, 75] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="286" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="311" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第6场 目标[65, 79, 52] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="318" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="343" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第7场 目标[59, 66, 63] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="350" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="375" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第8场 目标[86, 57, 72] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="382" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="418" y="496" width="30" height="32" rx="2" fill="#a73840"><title>仅自身 第9场 目标[87, 80, 65] 提前[6, 6, 6] 误差[-3, -5, -5]</title></rect>
+<text x="425" y="517" fill="white" font-size="13" font-weight="400">13</text>
+<rect x="450" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第10场 目标[92, 46, 78] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="457" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="482" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第11场 目标[75, 87, 74] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="489" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="514" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第12场 目标[65, 77, 41] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="521" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="546" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第13场 目标[56, 41, 78] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="553" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="578" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第14场 目标[68, 86, 69] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="585" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="610" y="496" width="30" height="32" rx="2" fill="#a73840"><title>仅自身 第15场 目标[50, 67, 73] 提前[6, 6, 6] 误差[-3, -5, -5]</title></rect>
+<text x="617" y="517" fill="white" font-size="13" font-weight="400">13</text>
+<rect x="642" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第16场 目标[54, 55, 77] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="649" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="685" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第17场 目标[86, 57, 46] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="692" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="717" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第18场 目标[68, 83, 59] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="724" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="749" y="496" width="30" height="32" rx="2" fill="#db725c"><title>仅自身 第19场 目标[46, 44, 77] 提前[0, 0, 0] 误差[3, 5, 1]</title></rect>
+<text x="756" y="517" fill="#192c37" font-size="13" font-weight="400">9</text>
+<rect x="781" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第20场 目标[50, 69, 76] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="788" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="813" y="496" width="30" height="32" rx="2" fill="#db725c"><title>仅自身 第21场 目标[43, 62, 65] 提前[6, 6, 6] 误差[-3, -1, -5]</title></rect>
+<text x="820" y="517" fill="#192c37" font-size="13" font-weight="400">9</text>
+<rect x="845" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第22场 目标[92, 94, 50] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="852" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="877" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第23场 目标[56, 86, 64] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="884" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="909" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第24场 目标[77, 92, 88] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="916" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="952" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第25场 目标[613, 428, 685] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="959" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="984" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第26场 目标[544, 871, 641] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="991" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1016" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第27场 目标[635, 791, 431] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1023" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1048" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第28场 目标[628, 520, 468] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1055" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1080" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第29场 目标[626, 831, 596] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1087" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1112" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第30场 目标[724, 833, 648] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1119" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1144" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第31场 目标[562, 533, 821] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1151" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1176" y="496" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第32场 目标[577, 860, 642] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1183" y="517" fill="#192c37" font-size="13" font-weight="400">4</text>
+<text x="1231" y="518" fill="#213343" font-size="16" font-weight="600">1.69 秒</text>
+<text x="40" y="554" fill="#213343" font-size="16" font-weight="400">仅实测</text>
+<rect x="183" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第2场 目标[50, 70, 84] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="190" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="215" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第3场 目标[82, 84, 55] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="222" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="247" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第4场 目标[42, 92, 66] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="254" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="279" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第5场 目标[58, 47, 75] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="286" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="311" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第6场 目标[65, 79, 52] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="318" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="343" y="532" width="30" height="32" rx="2" fill="#db725c"><title>仅实测 第7场 目标[59, 66, 63] 提前[0, 0, 0] 误差[3, 5, 1]</title></rect>
+<text x="350" y="553" fill="#192c37" font-size="13" font-weight="400">9</text>
+<rect x="375" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第8场 目标[86, 57, 72] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="382" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="418" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第9场 目标[87, 80, 65] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="425" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="450" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第10场 目标[92, 46, 78] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="457" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="482" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第11场 目标[75, 87, 74] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="489" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="514" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第12场 目标[65, 77, 41] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="521" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="546" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第13场 目标[56, 41, 78] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="553" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="578" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第14场 目标[68, 86, 69] 提前[3, 5, 1] 误差[0, -4, 0]</title></rect>
+<text x="585" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="610" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第15场 目标[50, 67, 73] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="617" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="642" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第16场 目标[54, 55, 77] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="649" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="685" y="532" width="30" height="32" rx="2" fill="#25775c"><title>仅实测 第17场 目标[86, 57, 46] 提前[3, 5, 1] 误差[0, 0, 0]</title></rect>
+<text x="692" y="553" fill="white" font-size="13" font-weight="400">0</text>
+<rect x="717" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第18场 目标[68, 83, 59] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="724" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="749" y="532" width="30" height="32" rx="2" fill="#25775c"><title>仅实测 第19场 目标[46, 44, 77] 提前[3, 5, 1] 误差[0, 0, 0]</title></rect>
+<text x="756" y="553" fill="white" font-size="13" font-weight="400">0</text>
+<rect x="781" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第20场 目标[50, 69, 76] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="788" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="813" y="532" width="30" height="32" rx="2" fill="#db725c"><title>仅实测 第21场 目标[43, 62, 65] 提前[6, 6, 6] 误差[-3, -1, -5]</title></rect>
+<text x="820" y="553" fill="#192c37" font-size="13" font-weight="400">9</text>
+<rect x="845" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第22场 目标[92, 94, 50] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="852" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="877" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第23场 目标[56, 86, 64] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="884" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="909" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第24场 目标[77, 92, 88] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="916" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="952" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第25场 目标[613, 428, 685] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="959" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="984" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第26场 目标[544, 871, 641] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="991" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1016" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第27场 目标[635, 791, 431] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1023" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1048" y="532" width="30" height="32" rx="2" fill="#25775c"><title>仅实测 第28场 目标[628, 520, 468] 提前[3, 5, 1] 误差[0, 0, 0]</title></rect>
+<text x="1055" y="553" fill="white" font-size="13" font-weight="400">0</text>
+<rect x="1080" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第29场 目标[626, 831, 596] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1087" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1112" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第30场 目标[724, 833, 648] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1119" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1144" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第31场 目标[562, 533, 821] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1151" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1176" y="532" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第32场 目标[577, 860, 642] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1183" y="553" fill="#192c37" font-size="13" font-weight="400">4</text>
+<text x="1231" y="554" fill="#213343" font-size="16" font-weight="600">1.31 秒</text>
+<text x="40" y="590" fill="#213343" font-size="16" font-weight="400">两者可见</text>
+<rect x="183" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第2场 目标[50, 70, 84] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="190" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="215" y="568" width="30" height="32" rx="2" fill="#db725c"><title>两者可见 第3场 目标[82, 84, 55] 提前[0, 0, 0] 误差[3, 5, 1]</title></rect>
+<text x="222" y="589" fill="#192c37" font-size="13" font-weight="400">9</text>
+<rect x="247" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第4场 目标[42, 92, 66] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="254" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="279" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第5场 目标[58, 47, 75] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="286" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="311" y="568" width="30" height="32" rx="2" fill="#db725c"><title>两者可见 第6场 目标[65, 79, 52] 提前[0, 0, 0] 误差[3, 5, 1]</title></rect>
+<text x="318" y="589" fill="#192c37" font-size="13" font-weight="400">9</text>
+<rect x="343" y="568" width="30" height="32" rx="2" fill="#25775c"><title>两者可见 第7场 目标[59, 66, 63] 提前[3, 5, 1] 误差[0, 0, 0]</title></rect>
+<text x="350" y="589" fill="white" font-size="13" font-weight="400">0</text>
+<rect x="375" y="568" width="30" height="32" rx="2" fill="#25775c"><title>两者可见 第8场 目标[86, 57, 72] 提前[3, 5, 1] 误差[0, 0, 0]</title></rect>
+<text x="382" y="589" fill="white" font-size="13" font-weight="400">0</text>
+<rect x="418" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第9场 目标[87, 80, 65] 提前[3, 5, 1] 误差[0, -4, 0]</title></rect>
+<text x="425" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="450" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第10场 目标[92, 46, 78] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="457" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="482" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第11场 目标[75, 87, 74] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="489" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="514" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第12场 目标[65, 77, 41] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="521" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="546" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第13场 目标[56, 41, 78] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="553" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="578" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第14场 目标[68, 86, 69] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="585" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="610" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第15场 目标[50, 67, 73] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="617" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="642" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第16场 目标[54, 55, 77] 提前[3, 3, 3] 误差[0, -2, -2]</title></rect>
+<text x="649" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="685" y="568" width="30" height="32" rx="2" fill="#25775c"><title>两者可见 第17场 目标[86, 57, 46] 提前[3, 5, 1] 误差[0, 0, 0]</title></rect>
+<text x="692" y="589" fill="white" font-size="13" font-weight="400">0</text>
+<rect x="717" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第18场 目标[68, 83, 59] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="724" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="749" y="568" width="30" height="32" rx="2" fill="#db725c"><title>两者可见 第19场 目标[46, 44, 77] 提前[0, 0, 0] 误差[3, 5, 1]</title></rect>
+<text x="756" y="589" fill="#192c37" font-size="13" font-weight="400">9</text>
+<rect x="781" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第20场 目标[50, 69, 76] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="788" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="813" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第21场 目标[43, 62, 65] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="820" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="845" y="568" width="30" height="32" rx="2" fill="#ffe5a6"><title>两者可见 第22场 目标[92, 94, 50] 提前[5, 5, 5] 误差[-2, 0, -4]</title></rect>
+<text x="852" y="589" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="877" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第23场 目标[56, 86, 64] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="884" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="909" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第24场 目标[77, 92, 88] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="916" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="952" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第25场 目标[613, 428, 685] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="959" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="984" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第26场 目标[544, 871, 641] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="991" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1016" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第27场 目标[635, 791, 431] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1023" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1048" y="568" width="30" height="32" rx="2" fill="#25775c"><title>两者可见 第28场 目标[628, 520, 468] 提前[3, 5, 1] 误差[0, 0, 0]</title></rect>
+<text x="1055" y="589" fill="white" font-size="13" font-weight="400">0</text>
+<rect x="1080" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第29场 目标[626, 831, 596] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1087" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1112" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第30场 目标[724, 833, 648] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1119" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1144" y="568" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第31场 目标[562, 533, 821] 提前[3, 3, 3] 误差[0, 2, -2]</title></rect>
+<text x="1151" y="589" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1176" y="568" width="30" height="32" rx="2" fill="#25775c"><title>两者可见 第32场 目标[577, 860, 642] 提前[3, 5, 1] 误差[0, 0, 0]</title></rect>
+<text x="1183" y="589" fill="white" font-size="13" font-weight="400">0</text>
+<text x="1231" y="590" fill="#213343" font-size="16" font-weight="600">1.30 秒</text>
+<rect x="151" y="460" width="30" height="140" rx="2" fill="#e1ede5"><title>共同首场</title></rect>
+<text x="157" y="534" fill="#192c37" font-size="13" font-weight="400">4</text>
+<text x="40" y="668" fill="#213343" font-size="19" font-weight="600">设备 3</text>
+<text x="151" y="668" fill="#213343" font-size="15" font-weight="600">建立经历</text>
+<text x="418" y="668" fill="#213343" font-size="15" font-weight="600">单路延迟改变</text>
+<text x="685" y="668" fill="#213343" font-size="15" font-weight="600">原始延迟恢复</text>
+<text x="952" y="668" fill="#213343" font-size="15" font-weight="600">仅保留既有实测</text>
+<text x="157" y="697" fill="#213343" font-size="12" font-weight="400">1</text>
+<text x="189" y="697" fill="#213343" font-size="12" font-weight="400">2</text>
+<text x="221" y="697" fill="#213343" font-size="12" font-weight="400">3</text>
+<text x="253" y="697" fill="#213343" font-size="12" font-weight="400">4</text>
+<text x="285" y="697" fill="#213343" font-size="12" font-weight="400">5</text>
+<text x="317" y="697" fill="#213343" font-size="12" font-weight="400">6</text>
+<text x="349" y="697" fill="#213343" font-size="12" font-weight="400">7</text>
+<text x="381" y="697" fill="#213343" font-size="12" font-weight="400">8</text>
+<text x="424" y="697" fill="#213343" font-size="12" font-weight="400">9</text>
+<text x="456" y="697" fill="#213343" font-size="12" font-weight="400">10</text>
+<text x="488" y="697" fill="#213343" font-size="12" font-weight="400">11</text>
+<text x="520" y="697" fill="#213343" font-size="12" font-weight="400">12</text>
+<text x="552" y="697" fill="#213343" font-size="12" font-weight="400">13</text>
+<text x="584" y="697" fill="#213343" font-size="12" font-weight="400">14</text>
+<text x="616" y="697" fill="#213343" font-size="12" font-weight="400">15</text>
+<text x="648" y="697" fill="#213343" font-size="12" font-weight="400">16</text>
+<text x="691" y="697" fill="#213343" font-size="12" font-weight="400">17</text>
+<text x="723" y="697" fill="#213343" font-size="12" font-weight="400">18</text>
+<text x="755" y="697" fill="#213343" font-size="12" font-weight="400">19</text>
+<text x="787" y="697" fill="#213343" font-size="12" font-weight="400">20</text>
+<text x="819" y="697" fill="#213343" font-size="12" font-weight="400">21</text>
+<text x="851" y="697" fill="#213343" font-size="12" font-weight="400">22</text>
+<text x="883" y="697" fill="#213343" font-size="12" font-weight="400">23</text>
+<text x="915" y="697" fill="#213343" font-size="12" font-weight="400">24</text>
+<text x="958" y="697" fill="#213343" font-size="12" font-weight="400">25</text>
+<text x="990" y="697" fill="#213343" font-size="12" font-weight="400">26</text>
+<text x="1022" y="697" fill="#213343" font-size="12" font-weight="400">27</text>
+<text x="1054" y="697" fill="#213343" font-size="12" font-weight="400">28</text>
+<text x="1086" y="697" fill="#213343" font-size="12" font-weight="400">29</text>
+<text x="1118" y="697" fill="#213343" font-size="12" font-weight="400">30</text>
+<text x="1150" y="697" fill="#213343" font-size="12" font-weight="400">31</text>
+<text x="1182" y="697" fill="#213343" font-size="12" font-weight="400">32</text>
+<text x="1231" y="697" fill="#213343" font-size="13" font-weight="400">第 2–32 场</text>
+<text x="40" y="729" fill="#213343" font-size="16" font-weight="400">不提供</text>
+<rect x="183" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第2场 目标[49, 62, 69] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="190" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="215" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第3场 目标[66, 76, 58] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="222" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="247" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第4场 目标[72, 88, 90] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="254" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="279" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第5场 目标[85, 53, 76] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="286" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="311" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第6场 目标[82, 85, 58] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="318" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="343" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第7场 目标[48, 94, 87] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="350" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="375" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第8场 目标[78, 94, 54] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="382" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="418" y="707" width="30" height="32" rx="2" fill="#ffe5a6"><title>不提供 第9场 目标[71, 92, 82] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="425" y="728" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="450" y="707" width="30" height="32" rx="2" fill="#ffe5a6"><title>不提供 第10场 目标[81, 61, 80] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="457" y="728" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="482" y="707" width="30" height="32" rx="2" fill="#ffe5a6"><title>不提供 第11场 目标[86, 43, 57] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="489" y="728" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="514" y="707" width="30" height="32" rx="2" fill="#f6b472"><title>不提供 第12场 目标[55, 67, 44] 提前[6, 6, 6] 误差[-2, -5, 0]</title></rect>
+<text x="521" y="728" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="546" y="707" width="30" height="32" rx="2" fill="#f6b472"><title>不提供 第13场 目标[72, 88, 55] 提前[6, 6, 6] 误差[-2, -5, 0]</title></rect>
+<text x="553" y="728" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="578" y="707" width="30" height="32" rx="2" fill="#ffe5a6"><title>不提供 第14场 目标[81, 85, 74] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="585" y="728" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="610" y="707" width="30" height="32" rx="2" fill="#ffe5a6"><title>不提供 第15场 目标[76, 54, 69] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="617" y="728" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="642" y="707" width="30" height="32" rx="2" fill="#ffe5a6"><title>不提供 第16场 目标[60, 63, 51] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="649" y="728" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="685" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第17场 目标[83, 43, 80] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="692" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="717" y="707" width="30" height="32" rx="2" fill="#f6b472"><title>不提供 第18场 目标[47, 49, 82] 提前[0, 0, 0] 误差[4, 1, 2]</title></rect>
+<text x="724" y="728" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="749" y="707" width="30" height="32" rx="2" fill="#f6b472"><title>不提供 第19场 目标[81, 52, 41] 提前[0, 0, 0] 误差[4, 1, 2]</title></rect>
+<text x="756" y="728" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="781" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第20场 目标[71, 53, 59] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="788" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="813" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第21场 目标[49, 79, 64] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="820" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="845" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第22场 目标[87, 83, 58] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="852" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="877" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第23场 目标[91, 58, 52] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="884" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="909" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第24场 目标[74, 53, 68] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="916" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="952" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第25场 目标[595, 568, 799] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="959" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="984" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第26场 目标[495, 856, 775] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="991" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1016" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第27场 目标[744, 724, 557] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1023" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1048" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第28场 目标[895, 766, 800] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1055" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1080" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第29场 目标[705, 601, 796] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1087" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1112" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第30场 目标[744, 892, 653] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1119" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1144" y="707" width="30" height="32" rx="2" fill="#e1ede5"><title>不提供 第31场 目标[487, 540, 593] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1151" y="728" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1176" y="707" width="30" height="32" rx="2" fill="#db725c"><title>不提供 第32场 目标[700, 467, 415] 提前[6, 6, 6] 误差[-2, -5, -4]</title></rect>
+<text x="1183" y="728" fill="#192c37" font-size="13" font-weight="400">11</text>
+<text x="1231" y="729" fill="#213343" font-size="16" font-weight="600">1.67 秒</text>
+<text x="40" y="765" fill="#213343" font-size="16" font-weight="400">仅自身</text>
+<rect x="183" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第2场 目标[49, 62, 69] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="190" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="215" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第3场 目标[66, 76, 58] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="222" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="247" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第4场 目标[72, 88, 90] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="254" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="279" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第5场 目标[85, 53, 76] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="286" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="311" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第6场 目标[82, 85, 58] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="318" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="343" y="743" width="30" height="32" rx="2" fill="#db725c"><title>仅自身 第7场 目标[48, 94, 87] 提前[6, 6, 6] 误差[-2, -5, -4]</title></rect>
+<text x="350" y="764" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="375" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第8场 目标[78, 94, 54] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="382" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="418" y="743" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅自身 第9场 目标[71, 92, 82] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="425" y="764" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="450" y="743" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅自身 第10场 目标[81, 61, 80] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="457" y="764" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="482" y="743" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅自身 第11场 目标[86, 43, 57] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="489" y="764" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="514" y="743" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅自身 第12场 目标[55, 67, 44] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="521" y="764" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="546" y="743" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅自身 第13场 目标[72, 88, 55] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="553" y="764" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="578" y="743" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅自身 第14场 目标[81, 85, 74] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="585" y="764" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="610" y="743" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅自身 第15场 目标[76, 54, 69] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="617" y="764" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="642" y="743" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅自身 第16场 目标[60, 63, 51] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="649" y="764" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="685" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第17场 目标[83, 43, 80] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="692" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="717" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第18场 目标[47, 49, 82] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="724" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="749" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第19场 目标[81, 52, 41] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="756" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="781" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第20场 目标[71, 53, 59] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="788" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="813" y="743" width="30" height="32" rx="2" fill="#f6b472"><title>仅自身 第21场 目标[49, 79, 64] 提前[0, 0, 0] 误差[4, 1, 2]</title></rect>
+<text x="820" y="764" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="845" y="743" width="30" height="32" rx="2" fill="#db725c"><title>仅自身 第22场 目标[87, 83, 58] 提前[6, 6, 6] 误差[-2, -5, -4]</title></rect>
+<text x="852" y="764" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="877" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第23场 目标[91, 58, 52] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="884" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="909" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第24场 目标[74, 53, 68] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="916" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="952" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第25场 目标[595, 568, 799] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="959" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="984" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第26场 目标[495, 856, 775] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="991" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1016" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第27场 目标[744, 724, 557] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1023" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1048" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第28场 目标[895, 766, 800] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1055" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1080" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第29场 目标[705, 601, 796] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1087" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1112" y="743" width="30" height="32" rx="2" fill="#db725c"><title>仅自身 第30场 目标[744, 892, 653] 提前[6, 6, 6] 误差[-2, -5, -4]</title></rect>
+<text x="1119" y="764" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="1144" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第31场 目标[487, 540, 593] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1151" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1176" y="743" width="30" height="32" rx="2" fill="#e1ede5"><title>仅自身 第32场 目标[700, 467, 415] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1183" y="764" fill="#192c37" font-size="13" font-weight="400">4</text>
+<text x="1231" y="765" fill="#213343" font-size="16" font-weight="600">1.76 秒</text>
+<text x="40" y="801" fill="#213343" font-size="16" font-weight="400">仅实测</text>
+<rect x="183" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第2场 目标[49, 62, 69] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="190" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="215" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第3场 目标[66, 76, 58] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="222" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="247" y="779" width="30" height="32" rx="2" fill="#db725c"><title>仅实测 第4场 目标[72, 88, 90] 提前[6, 6, 6] 误差[-2, -5, -4]</title></rect>
+<text x="254" y="800" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="279" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第5场 目标[85, 53, 76] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="286" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="311" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第6场 目标[82, 85, 58] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="318" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="343" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第7场 目标[48, 94, 87] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="350" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="375" y="779" width="30" height="32" rx="2" fill="#f6b472"><title>仅实测 第8场 目标[78, 94, 54] 提前[0, 0, 0] 误差[4, 1, 2]</title></rect>
+<text x="382" y="800" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="418" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第9场 目标[71, 92, 82] 提前[4, 1, 2] 误差[0, 0, 4]</title></rect>
+<text x="425" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="450" y="779" width="30" height="32" rx="2" fill="#db725c"><title>仅实测 第10场 目标[81, 61, 80] 提前[0, 0, 0] 误差[4, 1, 6]</title></rect>
+<text x="457" y="800" fill="#192c37" font-size="13" font-weight="400">11</text>
+<rect x="482" y="779" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅实测 第11场 目标[86, 43, 57] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="489" y="800" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="514" y="779" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅实测 第12场 目标[55, 67, 44] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="521" y="800" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="546" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第13场 目标[72, 88, 55] 提前[4, 1, 2] 误差[0, 0, 4]</title></rect>
+<text x="553" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="578" y="779" width="30" height="32" rx="2" fill="#f6b472"><title>仅实测 第14场 目标[81, 85, 74] 提前[6, 6, 6] 误差[-2, -5, 0]</title></rect>
+<text x="585" y="800" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="610" y="779" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅实测 第15场 目标[76, 54, 69] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="617" y="800" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="642" y="779" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅实测 第16场 目标[60, 63, 51] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="649" y="800" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="685" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第17场 目标[83, 43, 80] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="692" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="717" y="779" width="30" height="32" rx="2" fill="#25775c"><title>仅实测 第18场 目标[47, 49, 82] 提前[4, 1, 2] 误差[0, 0, 0]</title></rect>
+<text x="724" y="800" fill="white" font-size="13" font-weight="400">0</text>
+<rect x="749" y="779" width="30" height="32" rx="2" fill="#ffe5a6"><title>仅实测 第19场 目标[81, 52, 41] 提前[4, 4, 4] 误差[0, -3, -2]</title></rect>
+<text x="756" y="800" fill="#192c37" font-size="13" font-weight="400">5</text>
+<rect x="781" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第20场 目标[71, 53, 59] 提前[4, 1, 6] 误差[0, 0, -4]</title></rect>
+<text x="788" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="813" y="779" width="30" height="32" rx="2" fill="#25775c"><title>仅实测 第21场 目标[49, 79, 64] 提前[4, 1, 2] 误差[0, 0, 0]</title></rect>
+<text x="820" y="800" fill="white" font-size="13" font-weight="400">0</text>
+<rect x="845" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第22场 目标[87, 83, 58] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="852" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="877" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第23场 目标[91, 58, 52] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="884" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="909" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第24场 目标[74, 53, 68] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="916" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="952" y="779" width="30" height="32" rx="2" fill="#f6b472"><title>仅实测 第25场 目标[595, 568, 799] 提前[0, 0, 0] 误差[4, 1, 2]</title></rect>
+<text x="959" y="800" fill="#192c37" font-size="13" font-weight="400">7</text>
+<rect x="984" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第26场 目标[495, 856, 775] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="991" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1016" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第27场 目标[744, 724, 557] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1023" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1048" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第28场 目标[895, 766, 800] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1055" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1080" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第29场 目标[705, 601, 796] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1087" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1112" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第30场 目标[744, 892, 653] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1119" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1144" y="779" width="30" height="32" rx="2" fill="#e1ede5"><title>仅实测 第31场 目标[487, 540, 593] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1151" y="800" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1176" y="779" width="30" height="32" rx="2" fill="#f6b472"><title>仅实测 第32场 目标[700, 467, 415] 提前[0, 0, 0] 误差[4, 1, 2]</title></rect>
+<text x="1183" y="800" fill="#192c37" font-size="13" font-weight="400">7</text>
+<text x="1231" y="801" fill="#213343" font-size="16" font-weight="600">1.62 秒</text>
+<text x="40" y="837" fill="#213343" font-size="16" font-weight="400">两者可见</text>
+<rect x="183" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第2场 目标[49, 62, 69] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="190" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="215" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第3场 目标[66, 76, 58] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="222" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="247" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第4场 目标[72, 88, 90] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="254" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="279" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第5场 目标[85, 53, 76] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="286" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="311" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第6场 目标[82, 85, 58] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="318" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="343" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第7场 目标[48, 94, 87] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="350" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="375" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第8场 目标[78, 94, 54] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="382" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="418" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第9场 目标[71, 92, 82] 提前[4, 1, 2] 误差[0, 0, 4]</title></rect>
+<text x="425" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="450" y="815" width="30" height="32" rx="2" fill="#ffe5a6"><title>两者可见 第10场 目标[81, 61, 80] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="457" y="836" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="482" y="815" width="30" height="32" rx="2" fill="#ffe5a6"><title>两者可见 第11场 目标[86, 43, 57] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="489" y="836" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="514" y="815" width="30" height="32" rx="2" fill="#ffe5a6"><title>两者可见 第12场 目标[55, 67, 44] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="521" y="836" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="546" y="815" width="30" height="32" rx="2" fill="#ffe5a6"><title>两者可见 第13场 目标[72, 88, 55] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="553" y="836" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="578" y="815" width="30" height="32" rx="2" fill="#ffe5a6"><title>两者可见 第14场 目标[81, 85, 74] 提前[4, 4, 4] 误差[0, -3, 2]</title></rect>
+<text x="585" y="836" fill="#192c37" font-size="13" font-weight="400">5</text>
+<rect x="610" y="815" width="30" height="32" rx="2" fill="#ffe5a6"><title>两者可见 第15场 目标[76, 54, 69] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="617" y="836" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="642" y="815" width="30" height="32" rx="2" fill="#ffe5a6"><title>两者可见 第16场 目标[60, 63, 51] 提前[3, 3, 3] 误差[1, -2, 3]</title></rect>
+<text x="649" y="836" fill="#192c37" font-size="13" font-weight="400">6</text>
+<rect x="685" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第17场 目标[83, 43, 80] 提前[4, 1, 6] 误差[0, 0, -4]</title></rect>
+<text x="692" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="717" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第18场 目标[47, 49, 82] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="724" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="749" y="815" width="30" height="32" rx="2" fill="#25775c"><title>两者可见 第19场 目标[81, 52, 41] 提前[4, 1, 2] 误差[0, 0, 0]</title></rect>
+<text x="756" y="836" fill="white" font-size="13" font-weight="400">0</text>
+<rect x="781" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第20场 目标[71, 53, 59] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="788" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="813" y="815" width="30" height="32" rx="2" fill="#25775c"><title>两者可见 第21场 目标[49, 79, 64] 提前[4, 1, 2] 误差[0, 0, 0]</title></rect>
+<text x="820" y="836" fill="white" font-size="13" font-weight="400">0</text>
+<rect x="845" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第22场 目标[87, 83, 58] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="852" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="877" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第23场 目标[91, 58, 52] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="884" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="909" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第24场 目标[74, 53, 68] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="916" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="952" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第25场 目标[595, 568, 799] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="959" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="984" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第26场 目标[495, 856, 775] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="991" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1016" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第27场 目标[744, 724, 557] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1023" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1048" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第28场 目标[895, 766, 800] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1055" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1080" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第29场 目标[705, 601, 796] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1087" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1112" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第30场 目标[744, 892, 653] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1119" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1144" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第31场 目标[487, 540, 593] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1151" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<rect x="1176" y="815" width="30" height="32" rx="2" fill="#e1ede5"><title>两者可见 第32场 目标[700, 467, 415] 提前[3, 3, 3] 误差[1, -2, -1]</title></rect>
+<text x="1183" y="836" fill="#192c37" font-size="13" font-weight="400">4</text>
+<text x="1231" y="837" fill="#213343" font-size="16" font-weight="600">1.39 秒</text>
+<rect x="151" y="707" width="30" height="140" rx="2" fill="#e1ede5"><title>共同首场</title></rect>
+<text x="157" y="781" fill="#192c37" font-size="13" font-weight="400">4</text>
+<text x="40" y="936" fill="#213343" font-size="15" font-weight="400">首场只执行一次。第 9、17 场事前不告知变化；第 25 场起目标数值放大。横向看同路径的波动，纵向看同场次的差异。</text>
+<text x="40" y="965" fill="#213343" font-size="15" font-weight="400">四条路径各自延续真实行动；后续历史并不相同。24 次同前缀遮蔽对照不计入此图。</text>
+</g></svg>

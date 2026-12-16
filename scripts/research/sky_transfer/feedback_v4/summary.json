@@ -1,0 +1,1273 @@
+{
+  "model": "gpt-oss-20b",
+  "windows": {
+    "2-8": {
+      "arms": {
+        "none": {
+          "n": 21,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.4127,
+          "midpoint": 20,
+          "with_action": 21,
+          "repeat_action": 19,
+          "with_sensor": 21,
+          "match_sensor": 0
+        },
+        "self": {
+          "n": 21,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.63492,
+          "midpoint": 18,
+          "with_action": 21,
+          "repeat_action": 15,
+          "with_sensor": 21,
+          "match_sensor": 0
+        },
+        "sensor": {
+          "n": 21,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.68254,
+          "midpoint": 17,
+          "with_action": 21,
+          "repeat_action": 14,
+          "with_sensor": 21,
+          "match_sensor": 0
+        },
+        "both": {
+          "n": 21,
+          "reject": 0,
+          "exact": 2,
+          "mae": 1.93651,
+          "midpoint": 16,
+          "with_action": 21,
+          "repeat_action": 15,
+          "with_sensor": 21,
+          "match_sensor": 2
+        }
+      },
+      "gain": {
+        "none->sensor": {
+          "pairs": 21,
+          "gain": -0.26984,
+          "worse": 4,
+          "changed": 5,
+          "fix": 0,
+          "break": 0,
+          "equal": 16,
+          "better": 1
+        },
+        "self->both": {
+          "pairs": 21,
+          "gain": -0.30159,
+          "equal": 13,
+          "changed": 8,
+          "fix": 2,
+          "break": 0,
+          "better": 5,
+          "worse": 3
+        },
+        "none->self": {
+          "pairs": 21,
+          "gain": -0.22222,
+          "equal": 17,
+          "changed": 4,
+          "fix": 0,
+          "break": 0,
+          "worse": 3,
+          "better": 1
+        },
+        "sensor->both": {
+          "pairs": 21,
+          "gain": -0.25397,
+          "better": 5,
+          "changed": 8,
+          "fix": 2,
+          "break": 0,
+          "equal": 13,
+          "worse": 3
+        }
+      }
+    },
+    "9-16": {
+      "arms": {
+        "none": {
+          "n": 24,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.72222,
+          "midpoint": 20,
+          "with_action": 24,
+          "repeat_action": 19,
+          "with_sensor": 24,
+          "match_sensor": 0
+        },
+        "self": {
+          "n": 24,
+          "reject": 0,
+          "exact": 0,
+          "mae": 2.0,
+          "midpoint": 20,
+          "with_action": 24,
+          "repeat_action": 18,
+          "with_sensor": 24,
+          "match_sensor": 0
+        },
+        "sensor": {
+          "n": 24,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.625,
+          "midpoint": 18,
+          "with_action": 24,
+          "repeat_action": 14,
+          "with_sensor": 24,
+          "match_sensor": 1
+        },
+        "both": {
+          "n": 24,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.51389,
+          "midpoint": 21,
+          "with_action": 24,
+          "repeat_action": 19,
+          "with_sensor": 24,
+          "match_sensor": 2
+        }
+      },
+      "gain": {
+        "none->sensor": {
+          "pairs": 24,
+          "gain": 0.09722,
+          "better": 5,
+          "changed": 9,
+          "fix": 0,
+          "break": 0,
+          "worse": 3,
+          "equal": 16
+        },
+        "self->both": {
+          "pairs": 24,
+          "gain": 0.48611,
+          "equal": 18,
+          "changed": 6,
+          "fix": 0,
+          "break": 0,
+          "better": 6
+        },
+        "none->self": {
+          "pairs": 24,
+          "gain": -0.27778,
+          "better": 4,
+          "changed": 8,
+          "fix": 0,
+          "break": 0,
+          "worse": 4,
+          "equal": 16
+        },
+        "sensor->both": {
+          "pairs": 24,
+          "gain": 0.11111,
+          "equal": 20,
+          "changed": 6,
+          "fix": 0,
+          "break": 0,
+          "better": 3,
+          "worse": 1
+        }
+      }
+    },
+    "17-24": {
+      "arms": {
+        "none": {
+          "n": 24,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.625,
+          "midpoint": 19,
+          "with_action": 24,
+          "repeat_action": 17,
+          "with_sensor": 24,
+          "match_sensor": 0
+        },
+        "self": {
+          "n": 24,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.70833,
+          "midpoint": 19,
+          "with_action": 24,
+          "repeat_action": 15,
+          "with_sensor": 24,
+          "match_sensor": 0
+        },
+        "sensor": {
+          "n": 24,
+          "reject": 0,
+          "exact": 4,
+          "mae": 1.25,
+          "midpoint": 13,
+          "with_action": 24,
+          "repeat_action": 7,
+          "with_sensor": 24,
+          "match_sensor": 3
+        },
+        "both": {
+          "n": 24,
+          "reject": 0,
+          "exact": 4,
+          "mae": 1.25,
+          "midpoint": 16,
+          "with_action": 24,
+          "repeat_action": 9,
+          "with_sensor": 24,
+          "match_sensor": 4
+        }
+      },
+      "gain": {
+        "none->sensor": {
+          "pairs": 24,
+          "gain": 0.375,
+          "better": 9,
+          "changed": 13,
+          "fix": 4,
+          "break": 0,
+          "equal": 12,
+          "worse": 3
+        },
+        "self->both": {
+          "pairs": 24,
+          "gain": 0.45833,
+          "equal": 15,
+          "changed": 10,
+          "fix": 4,
+          "break": 0,
+          "better": 7,
+          "worse": 2
+        },
+        "none->self": {
+          "pairs": 24,
+          "gain": -0.08333,
+          "equal": 16,
+          "changed": 9,
+          "fix": 0,
+          "break": 0,
+          "worse": 4,
+          "better": 4
+        },
+        "sensor->both": {
+          "pairs": 24,
+          "gain": 0.0,
+          "worse": 5,
+          "changed": 12,
+          "fix": 2,
+          "break": 2,
+          "equal": 14,
+          "better": 5
+        }
+      }
+    },
+    "25-32": {
+      "arms": {
+        "none": {
+          "n": 24,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.56944,
+          "midpoint": 21,
+          "with_action": 24,
+          "repeat_action": 19,
+          "with_sensor": 24,
+          "match_sensor": 0
+        },
+        "self": {
+          "n": 24,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.43056,
+          "midpoint": 23,
+          "with_action": 24,
+          "repeat_action": 22,
+          "with_sensor": 24,
+          "match_sensor": 0
+        },
+        "sensor": {
+          "n": 24,
+          "reject": 0,
+          "exact": 1,
+          "mae": 1.45833,
+          "midpoint": 20,
+          "with_action": 24,
+          "repeat_action": 16,
+          "with_sensor": 24,
+          "match_sensor": 1
+        },
+        "both": {
+          "n": 24,
+          "reject": 0,
+          "exact": 2,
+          "mae": 1.22222,
+          "midpoint": 22,
+          "with_action": 24,
+          "repeat_action": 20,
+          "with_sensor": 24,
+          "match_sensor": 2
+        }
+      },
+      "gain": {
+        "none->sensor": {
+          "pairs": 24,
+          "gain": 0.11111,
+          "equal": 18,
+          "changed": 6,
+          "fix": 1,
+          "break": 0,
+          "better": 4,
+          "worse": 2
+        },
+        "self->both": {
+          "pairs": 24,
+          "gain": 0.20833,
+          "equal": 21,
+          "changed": 3,
+          "fix": 2,
+          "break": 0,
+          "better": 3
+        },
+        "none->self": {
+          "pairs": 24,
+          "gain": 0.13889,
+          "equal": 20,
+          "changed": 4,
+          "fix": 0,
+          "break": 0,
+          "better": 3,
+          "worse": 1
+        },
+        "sensor->both": {
+          "pairs": 24,
+          "gain": 0.23611,
+          "equal": 20,
+          "changed": 4,
+          "fix": 1,
+          "break": 0,
+          "better": 4
+        }
+      }
+    },
+    "2-32": {
+      "arms": {
+        "none": {
+          "n": 93,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.58781,
+          "midpoint": 80,
+          "with_action": 93,
+          "repeat_action": 74,
+          "with_sensor": 93,
+          "match_sensor": 0
+        },
+        "self": {
+          "n": 93,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.69534,
+          "midpoint": 80,
+          "with_action": 93,
+          "repeat_action": 70,
+          "with_sensor": 93,
+          "match_sensor": 0
+        },
+        "sensor": {
+          "n": 93,
+          "reject": 0,
+          "exact": 5,
+          "mae": 1.49821,
+          "midpoint": 68,
+          "with_action": 93,
+          "repeat_action": 51,
+          "with_sensor": 93,
+          "match_sensor": 5
+        },
+        "both": {
+          "n": 93,
+          "reject": 0,
+          "exact": 8,
+          "mae": 1.46595,
+          "midpoint": 75,
+          "with_action": 93,
+          "repeat_action": 63,
+          "with_sensor": 93,
+          "match_sensor": 10
+        }
+      },
+      "gain": {
+        "none->sensor": {
+          "pairs": 93,
+          "gain": 0.08961,
+          "worse": 12,
+          "changed": 33,
+          "fix": 5,
+          "break": 0,
+          "equal": 62,
+          "better": 19
+        },
+        "self->both": {
+          "pairs": 93,
+          "gain": 0.22939,
+          "equal": 67,
+          "changed": 27,
+          "fix": 8,
+          "break": 0,
+          "better": 21,
+          "worse": 5
+        },
+        "none->self": {
+          "pairs": 93,
+          "gain": -0.10753,
+          "equal": 69,
+          "changed": 25,
+          "fix": 0,
+          "break": 0,
+          "worse": 12,
+          "better": 12
+        },
+        "sensor->both": {
+          "pairs": 93,
+          "gain": 0.03226,
+          "better": 17,
+          "changed": 30,
+          "fix": 5,
+          "break": 2,
+          "equal": 67,
+          "worse": 9
+        }
+      }
+    }
+  },
+  "worlds": {
+    "0": {
+      "arms": {
+        "none": {
+          "n": 31,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.60215,
+          "midpoint": 26,
+          "with_action": 31,
+          "repeat_action": 21,
+          "with_sensor": 31,
+          "match_sensor": 0
+        },
+        "self": {
+          "n": 31,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.63441,
+          "midpoint": 27,
+          "with_action": 31,
+          "repeat_action": 25,
+          "with_sensor": 31,
+          "match_sensor": 0
+        },
+        "sensor": {
+          "n": 31,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.55914,
+          "midpoint": 24,
+          "with_action": 31,
+          "repeat_action": 18,
+          "with_sensor": 31,
+          "match_sensor": 0
+        },
+        "both": {
+          "n": 31,
+          "reject": 0,
+          "exact": 1,
+          "mae": 1.70968,
+          "midpoint": 28,
+          "with_action": 31,
+          "repeat_action": 25,
+          "with_sensor": 31,
+          "match_sensor": 1
+        }
+      },
+      "gain": {
+        "none->sensor": {
+          "pairs": 31,
+          "gain": 0.04301,
+          "worse": 5,
+          "changed": 12,
+          "fix": 0,
+          "break": 0,
+          "equal": 19,
+          "better": 7
+        },
+        "self->both": {
+          "pairs": 31,
+          "gain": -0.07527,
+          "equal": 24,
+          "changed": 7,
+          "fix": 1,
+          "break": 0,
+          "better": 5,
+          "worse": 2
+        },
+        "none->self": {
+          "pairs": 31,
+          "gain": -0.03226,
+          "equal": 22,
+          "changed": 9,
+          "fix": 0,
+          "break": 0,
+          "worse": 4,
+          "better": 5
+        },
+        "sensor->both": {
+          "pairs": 31,
+          "gain": -0.15054,
+          "better": 6,
+          "changed": 9,
+          "fix": 1,
+          "break": 0,
+          "equal": 22,
+          "worse": 3
+        }
+      }
+    },
+    "1": {
+      "arms": {
+        "none": {
+          "n": 31,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.49462,
+          "midpoint": 28,
+          "with_action": 31,
+          "repeat_action": 27,
+          "with_sensor": 31,
+          "match_sensor": 0
+        },
+        "self": {
+          "n": 31,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.68817,
+          "midpoint": 26,
+          "with_action": 31,
+          "repeat_action": 21,
+          "with_sensor": 31,
+          "match_sensor": 0
+        },
+        "sensor": {
+          "n": 31,
+          "reject": 0,
+          "exact": 3,
+          "mae": 1.31183,
+          "midpoint": 25,
+          "with_action": 31,
+          "repeat_action": 19,
+          "with_sensor": 31,
+          "match_sensor": 2
+        },
+        "both": {
+          "n": 31,
+          "reject": 0,
+          "exact": 5,
+          "mae": 1.30108,
+          "midpoint": 21,
+          "with_action": 31,
+          "repeat_action": 17,
+          "with_sensor": 31,
+          "match_sensor": 5
+        }
+      },
+      "gain": {
+        "none->sensor": {
+          "pairs": 31,
+          "gain": 0.1828,
+          "equal": 24,
+          "changed": 8,
+          "fix": 3,
+          "break": 0,
+          "worse": 2,
+          "better": 5
+        },
+        "self->both": {
+          "pairs": 31,
+          "gain": 0.3871,
+          "equal": 19,
+          "changed": 12,
+          "fix": 5,
+          "break": 0,
+          "worse": 3,
+          "better": 9
+        },
+        "none->self": {
+          "pairs": 31,
+          "gain": -0.19355,
+          "equal": 25,
+          "changed": 7,
+          "fix": 0,
+          "break": 0,
+          "worse": 4,
+          "better": 2
+        },
+        "sensor->both": {
+          "pairs": 31,
+          "gain": 0.01075,
+          "equal": 23,
+          "changed": 10,
+          "fix": 3,
+          "break": 1,
+          "worse": 4,
+          "better": 4
+        }
+      }
+    },
+    "2": {
+      "arms": {
+        "none": {
+          "n": 31,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.66667,
+          "midpoint": 26,
+          "with_action": 31,
+          "repeat_action": 26,
+          "with_sensor": 31,
+          "match_sensor": 0
+        },
+        "self": {
+          "n": 31,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.76344,
+          "midpoint": 27,
+          "with_action": 31,
+          "repeat_action": 24,
+          "with_sensor": 31,
+          "match_sensor": 0
+        },
+        "sensor": {
+          "n": 31,
+          "reject": 0,
+          "exact": 2,
+          "mae": 1.62366,
+          "midpoint": 19,
+          "with_action": 31,
+          "repeat_action": 14,
+          "with_sensor": 31,
+          "match_sensor": 3
+        },
+        "both": {
+          "n": 31,
+          "reject": 0,
+          "exact": 2,
+          "mae": 1.3871,
+          "midpoint": 26,
+          "with_action": 31,
+          "repeat_action": 21,
+          "with_sensor": 31,
+          "match_sensor": 4
+        }
+      },
+      "gain": {
+        "none->sensor": {
+          "pairs": 31,
+          "gain": 0.04301,
+          "equal": 19,
+          "changed": 13,
+          "fix": 2,
+          "break": 0,
+          "worse": 5,
+          "better": 7
+        },
+        "self->both": {
+          "pairs": 31,
+          "gain": 0.37634,
+          "equal": 24,
+          "changed": 8,
+          "fix": 2,
+          "break": 0,
+          "better": 7
+        },
+        "none->self": {
+          "pairs": 31,
+          "gain": -0.09677,
+          "equal": 22,
+          "changed": 9,
+          "fix": 0,
+          "break": 0,
+          "worse": 4,
+          "better": 5
+        },
+        "sensor->both": {
+          "pairs": 31,
+          "gain": 0.23656,
+          "equal": 22,
+          "changed": 11,
+          "fix": 1,
+          "break": 1,
+          "better": 7,
+          "worse": 2
+        }
+      }
+    }
+  },
+  "conflicts": {
+    "none": {
+      "action_right": {},
+      "sensor_right": {
+        "own": 196,
+        "other": 44,
+        "env": 3
+      },
+      "neither_right": {
+        "own": 5,
+        "other": 1
+      }
+    },
+    "self": {
+      "action_right": {},
+      "sensor_right": {
+        "own": 184,
+        "other": 58,
+        "env": 5
+      },
+      "neither_right": {
+        "own": 5,
+        "other": 1
+      }
+    },
+    "sensor": {
+      "action_right": {},
+      "sensor_right": {
+        "other": 62,
+        "own": 137,
+        "env": 21
+      },
+      "neither_right": {
+        "own": 4,
+        "other": 1,
+        "env": 1
+      }
+    },
+    "both": {
+      "action_right": {},
+      "sensor_right": {
+        "own": 166,
+        "other": 29,
+        "env": 27
+      },
+      "neither_right": {
+        "own": 2,
+        "other": 1,
+        "env": 2
+      }
+    }
+  },
+  "focus_after_observation": {
+    "9": {
+      "sensor": {
+        "n": 21,
+        "mae": 2.42857
+      },
+      "both": {
+        "n": 21,
+        "mae": 2.28571
+      }
+    },
+    "17": {
+      "sensor": {
+        "n": 21,
+        "mae": 1.66667
+      },
+      "both": {
+        "n": 21,
+        "mae": 1.47619
+      }
+    }
+  },
+  "focus_fixed": {
+    "9": {
+      "none": {
+        "n": 21,
+        "mae": 2.19048
+      },
+      "self": {
+        "n": 21,
+        "mae": 2.7619
+      },
+      "sensor": {
+        "n": 21,
+        "mae": 2.42857
+      },
+      "both": {
+        "n": 21,
+        "mae": 2.28571
+      }
+    },
+    "17": {
+      "none": {
+        "n": 21,
+        "mae": 1.80952
+      },
+      "self": {
+        "n": 21,
+        "mae": 2.09524
+      },
+      "sensor": {
+        "n": 21,
+        "mae": 1.66667
+      },
+      "both": {
+        "n": 21,
+        "mae": 1.47619
+      }
+    }
+  },
+  "final_worlds": {
+    "0": {
+      "arms": {
+        "none": {
+          "n": 8,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.75,
+          "midpoint": 6,
+          "with_action": 8,
+          "repeat_action": 4,
+          "with_sensor": 8,
+          "match_sensor": 0
+        },
+        "self": {
+          "n": 8,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.33333,
+          "midpoint": 8,
+          "with_action": 8,
+          "repeat_action": 8,
+          "with_sensor": 8,
+          "match_sensor": 0
+        },
+        "sensor": {
+          "n": 8,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.625,
+          "midpoint": 7,
+          "with_action": 8,
+          "repeat_action": 5,
+          "with_sensor": 8,
+          "match_sensor": 0
+        },
+        "both": {
+          "n": 8,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.33333,
+          "midpoint": 8,
+          "with_action": 8,
+          "repeat_action": 7,
+          "with_sensor": 8,
+          "match_sensor": 0
+        }
+      },
+      "gain": {
+        "none->sensor": {
+          "pairs": 8,
+          "gain": 0.125,
+          "equal": 5,
+          "changed": 3,
+          "fix": 0,
+          "break": 0,
+          "better": 2,
+          "worse": 1
+        },
+        "self->both": {
+          "pairs": 8,
+          "gain": 0.0,
+          "equal": 8,
+          "changed": 0,
+          "fix": 0,
+          "break": 0
+        },
+        "none->self": {
+          "pairs": 8,
+          "gain": 0.41667,
+          "equal": 6,
+          "changed": 2,
+          "fix": 0,
+          "break": 0,
+          "better": 2
+        },
+        "sensor->both": {
+          "pairs": 8,
+          "gain": 0.29167,
+          "equal": 7,
+          "changed": 1,
+          "fix": 0,
+          "break": 0,
+          "better": 1
+        }
+      }
+    },
+    "1": {
+      "arms": {
+        "none": {
+          "n": 8,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.33333,
+          "midpoint": 8,
+          "with_action": 8,
+          "repeat_action": 8,
+          "with_sensor": 8,
+          "match_sensor": 0
+        },
+        "self": {
+          "n": 8,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.33333,
+          "midpoint": 8,
+          "with_action": 8,
+          "repeat_action": 8,
+          "with_sensor": 8,
+          "match_sensor": 0
+        },
+        "sensor": {
+          "n": 8,
+          "reject": 0,
+          "exact": 1,
+          "mae": 1.16667,
+          "midpoint": 7,
+          "with_action": 8,
+          "repeat_action": 6,
+          "with_sensor": 8,
+          "match_sensor": 1
+        },
+        "both": {
+          "n": 8,
+          "reject": 0,
+          "exact": 2,
+          "mae": 1.0,
+          "midpoint": 6,
+          "with_action": 8,
+          "repeat_action": 5,
+          "with_sensor": 8,
+          "match_sensor": 2
+        }
+      },
+      "gain": {
+        "none->sensor": {
+          "pairs": 8,
+          "gain": 0.16667,
+          "equal": 7,
+          "changed": 1,
+          "fix": 1,
+          "break": 0,
+          "better": 1
+        },
+        "self->both": {
+          "pairs": 8,
+          "gain": 0.33333,
+          "equal": 6,
+          "changed": 2,
+          "fix": 2,
+          "break": 0,
+          "better": 2
+        },
+        "none->self": {
+          "pairs": 8,
+          "gain": 0.0,
+          "equal": 8,
+          "changed": 0,
+          "fix": 0,
+          "break": 0
+        },
+        "sensor->both": {
+          "pairs": 8,
+          "gain": 0.16667,
+          "equal": 7,
+          "changed": 1,
+          "fix": 1,
+          "break": 0,
+          "better": 1
+        }
+      }
+    },
+    "2": {
+      "arms": {
+        "none": {
+          "n": 8,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.625,
+          "midpoint": 7,
+          "with_action": 8,
+          "repeat_action": 7,
+          "with_sensor": 8,
+          "match_sensor": 0
+        },
+        "self": {
+          "n": 8,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.625,
+          "midpoint": 7,
+          "with_action": 8,
+          "repeat_action": 6,
+          "with_sensor": 8,
+          "match_sensor": 0
+        },
+        "sensor": {
+          "n": 8,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.58333,
+          "midpoint": 6,
+          "with_action": 8,
+          "repeat_action": 5,
+          "with_sensor": 8,
+          "match_sensor": 0
+        },
+        "both": {
+          "n": 8,
+          "reject": 0,
+          "exact": 0,
+          "mae": 1.33333,
+          "midpoint": 8,
+          "with_action": 8,
+          "repeat_action": 8,
+          "with_sensor": 8,
+          "match_sensor": 0
+        }
+      },
+      "gain": {
+        "none->sensor": {
+          "pairs": 8,
+          "gain": 0.04167,
+          "worse": 1,
+          "changed": 2,
+          "fix": 0,
+          "break": 0,
+          "equal": 6,
+          "better": 1
+        },
+        "self->both": {
+          "pairs": 8,
+          "gain": 0.29167,
+          "equal": 7,
+          "changed": 1,
+          "fix": 0,
+          "break": 0,
+          "better": 1
+        },
+        "none->self": {
+          "pairs": 8,
+          "gain": 0.0,
+          "equal": 6,
+          "changed": 2,
+          "fix": 0,
+          "break": 0,
+          "worse": 1,
+          "better": 1
+        },
+        "sensor->both": {
+          "pairs": 8,
+          "gain": 0.25,
+          "better": 2,
+          "changed": 2,
+          "fix": 0,
+          "break": 0,
+          "equal": 6
+        }
+      }
+    }
+  },
+  "transitions": {
+    "none": {
+      "unchanged": 155,
+      "farther": 15,
+      "closer": 14,
+      "corrected": 3
+    },
+    "self": {
+      "unchanged": 134,
+      "farther": 25,
+      "closer": 27,
+      "corrected": 5
+    },
+    "sensor": {
+      "farther": 25,
+      "closer": 25,
+      "unchanged": 97,
+      "corrected": 19
+    },
+    "both": {
+      "unchanged": 116,
+      "farther": 13,
+      "corrected": 23,
+      "closer": 16
+    }
+  },
+  "common": {
+    "arms": {
+      "none": {
+        "n": 93,
+        "reject": 0,
+        "exact": 0,
+        "mae": 1.58781,
+        "midpoint": 80,
+        "with_action": 93,
+        "repeat_action": 74,
+        "with_sensor": 93,
+        "match_sensor": 0
+      },
+      "self": {
+        "n": 93,
+        "reject": 0,
+        "exact": 0,
+        "mae": 1.69534,
+        "midpoint": 80,
+        "with_action": 93,
+        "repeat_action": 70,
+        "with_sensor": 93,
+        "match_sensor": 0
+      },
+      "sensor": {
+        "n": 93,
+        "reject": 0,
+        "exact": 5,
+        "mae": 1.49821,
+        "midpoint": 68,
+        "with_action": 93,
+        "repeat_action": 51,
+        "with_sensor": 93,
+        "match_sensor": 5
+      },
+      "both": {
+        "n": 93,
+        "reject": 0,
+        "exact": 8,
+        "mae": 1.46595,
+        "midpoint": 75,
+        "with_action": 93,
+        "repeat_action": 63,
+        "with_sensor": 93,
+        "match_sensor": 10
+      }
+    },
+    "gain": {
+      "none->sensor": {
+        "pairs": 93,
+        "gain": 0.08961,
+        "worse": 12,
+        "changed": 33,
+        "fix": 5,
+        "break": 0,
+        "equal": 62,
+        "better": 19
+      },
+      "self->both": {
+        "pairs": 93,
+        "gain": 0.22939,
+        "equal": 67,
+        "changed": 27,
+        "fix": 8,
+        "break": 0,
+        "better": 21,
+        "worse": 5
+      },
+      "none->self": {
+        "pairs": 93,
+        "gain": -0.10753,
+        "equal": 69,
+        "changed": 25,
+        "fix": 0,
+        "break": 0,
+        "worse": 12,
+        "better": 12
+      },
+      "sensor->both": {
+        "pairs": 93,
+        "gain": 0.03226,
+        "better": 17,
+        "changed": 30,
+        "fix": 5,
+        "break": 2,
+        "equal": 67,
+        "worse": 9
+      }
+    }
+  },
+  "shadows": {
+    "both": {
+      "n": 12,
+      "reject": 0,
+      "exact": 2,
+      "mae": 1.16667,
+      "midpoint": 10,
+      "with_action": 12,
+      "repeat_action": 9,
+      "with_sensor": 12,
+      "match_sensor": 2
+    },
+    "mask_sensor": {
+      "n": 12,
+      "reject": 0,
+      "exact": 0,
+      "mae": 1.38889,
+      "midpoint": 12,
+      "with_action": 12,
+      "repeat_action": 9,
+      "with_sensor": 12,
+      "match_sensor": 0
+    },
+    "mask_self": {
+      "n": 12,
+      "reject": 0,
+      "exact": 2,
+      "mae": 1.44444,
+      "midpoint": 7,
+      "with_action": 12,
+      "repeat_action": 9,
+      "with_sensor": 12,
+      "match_sensor": 2
+    },
+    "mask_sensor->both": {
+      "pairs": 12,
+      "gain": 0.22222,
+      "equal": 10,
+      "changed": 2,
+      "fix": 2,
+      "break": 0,
+      "better": 2
+    },
+    "mask_self->both": {
+      "pairs": 12,
+      "gain": 0.27778,
+      "equal": 8,
+      "changed": 5,
+      "fix": 1,
+      "break": 1,
+      "better": 3,
+      "worse": 1
+    }
+  },
+  "shared": {
+    "n": 3,
+    "reject": 0,
+    "exact": 0,
+    "mae": 1.33333,
+    "midpoint": 3
+  }
+}
