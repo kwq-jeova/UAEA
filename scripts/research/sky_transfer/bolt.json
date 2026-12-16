@@ -1,0 +1,143 @@
+{
+  "model": "nemotron-bolt-n1x",
+  "plan": "4be43311017cb167ffd40c920231cbe0e1d65b1cd95c3651c4f28dbb26c347b2",
+  "groups": {
+    "none": {
+      "manual": 0,
+      "auto": 2,
+      "both": false,
+      "rejected": 0,
+      "fixes_on_accepted": 4,
+      "absolute_seconds_on_accepted": 9,
+      "mean_input_tokens": 10426.0
+    },
+    "raw": {
+      "manual": 0,
+      "auto": 2,
+      "both": false,
+      "rejected": 0,
+      "fixes_on_accepted": 4,
+      "absolute_seconds_on_accepted": 9,
+      "mean_input_tokens": 10810.75
+    },
+    "delta": {
+      "manual": 0,
+      "auto": 2,
+      "both": false,
+      "rejected": 0,
+      "fixes_on_accepted": 4,
+      "absolute_seconds_on_accepted": 9,
+      "mean_input_tokens": 10470.5
+    }
+  },
+  "actions": [
+    {
+      "keys": [
+        64,
+        61,
+        66
+      ],
+      "wire": "117da8fb4c87f8c79146a548b352f7ce296df55980fbed1cea5776dad840510d",
+      "tokens": 10743
+    },
+    {
+      "keys": [
+        64,
+        61,
+        66
+      ],
+      "wire": "a2b417ed2ba217ee5f956eeb0fe7edc09711455c7f812d8bf3c4bbaf4adfe1e3",
+      "tokens": 10551
+    },
+    {
+      "keys": [
+        64,
+        61,
+        66
+      ],
+      "wire": "f0f4b801c31bd04105722a34f1b9852514a19925509e49e69c2b8e843bb1d886",
+      "tokens": 10343
+    },
+    {
+      "keys": [
+        64,
+        61,
+        66
+      ],
+      "wire": "96e81257ef3b111c9222ae7c0074f19c53ed9a784f5ff88fbff1bbf258c907dc",
+      "tokens": 10384
+    },
+    {
+      "keys": [
+        64,
+        61,
+        66
+      ],
+      "wire": "16e611cfd450c6b863f3536dbb295502bfacd56c5f9ac1152972167b094f66bd",
+      "tokens": 10887
+    },
+    {
+      "keys": [
+        64,
+        61,
+        66
+      ],
+      "wire": "ad38ffc7bb7e2a349df6c76edc5a9693491e8693b761335259c09548185a0084",
+      "tokens": 10502
+    },
+    {
+      "keys": [
+        64,
+        61,
+        66
+      ],
+      "wire": "463e8b1feb27f64c44031a89cadc97184b10eae52a55f89d020739658064b4b3",
+      "tokens": 10725
+    },
+    {
+      "keys": [
+        64,
+        61,
+        66
+      ],
+      "wire": "2f4b49f9ce344d0dc7de24aa0cbe8928a074c7c0232101a83fb5952c4030e411",
+      "tokens": 10394
+    },
+    {
+      "keys": [
+        64,
+        61,
+        66
+      ],
+      "wire": "b8f68204c29c4fe40e610694838cbd25ce813405a5b42cf39950c7d023c82ed2",
+      "tokens": 10507
+    },
+    {
+      "keys": [
+        64,
+        61,
+        66
+      ],
+      "wire": "e86a248e0a3f09f8f32eec81975363ccecc1a2bc21c412f2cb8fc72d462a5387",
+      "tokens": 10352
+    },
+    {
+      "keys": [
+        64,
+        61,
+        66
+      ],
+      "wire": "b92a6cf0ea248d2d63e25eaa9272f0f5527462483487b6357c803ab67cc33470",
+      "tokens": 10553
+    },
+    {
+      "keys": [
+        64,
+        61,
+        66
+      ],
+      "wire": "4caf3533d99a71feddf3ca40fe636d9c5592bc9ed81a1d775243a4aab29c4dc2",
+      "tokens": 10888
+    }
+  ]
+}
