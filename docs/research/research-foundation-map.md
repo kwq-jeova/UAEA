@@ -8,7 +8,14 @@ Information boundary checkpoint: 2026-10-05（最新 authority 人工未验收�
 版本维护：[2026-11-10本地Git检查点与验证范围](../implementation/checkpoints/goal-research-checkpoint-20261110.md)。
 
 
-## 最新进度（2026-11-29 ～ 2026-12-01：非空候选独立恢复 & Track B 64K Eager v1.1 收口）
+## 最新进度（2026-12-08 ～ 2026-12-16：Plan A 收口 → `M5` 冻结 → Goal v3 R13 `8/8 PASS` → Bolt 实机冒烟 R1/R2 & 5090D 合入）
+
+| 主题 | 实际观察 | 评价边界与里程碑口径 |
+|---|---|---|
+| **Step 2 Plan A & `M5` v2 预注册（`eec8609` → `dcff7fb` → `93a63a1` → `3d7178d`）** | 完成 `5` 场 `v5` 留出会话 `24×3` 盲评（`OFF` 达同会话天花板 `Dir 24/24, Y 23/24`）与 `s11:T11` 36 次诊断；冻结 `M5_PREREGISTRATION` 与 `codex-cli 0.177.0` Path B1 `8 GiB KV` 启动附录；`m5_p01_a` 诊断（永久排除于 `0/8` 分母）由 `3d7178d` 收口。 | 维持 `Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`、`Memory: Research Reserved`（正式 `M5 = 0/8`）。 |
+| **Goal v3 基线、N1X Bolt 实机冒烟 R1/R2 与 5090D 三组 30 轮实验（`161b078` → `f82698c` → `002d441`）** | `161b078` 落地 `scripts/research/goal_v3/` 并获 External Audit R13 **`8/8 PASS`**；R1 冒烟捕获 `metadata.protocol_version` HTTP 400 后由 `f82698c` 改为严格 `dict[str, str]`；R2 冒烟（`v3-live-compliance-smoke-20261215-r2/`）实现 `8/8` HTTP 200 与 `3/4` 实机提交（`a2` 精准 `session_only`、`a3`/`b1` `noop`），`a1` `INVALID_JSON_SYNTAX`（char 259）诚实中止 `B_ON`；`002d441` 合入 5090D `grounding.py` / `harmony_stream.py` 及 [goal-evolution-30x3-20261215.md](goal-evolution-30x3-20261215.md)（传输/来源通过，目标演化仅部分成立）。 | 冻结基线与历史清单 100% 未动；评级严格维持 **`Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`、`Memory: Research Reserved`**，正式 `M5 = 0/8`。 |
+
+## 2026-11-29 ～ 2026-12-01（非空候选独立恢复 & Track B 64K Eager v1.1 收口）
 
 | 主题 | 实际观察 | 评价边界与里程碑口径 |
 |---|---|---|

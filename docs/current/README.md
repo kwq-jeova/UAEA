@@ -4,7 +4,13 @@ Status: CURRENT
 Role: 当前基线导航；无独立新 contract
 
 
-## 最新进度：2026-12-12（`eec8609` → `dcff7fb` → `codex-cli 0.177.0` `93a63a1` → `m5_p01_a` 诊断 → `3d7178d`）
+## 最新进度：2026-12-15 ～ 2026-12-16（`161b078` Goal v3 R13 `8/8 PASS` → `f82698c` Bolt 实机冒烟 R1/R2 → `002d441` 5090D 合入）
+
+- **模型无关 Goal v3 基线（`161b0781dab0d27652a7d332e4156a7bfd1e8a7a`）**：落地 `scripts/research/goal_v3/` 核心模块（`uaea.seg.v3.3` 分段器、严格 RFC 8259 JSON / 100%-extractive 来源证明、Host 授权票据与 CAS 提交、双时间尺度投影、冻结历史谱系校验及 H1–H8 5 面零泄漏审计），获 External Audit R13 **`8/8 PASS`**；冻结的 `daily_cf3_projection.py`（`bc353d06...`）、`daily_goal_sidecar.py`（`56692d7a...`）及 `v3-sealed-lineage-20261214/` 双清单保持 100% 未动。
+- **N1X Bolt-74B 实机合规冒烟 R1/R2 与 `f82698c` 线协议修复**：R1（`research-records/v3-live-compliance-smoke-20261215/`，未改代码、零伪造）在 Path B1 `8 GiB KV` 实机上捕获 vLLM `ResponsesRequest` 拒绝整型 `metadata.protocol_version=3`（4/4 HTTP 400）；`f82698c` 改为严格 `dict[str, str]`（`"protocol_version": "3"`）并补齐 Surface-4 与 CPU vLLM schema 回归校验。R2（`research-records/v3-live-compliance-smoke-20261215-r2/`，`manual-20261215T085853Z-52f10e2e`）实测 **`8/8` HTTP 200 OK**，Bolt 74B `v3` sidecar **`3/4` 通过严格校验并提交**（`a2` 双 canary 准确提取并标注 `session_only`、`a3`/`b1` 精确 `noop`，`B_OFF` 确认 `0 B` 投影），仅 `a1`（中文 3 意图）在字符 259 触发 `INVALID_JSON_SYNTAX` 闭环拒绝，因而诚实跳过 Session B `B_ON` 与 5 面审计（零伪造、安全停机 `PORT_8003_OPEN=False`）。
+- **5090D 兼容性与三组 30 轮实验合入（`002d441306c3065db97fcb328c7d9a11bccf8af2`）**：合入 `73fed9f` / `bb86518`（新增 `scripts/research/goal_v3/grounding.py`、`harness/harmony_stream.py` 及 5090D `gpt-oss-20b` + Harness `0.177.0` 三组 30 轮单工作流实验报告 [goal-evolution-30x3-20261215.md](../research/goal-evolution-30x3-20261215.md)），并与字符串元数据契约对齐；诚实研究评级与正式 `M5` 分母（`0/8`，`m5_p01_a` 永久排除）严格不变。
+
+### 前序基线：2026-12-12（`eec8609` → `dcff7fb` → `codex-cli 0.177.0` `93a63a1` → `m5_p01_a` 诊断 → `3d7178d`）
 
 - **Gate G1（`eec8609d627128fd932a41c552849e276bcfac2f`）与 Step 2 Plan A 配对盲评收口**：在 `5` 场正式 `v5` 留出会话（`step2_s02..s06`，`24` 检查点）上完成 `24×3`（`72` 次）配对回放与双盲评审（`Dir` 一致率 `98.61%`, $\kappa=0.7931$；`Y` 一致率 `100.0%`, $\kappa=1.0$）：`OFF` 已达同会话天花板（`Dir 24/24`, `Y 23/24`），`ON-actual` 为 `Dir 23/24, Y 22/24`，勘误归档于 `m4_replay_erratum_20261210.json`（`fa4feb6d...`）。
 - **`s11:T11`（+ `T12`）`36` 次诊断与勘误闭环**：于 `eec8609` 实测搁置边界控制，`S1_ON_fixed` 复燃 `0/5`（对比 `S1_OFF` `4/5`），并锁定单请求 `max_requests=1` 边界与风格负例 `S11B-001`；勘误 `s11_t11_erratum_20261211.json`（`9cfc6c24...`）获外部独立审计 **PASS & CLOSED**。

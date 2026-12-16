@@ -4,7 +4,13 @@ Status: RESEARCH_FOUNDATION
 Role: 研究导航，不是实现授权
 
 
-## 最新进度：2026-12-12（Plan A 收口 → `M5` 冻结 → `codex-cli 0.177.0` `93a63a1` → `3d7178d`）
+## 最新进度：2026-12-15 ～ 2026-12-16（Goal v3 `161b078` R13 `8/8 PASS` → `f82698c` Bolt 实机冒烟 R1/R2 → `002d441` 5090D 合入）
+
+- **模型无关 Goal v3（`161b078`）与线协议修复（`f82698c`）**：`scripts/research/goal_v3/` 通过 External Audit R13 **`8/8 PASS`**；N1X Bolt-74B Path B1 实机冒烟 R1（`research-records/v3-live-compliance-smoke-20261215/`）暴露 `metadata.protocol_version` 整型 HTTP 400，由 `f82698c` 修复为严格 `dict[str, str]`；R2（`research-records/v3-live-compliance-smoke-20261215-r2/`）达成 **`8/8` HTTP 200 OK** 与 **`3/4` sidecar 实机合规提交**（`a2` 准确识别 `session_only` canary、`a3`/`b1` `noop`、`B_OFF` `0 B`），`a1` 因 `INVALID_JSON_SYNTAX`（char 259）闭环拒绝并诚实中止 `B_ON`（零伪造）。
+- **5090D Goal v3 三组 30 轮实验与合入（`002d441`）**：详见 [Goal v3：三组 30 轮单工作流实验（2026-12-15）](goal-evolution-30x3-20261215.md)（`5090D / gpt-oss-20b / Harness 0.177.0`，含 `grounding.py`、`harmony_stream.py`；传输与来源核对通过，持续目标形成、替换与证据修订仅部分成立，不构成跨会话 `M5` 增益证明）。
+- **诚实研究评级**：严格维持 **`Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`、`Memory: Research Reserved`**；正式 `M5` 配对分母仍为 `0/8`（`m5_p01_a` 永久排除）。
+
+### 前序进度：2026-12-12（Plan A 收口 → `M5` 冻结 → `codex-cli 0.177.0` `93a63a1` → `3d7178d`）
 
 - **Gate G1 (`eec8609`) & Step 2 Plan A (`24×3 = 72` 配对盲评)**：在 `step2_s02..s06`（`24` 检查点）上完成 `OFF` / `ON-actual` / `Ablation-Sources-Only` 配对回放（双盲一致率 `Dir 98.61%` / $\kappa=0.7931$，`Y 100.0%` / $\kappa=1.0$）：`OFF` 已达同会话天花板（`Dir 24/24`, `Y 23/24`），`ON-actual` 为 `Dir 23/24, Y 22/24`（`m4_replay_unblinded_report.json` `cc5bc99f...`、`m4_replay_erratum_20261210.json` `fa4feb6d...`）。
 - **`s11:T11` (+ `T12`) `36` 次诊断**：证实 `S1_ON_fixed` 搁置遵守 `5/5`（对比 `S1_OFF` 复燃 `4/5`），同时诚实记录单请求重开局限与 `S11B-001` 冗长负例；`s11_t11_erratum_20261211.json`（`9cfc6c24...`）通过外部独立审计。

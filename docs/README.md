@@ -3,7 +3,7 @@
 Status: CURRENT
 Role: 文档树唯一总导航
 Governance reviewed: 2026-10-02
-Status updated: 2026-12-12（同步至 `HEAD = 3d7178d`、`codex-cli 0.177.0`、Path B1 `8 GiB KV` 与 Wave 3/3b；不改变冻结契约）
+Status updated: 2026-12-16（同步至 `HEAD = 002d441`、Goal v3 `161b078`/`f82698c`/5090D `002d441`、`codex-cli 0.177.0`、Path B1 `8 GiB KV` 与 Wave 3/3b；不改变冻结契约）
 
 ## 五分钟阅读路径
 
@@ -28,7 +28,7 @@ UAEA owns capability contracts、semantic ownership/scope/effective state、boun
 
 ## Runtime Baseline
 
-- **现役 N1X Daily 运行基线（`2026-12-12`，`HEAD = 3d7178d`）**：Bolt-74B (`vLLM 0.32.0`, `:8003`) + **Path B1 `8 GiB KV`** (`scripts/research/daily/bolt-64k-b1-launch/`, `65,536` ctx / 单并发 / `FULL_DECODE_ONLY [1]` / `align` `2112` / Guard Thermal Policy `v5`) + **`codex-cli 0.177.0`**（`93a63a1`，原 `0.170.0` 冻结保留；注册于 `harness/versions.json` `n1x_daily_releases`）；日常入口见 [N1X Daily 说明](../scripts/research/daily/README.md)。
+- **现役 N1X Daily 运行基线（`2026-12-16`，`HEAD = 002d441`）**：Bolt-74B (`vLLM 0.32.0`, `:8003`) + **Path B1 `8 GiB KV`** (`scripts/research/daily/bolt-64k-b1-launch/`, `65,536` ctx / 单并发 / `FULL_DECODE_ONLY [1]` / `align` `2112` / Guard Thermal Policy `v5`) + **`codex-cli 0.177.0`**（`93a63a1`，原 `0.170.0` 冻结保留；注册于 `harness/versions.json` `n1x_daily_releases`）；日常入口见 [N1X Daily 说明](../scripts/research/daily/README.md)。
 - [2026-10-22 Harness 版本升级](current/runtime/harness-upgrade-20261022.md)：历史 H3/glibc 基线 `v0.163.0`（保留 `v0.154.0`），仍由 `harness/versions.json` `active_version` 与旧 H3 脚本保持向后兼容。
 - [Harness baseline](current/runtime/harness-runtime-baseline-20260926.md)：本地 app-server、native sandbox、事件/hook、trajectory contract。
 - [当前环境与人工入口](current/environment/web-runtime-environment.md)：私有 env 与统一 wrapper。
@@ -57,7 +57,7 @@ shadow audit/terminal snapshot 已经人工补验；独立 promotion basis 与 i
 [研究索引](research/README.md) 与 [Foundation Map](research/research-foundation-map.md) 按思想问题组织，优先保留：
 context != memory、object/state/facet、candidate/provenance/policy、association/validity、failure experience、长期证据权重。
 研究草案有旧 runtime 假设，读取概念不能直接恢复其 implementation wiring。
-Goal Hypothesis 已有隔离 Sideband/Continuity、Route B post-turn sidecar（`eec8609` Gate G1 -> `dcff7fb` M5 Gate G2 -> `93a63a1` `v0.177.0` -> `3d7178d` 伪 `REPLACE:` 安全追加护栏）及 M2 限定证据；研究评级诚实维持 **`Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`、`Memory: Research Reserved`**（正式 `M5` 配对分母 `0/8`，`m5_p01_a` 诊断永久排除）。
+Goal Hypothesis 已有隔离 Sideband/Continuity、Route B post-turn sidecar（`eec8609` -> `dcff7fb` -> `93a63a1` -> `3d7178d`）、模型无关 Goal v3 包 `scripts/research/goal_v3/`（`161b078` External Audit R13 `8/8 PASS` -> `f82698c` vLLM 字符串元数据与 Bolt-74B 实机冒烟 R1/R2 -> `002d441` 5090D `grounding.py` / `harmony_stream.py` 及 [goal-evolution-30x3-20261215.md](research/goal-evolution-30x3-20261215.md)）及 M2 限定证据；研究评级诚实维持 **`Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`、`Memory: Research Reserved`**（正式 `M5` 配对分母 `0/8`，`m5_p01_a` 诊断永久排除）。
 
 ## Historical Architecture
 
@@ -96,7 +96,7 @@ archive 表示不处于当前实施主线，不表示内容全部错误；研究
 N1X历史正式32K配置见[32K + Hermes运行基线](current/runtime/n1x-runtime-baseline-20261027.md)；当前64K隔离研究与56/72资源证据见[Phase1报告](research/phase1-finance64-continuity-20261112.md)。未统一修改正式默认配置。
 
 
-## 2026-12-12 SSOT 导航同步（`HEAD = 3d7178d`）
+## 2026-12-16 SSOT 导航同步（`HEAD = 002d441`）
 
 - 最新研究与基线状态统一收敛于 [项目 README](../README.md)、[当前基线导航](current/README.md)、[研究导航](research/README.md)、[N1X Daily 说明](../scripts/research/daily/README.md) 及仓外 `/home/wqkan_wsl/uaea-n1x/research-records/INDEX.md`。
 - 文档路径、版本注册表（`harness/versions.json`）与诚实评级一致性可通过只读脚本 `python3 -B scripts/research/check_ssot_docs.py`（`< 3s`）随时核查。
