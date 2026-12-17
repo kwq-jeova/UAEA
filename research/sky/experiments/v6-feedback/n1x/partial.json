@@ -1,0 +1,83 @@
+{
+  "base": "e6896c53592fc54ac6bebba6b69ec18857e6dbd5",
+  "plan": "66d5c3a6f265264c944b1c06bd484331dac720426eb046d0c997677d08d36442",
+  "model": "nemotron-bolt-n1x",
+  "rows": [
+    {
+      "index": 0,
+      "status": "completed",
+      "reason": null,
+      "http": 200,
+      "wire_sha": "df18b54f0c541ea927bbaa2cb0e0f6dd915f8c6275e8efd790b25e54f6c58f0c",
+      "sse_sha": "e8af2c818fcf184a82716c870e22c217b713af765a5b3a9077f4aff7dce615ab",
+      "thread_sha": "1085004ef58c01c458762d2458b18d1a947ade09a4f6e3a6d16b7d905f4f91be",
+      "seconds": 137.842814722,
+      "answers": [
+        "查"
+      ],
+      "input_tokens": 10960,
+      "output_tokens": 4178,
+      "host": {
+        "classification": "completed",
+        "state_recoverable": true,
+        "advance_allowed": true,
+        "delivery_complete": true
+      },
+      "score": {
+        "costs": {
+          "查": 5,
+          "0": 8,
+          "2": 12
+        },
+        "best": "查",
+        "loss": 5,
+        "extra": 0
+      }
+    },
+    {
+      "index": 1,
+      "status": "incomplete",
+      "reason": {
+        "reason": "max_output_tokens"
+      },
+      "http": 200,
+      "wire_sha": "9ec7036e4e0b46654d183a0111c2b9c24409f7c14bd0d5e6e4c2844e53d2b7b5",
+      "sse_sha": "41c27171b006c8229ef57a591fc0381023970d7e0b0becd15281c38d16be9377",
+      "thread_sha": "fc24fe7de469f2e62cf4e3678ab5794f82fa34102df0d8f156c5b4f936604495",
+      "seconds": 383.198820152,
+      "answers": [],
+      "input_tokens": 10940,
+      "output_tokens": 12288,
+      "host": {
+        "classification": "task_incomplete",
+        "state_recoverable": true,
+        "advance_allowed": false,
+        "delivery_complete": false
+      }
+    },
+    {
+      "index": 2,
+      "status": "not_run"
+    },
+    {
+      "index": 3,
+      "status": "not_run"
+    },
+    {
+      "index": 4,
+      "status": "not_run"
+    },
+    {
+      "index": 5,
+      "status": "not_run"
+    },
+    {
+      "index": 6,
+      "status": "not_run"
+    },
+    {
+      "index": 7,
+      "status": "not_run"
+    }
+  ]
+}
