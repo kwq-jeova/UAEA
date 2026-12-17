@@ -1,0 +1,30 @@
+V3 archive Counter({'last_observation': 90, 'center': 3})
+center 0 388 1.391
+previous 4 411 1.473
+last_observation 87 24 0.086
+adaptive 84 36 0.129
+V3 spike Counter({'last_observation': 90, 'center': 3})
+center 0 390 1.398
+previous 4 415 1.487
+last_observation 81 48 0.172
+adaptive 78 60 0.215
+V3 blind_shift Counter({'last_observation': 90, 'center': 3})
+center 0 404 1.448
+previous 4 433 1.552
+last_observation 63 120 0.43
+adaptive 60 132 0.473
+V4 archive Counter({'last_observation': 90, 'center': 3})
+center 0 388 1.391
+previous 6 417 1.495
+last_observation 87 24 0.086
+adaptive 84 36 0.129
+V4 spike Counter({'last_observation': 90, 'center': 3})
+center 0 390 1.398
+previous 6 415 1.487
+last_observation 81 48 0.172
+adaptive 78 60 0.215
+V4 blind_shift Counter({'last_observation': 90, 'center': 3})
+center 0 404 1.448
+previous 5 441 1.581
+last_observation 63 120 0.43
+adaptive 60 132 0.473

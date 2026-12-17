@@ -1,0 +1,4 @@
+world 2 varied text indices [1, 10, 12, 14, 15, 16, 18, 19, 21]
+masked 0 5 differing text indices [1, 10, 12, 14, 15, 16, 19, 21]
+world 0 varied text indices [1, 10, 12, 14, 15, 16, 18, 19, 21]
+masked 1 10 differing text indices [1, 10, 12, 14, 15, 16, 19, 21]

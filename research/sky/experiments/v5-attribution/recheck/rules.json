@@ -1,0 +1,7070 @@
+[
+  {
+    "w": 0,
+    "n": 2,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 3,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 4,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 5,
+    "version": "V4",
+    "pred": {
+      "model": [
+        6,
+        -33,
+        4
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 40,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 6,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        6,
+        -33,
+        4
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 40,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 7,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 8,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 9,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 4
+    }
+  },
+  {
+    "w": 0,
+    "n": 10,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 11,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 12,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 13,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 14,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 15,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 16,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 17,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 4
+    }
+  },
+  {
+    "w": 0,
+    "n": 18,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 19,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 20,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 21,
+    "version": "V4",
+    "pred": {
+      "model": [
+        1,
+        2,
+        4
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 0,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 22,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        1,
+        2,
+        4
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 0,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 23,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 24,
+    "version": "V4",
+    "pred": {
+      "model": [
+        0,
+        0,
+        0
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 7,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 25,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        0,
+        0,
+        0
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 7,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 26,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 27,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 28,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 29,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 30,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 31,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 32,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 2,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 3,
+    "version": "V4",
+    "pred": {
+      "model": [
+        0,
+        0,
+        0
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 9,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 4,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        0,
+        0,
+        0
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 9,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 5,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 6,
+    "version": "V4",
+    "pred": {
+      "model": [
+        0,
+        0,
+        0
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 9,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 7,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        5,
+        1
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        0,
+        0,
+        0
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 0,
+      "center": 4,
+      "previous": 9,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 8,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        5,
+        1
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        5,
+        1
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 0,
+      "center": 4,
+      "previous": 0,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 9,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        5,
+        1
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        5,
+        1
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 4
+    }
+  },
+  {
+    "w": 1,
+    "n": 10,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        5,
+        1
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 11,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 12,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 13,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 14,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 15,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 16,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 17,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        5,
+        1
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 0,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 4
+    }
+  },
+  {
+    "w": 1,
+    "n": 18,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        5,
+        1
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 0,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 19,
+    "version": "V4",
+    "pred": {
+      "model": [
+        0,
+        0,
+        0
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 9,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 20,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        0,
+        0,
+        0
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 9,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 21,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 22,
+    "version": "V4",
+    "pred": {
+      "model": [
+        5,
+        5,
+        5
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 6,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 23,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        5,
+        5,
+        5
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 24,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 25,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 26,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 27,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 28,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        5,
+        1
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 0,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 29,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        5,
+        1
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 0,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 30,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 31,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 32,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        5,
+        1
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 0,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 2,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 3,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 4,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 5,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 6,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 7,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 8,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 9,
+    "version": "V4",
+    "pred": {
+      "model": [
+        4,
+        1,
+        2
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 4,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 4
+    }
+  },
+  {
+    "w": 2,
+    "n": 10,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        4,
+        1,
+        2
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 11,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 12,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 13,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 14,
+    "version": "V4",
+    "pred": {
+      "model": [
+        4,
+        4,
+        4
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 5,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 15,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        4,
+        4,
+        4
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 5,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 16,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 17,
+    "version": "V4",
+    "pred": {
+      "model": [
+        4,
+        1,
+        6
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 4
+    }
+  },
+  {
+    "w": 2,
+    "n": 18,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        4,
+        1,
+        6
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 19,
+    "version": "V4",
+    "pred": {
+      "model": [
+        4,
+        1,
+        2
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 0,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 20,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        4,
+        1,
+        2
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 0,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 21,
+    "version": "V4",
+    "pred": {
+      "model": [
+        4,
+        1,
+        2
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 0,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 22,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        4,
+        1,
+        2
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 0,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 23,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 24,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 25,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 26,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 27,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 28,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 29,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 30,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 31,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 32,
+    "version": "V4",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 2,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        6,
+        6,
+        6
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 11,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 3,
+    "version": "V3",
+    "pred": {
+      "model": [
+        1,
+        2,
+        4
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 0,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 4,
+    "version": "V3",
+    "pred": {
+      "model": [
+        6,
+        6,
+        6
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        1,
+        2,
+        4
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 11,
+      "center": 4,
+      "previous": 0,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 5,
+    "version": "V3",
+    "pred": {
+      "model": [
+        2,
+        2,
+        2
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        6,
+        6,
+        6
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 3,
+      "center": 4,
+      "previous": 11,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 6,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        2,
+        2,
+        2
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 3,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 7,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 8,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 9,
+    "version": "V3",
+    "pred": {
+      "model": [
+        1,
+        2,
+        4
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 4
+    }
+  },
+  {
+    "w": 0,
+    "n": 10,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        1,
+        2,
+        4
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 11,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 12,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 13,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 14,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 15,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 16,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      5,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 17,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        5,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 4
+    }
+  },
+  {
+    "w": 0,
+    "n": 18,
+    "version": "V3",
+    "pred": {
+      "model": [
+        -1,
+        -2,
+        -4
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 14,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 19,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        -1,
+        -2,
+        -4
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 14,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 20,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 21,
+    "version": "V3",
+    "pred": {
+      "model": [
+        1,
+        2,
+        4
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 0,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 22,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        1,
+        2,
+        4
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 0,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 23,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 24,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 25,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 26,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 27,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 28,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 29,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 30,
+    "version": "V3",
+    "pred": {
+      "model": [
+        0,
+        -1,
+        1
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 7,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 31,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        0,
+        -1,
+        1
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 7,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 0,
+    "n": 32,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        1,
+        2,
+        4
+      ]
+    },
+    "truth": [
+      1,
+      2,
+      4
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 2,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        5,
+        5,
+        5
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 3,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 4,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 5,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 6,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 7,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 8,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 9,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 4
+    }
+  },
+  {
+    "w": 1,
+    "n": 10,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 11,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 12,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        5,
+        1
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 13,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        5,
+        1
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 14,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 15,
+    "version": "V3",
+    "pred": {
+      "model": [
+        6,
+        6,
+        6
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 13,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 16,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        6,
+        6,
+        6
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      1,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 13,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 17,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        5,
+        1
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        1,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 0,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 4
+    }
+  },
+  {
+    "w": 1,
+    "n": 18,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        5,
+        1
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 0,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 19,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 20,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        4,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 3,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 21,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        4,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 3,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 22,
+    "version": "V3",
+    "pred": {
+      "model": [
+        6,
+        6,
+        6
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 9,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 23,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        6,
+        6,
+        6
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 9,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 24,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        4,
+        2
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 2,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 25,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        4,
+        2
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 2,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 26,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 27,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 28,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 29,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 30,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 31,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 1,
+    "n": 32,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        3,
+        5,
+        1
+      ]
+    },
+    "truth": [
+      3,
+      5,
+      1
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 2,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 3,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 4,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 5,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 6,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 7,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 8,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 9,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 4
+    }
+  },
+  {
+    "w": 2,
+    "n": 10,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 11,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 12,
+    "version": "V3",
+    "pred": {
+      "model": [
+        5,
+        5,
+        5
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 13,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        5,
+        5,
+        5
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 14,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 15,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 16,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      6
+    ],
+    "errors": {
+      "model": 6,
+      "center": 6,
+      "previous": 6,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 17,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        6
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 4
+    }
+  },
+  {
+    "w": 2,
+    "n": 18,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 19,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 20,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 21,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 22,
+    "version": "V3",
+    "pred": {
+      "model": [
+        4,
+        1,
+        2
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 0,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 23,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        4,
+        1,
+        2
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 0,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 24,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 25,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 26,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 27,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 28,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 29,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 30,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 31,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  },
+  {
+    "w": 2,
+    "n": 32,
+    "version": "V3",
+    "pred": {
+      "model": [
+        3,
+        3,
+        3
+      ],
+      "center": [
+        3,
+        3,
+        3
+      ],
+      "previous": [
+        3,
+        3,
+        3
+      ],
+      "last_observation": [
+        4,
+        1,
+        2
+      ]
+    },
+    "truth": [
+      4,
+      1,
+      2
+    ],
+    "errors": {
+      "model": 4,
+      "center": 4,
+      "previous": 4,
+      "last_observation": 0
+    }
+  }
+]

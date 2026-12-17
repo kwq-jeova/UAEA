@@ -1,0 +1,10 @@
+V3 model 402 1.441 4
+V3 center 388 1.391 0
+V3 previous 411 1.473 4
+V3 last_observation 24 0.086 87
+misses for last [(0, 9), (0, 17), (1, 9), (1, 17), (2, 9), (2, 17)]
+V4 model 409 1.466 8
+V4 center 388 1.391 0
+V4 previous 417 1.495 6
+V4 last_observation 24 0.086 87
+misses for last [(0, 9), (0, 17), (1, 9), (1, 17), (2, 9), (2, 17)]

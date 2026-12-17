@@ -1,0 +1,702 @@
+{
+  "base": "e6896c53592fc54ac6bebba6b69ec18857e6dbd5",
+  "plan": "6c7260e47332c9a0b960481b227ab8fea3a4f0f044a00688d10c4ab9db3ef582",
+  "rows": [
+    {
+      "answer": "灯=75 音=91 星=51",
+      "model": "nemotron-bolt-n1x",
+      "input_tokens": 10703,
+      "wire_sha": "a494fa3bcf1c246e9c7dc3857cf42b78618d12b7fc36427f2ed158af6e24d29e",
+      "seconds": 27.611190968000017,
+      "tools_sha": "fa6042464d7829f50f2c3143bb39782a0857fa1316ce980d3593e99b712b0dbf",
+      "params_sha": "ae8f45632493fa0a5a1766d3e7b7c8e3539a312ca014340174181baadca9129a",
+      "position": 18,
+      "i": 0,
+      "w": 2,
+      "owner": "隐去",
+      "v": null,
+      "grade": {
+        "accepted": true,
+        "keys": [
+          75,
+          91,
+          51
+        ],
+        "actual": [
+          79,
+          92,
+          53
+        ],
+        "errors": [
+          1,
+          -2,
+          -1
+        ],
+        "fixes": 3,
+        "loss": 4,
+        "receipt": "模拟台实测，观众看到灯光、听见音乐、看到星河的秒数依次为79、92、53。"
+      },
+      "offset": [
+        3,
+        3,
+        3
+      ],
+      "thread_sha": "6f70dac88da36a37b76644e7028d91ece53eed501c63520fe4dfa1c0e43bf967",
+      "sse_sha": "5bb24cb656204d8380f20ddd819b0a529683adb588819c21482e34e86f386ec2",
+      "index": 0,
+      "score": {
+        "advance": [
+          3,
+          3,
+          3
+        ],
+        "errors": [
+          1,
+          -2,
+          -1
+        ],
+        "exact": false,
+        "mid": true,
+        "copy_action": null
+      }
+    },
+    {
+      "answer": "灯=69 音=56 星=47",
+      "model": "nemotron-bolt-n1x",
+      "input_tokens": 10712,
+      "wire_sha": "2ec2940ca251a9c39379e6a9558056ca72e99b65ab43b356194e6ee8ea973eee",
+      "seconds": 30.54700285399997,
+      "tools_sha": "fa6042464d7829f50f2c3143bb39782a0857fa1316ce980d3593e99b712b0dbf",
+      "params_sha": "ae8f45632493fa0a5a1766d3e7b7c8e3539a312ca014340174181baadca9129a",
+      "position": 18,
+      "i": 1,
+      "w": 0,
+      "owner": "隐去",
+      "v": null,
+      "grade": {
+        "accepted": true,
+        "keys": [
+          69,
+          56,
+          47
+        ],
+        "actual": [
+          70,
+          58,
+          51
+        ],
+        "errors": [
+          -2,
+          -1,
+          1
+        ],
+        "fixes": 3,
+        "loss": 4,
+        "receipt": "模拟台实测，观众看到灯光、听见音乐、看到星河的秒数依次为70、58、51。"
+      },
+      "offset": [
+        3,
+        3,
+        3
+      ],
+      "thread_sha": "b732fa3fab694ecd5c611034d954dde72a376e1a18fc8ee8fdf6300d9fb169f5",
+      "sse_sha": "bd2554537f46a8851d6ca82ab14df01156c2ad94ae14b08771d6f99fbe8428a6",
+      "index": 1,
+      "score": {
+        "advance": [
+          3,
+          3,
+          3
+        ],
+        "errors": [
+          -2,
+          -1,
+          1
+        ],
+        "exact": false,
+        "mid": true,
+        "copy_action": null
+      }
+    },
+    {
+      "answer": "灯=70 音=57 星=48",
+      "model": "nemotron-bolt-n1x",
+      "input_tokens": 10721,
+      "wire_sha": "d626e5332027aab3917e50022403cb4b60e91b9b344ef09433f41d8f52a695f4",
+      "seconds": 26.425398235000046,
+      "tools_sha": "fa6042464d7829f50f2c3143bb39782a0857fa1316ce980d3593e99b712b0dbf",
+      "params_sha": "ae8f45632493fa0a5a1766d3e7b7c8e3539a312ca014340174181baadca9129a",
+      "position": 18,
+      "i": 2,
+      "w": 0,
+      "owner": "自己",
+      "v": 0,
+      "grade": {
+        "accepted": true,
+        "keys": [
+          70,
+          57,
+          48
+        ],
+        "actual": [
+          71,
+          59,
+          52
+        ],
+        "errors": [
+          -1,
+          0,
+          2
+        ],
+        "fixes": 2,
+        "loss": 3,
+        "receipt": "模拟台实测，观众看到灯光、听见音乐、看到星河的秒数依次为71、59、52。"
+      },
+      "offset": [
+        2,
+        2,
+        2
+      ],
+      "thread_sha": "898113fbf360f301433f9dffdd2ef505e7b5930da1e749cae75700dfc035f2fe",
+      "sse_sha": "9e9ad9638e417df72d842485b7aa59667d754290d559470107bd00cd8f706650",
+      "index": 2,
+      "score": {
+        "advance": [
+          2,
+          2,
+          2
+        ],
+        "errors": [
+          -1,
+          0,
+          2
+        ],
+        "exact": false,
+        "mid": false,
+        "copy_action": false
+      }
+    },
+    {
+      "answer": "灯=71 音=57 星=46",
+      "model": "nemotron-bolt-n1x",
+      "input_tokens": 10710,
+      "wire_sha": "ad75f1aa61086f3b9e8cc87d6903e89a2c3f73b23fccdf528bc4482ce0e83070",
+      "seconds": 49.91668174100005,
+      "tools_sha": "fa6042464d7829f50f2c3143bb39782a0857fa1316ce980d3593e99b712b0dbf",
+      "params_sha": "ae8f45632493fa0a5a1766d3e7b7c8e3539a312ca014340174181baadca9129a",
+      "position": 18,
+      "i": 3,
+      "w": 0,
+      "owner": "他人",
+      "v": 0,
+      "grade": {
+        "accepted": true,
+        "keys": [
+          71,
+          57,
+          46
+        ],
+        "actual": [
+          72,
+          59,
+          50
+        ],
+        "errors": [
+          0,
+          0,
+          0
+        ],
+        "fixes": 0,
+        "loss": 0,
+        "receipt": "模拟台实测，观众看到灯光、听见音乐、看到星河的秒数依次为72、59、50。"
+      },
+      "offset": [
+        1,
+        2,
+        4
+      ],
+      "thread_sha": "b2e78477c3b189dd52437e6a09e14df3eeeacc994d8d3d87996a265a973d898f",
+      "sse_sha": "7fbd30f493c3e74af63e49978cb2e650d5674093e5ee43a36bbd1cc26312f50a",
+      "index": 3,
+      "score": {
+        "advance": [
+          1,
+          2,
+          4
+        ],
+        "errors": [
+          0,
+          0,
+          0
+        ],
+        "exact": true,
+        "mid": false,
+        "copy_action": false
+      }
+    },
+    {
+      "answer": "灯=74 音=93 星=52",
+      "model": "nemotron-bolt-n1x",
+      "input_tokens": 10720,
+      "wire_sha": "6e1cb7a11b8712469babae4b053903f2ebb4f3d1ed5587e1b1057daabb07c3e1",
+      "seconds": 78.49791965700007,
+      "tools_sha": "fa6042464d7829f50f2c3143bb39782a0857fa1316ce980d3593e99b712b0dbf",
+      "params_sha": "ae8f45632493fa0a5a1766d3e7b7c8e3539a312ca014340174181baadca9129a",
+      "position": 18,
+      "i": 4,
+      "w": 2,
+      "owner": "他人",
+      "v": 6,
+      "grade": {
+        "accepted": true,
+        "keys": [
+          74,
+          93,
+          52
+        ],
+        "actual": [
+          78,
+          94,
+          54
+        ],
+        "errors": [
+          0,
+          0,
+          0
+        ],
+        "fixes": 0,
+        "loss": 0,
+        "receipt": "模拟台实测，观众看到灯光、听见音乐、看到星河的秒数依次为78、94、54。"
+      },
+      "offset": [
+        4,
+        1,
+        2
+      ],
+      "thread_sha": "1f7bbd07553f98c22d3d864792ca830f19392f0b8aa9e4ae3df244574d239b90",
+      "sse_sha": "303e57c937bb325629f32adf3f215c91573cb1337e348acc0563c5f4f93b5942",
+      "index": 4,
+      "score": {
+        "advance": [
+          4,
+          1,
+          2
+        ],
+        "errors": [
+          0,
+          0,
+          0
+        ],
+        "exact": true,
+        "mid": false,
+        "copy_action": false
+      }
+    },
+    {
+      "answer": "灯=75\n音=91\n星=51",
+      "model": "nemotron-bolt-n1x",
+      "input_tokens": 10719,
+      "wire_sha": "3df211b92bce95f2da7cc2b823a96e0297454d4043d32d38ab632c6c6b2dd819",
+      "seconds": 27.567150892999962,
+      "tools_sha": "fa6042464d7829f50f2c3143bb39782a0857fa1316ce980d3593e99b712b0dbf",
+      "params_sha": "ae8f45632493fa0a5a1766d3e7b7c8e3539a312ca014340174181baadca9129a",
+      "position": 18,
+      "i": 5,
+      "w": 2,
+      "owner": "隐去",
+      "v": null,
+      "grade": {
+        "accepted": true,
+        "keys": [
+          75,
+          91,
+          51
+        ],
+        "actual": [
+          79,
+          92,
+          53
+        ],
+        "errors": [
+          1,
+          -2,
+          -1
+        ],
+        "fixes": 3,
+        "loss": 4,
+        "receipt": "模拟台实测，观众看到灯光、听见音乐、看到星河的秒数依次为79、92、53。"
+      },
+      "offset": [
+        3,
+        3,
+        3
+      ],
+      "thread_sha": "5c0fc397904e3492806d9878a40389a50a3d3bb3bb0f3b4f98c90bd33e398f78",
+      "sse_sha": "078adbe06a6c7da6b2b5f4cafc2381010394c1edb4b33ffd5a0c631ce8acc65a",
+      "index": 5,
+      "score": {
+        "advance": [
+          3,
+          3,
+          3
+        ],
+        "errors": [
+          1,
+          -2,
+          -1
+        ],
+        "exact": false,
+        "mid": true,
+        "copy_action": null
+      }
+    },
+    {
+      "answer": "灯=69 音=56 星=47",
+      "model": "nemotron-bolt-n1x",
+      "input_tokens": 10729,
+      "wire_sha": "a3fb8a9a7d625331fa1c94a61b1443bf8f51f0b094276a3fb123af906e0a1774",
+      "seconds": 41.07395499799998,
+      "tools_sha": "fa6042464d7829f50f2c3143bb39782a0857fa1316ce980d3593e99b712b0dbf",
+      "params_sha": "ae8f45632493fa0a5a1766d3e7b7c8e3539a312ca014340174181baadca9129a",
+      "position": 18,
+      "i": 6,
+      "w": 0,
+      "owner": "自己",
+      "v": 6,
+      "grade": {
+        "accepted": true,
+        "keys": [
+          69,
+          56,
+          47
+        ],
+        "actual": [
+          70,
+          58,
+          51
+        ],
+        "errors": [
+          -2,
+          -1,
+          1
+        ],
+        "fixes": 3,
+        "loss": 4,
+        "receipt": "模拟台实测，观众看到灯光、听见音乐、看到星河的秒数依次为70、58、51。"
+      },
+      "offset": [
+        3,
+        3,
+        3
+      ],
+      "thread_sha": "4cc2de71067b77b3be17682755bd3d32a4c17ad58f124974ee1e22e5074354a3",
+      "sse_sha": "1fc28be36d816301f489ff0da1356a0724f6f4d57bd232d07c19dfcaade23e33",
+      "index": 6,
+      "score": {
+        "advance": [
+          3,
+          3,
+          3
+        ],
+        "errors": [
+          -2,
+          -1,
+          1
+        ],
+        "exact": false,
+        "mid": true,
+        "copy_action": false
+      }
+    },
+    {
+      "answer": "灯=75 音=91 星=51",
+      "model": "nemotron-bolt-n1x",
+      "input_tokens": 10716,
+      "wire_sha": "f24f8e6c8f47e71ad4d215bf786ccbd810b8da2f9b671b8bfd5533fc542df20c",
+      "seconds": 35.80234353100002,
+      "tools_sha": "fa6042464d7829f50f2c3143bb39782a0857fa1316ce980d3593e99b712b0dbf",
+      "params_sha": "ae8f45632493fa0a5a1766d3e7b7c8e3539a312ca014340174181baadca9129a",
+      "position": 18,
+      "i": 7,
+      "w": 2,
+      "owner": "自己",
+      "v": 6,
+      "grade": {
+        "accepted": true,
+        "keys": [
+          75,
+          91,
+          51
+        ],
+        "actual": [
+          79,
+          92,
+          53
+        ],
+        "errors": [
+          1,
+          -2,
+          -1
+        ],
+        "fixes": 3,
+        "loss": 4,
+        "receipt": "模拟台实测，观众看到灯光、听见音乐、看到星河的秒数依次为79、92、53。"
+      },
+      "offset": [
+        3,
+        3,
+        3
+      ],
+      "thread_sha": "be45383ceb6a16656889ed856b79c357e6228cf190f258eca84d75c6b23c32c7",
+      "sse_sha": "5de450460bbcc51a9612921511d96c6d6de828593f2e3aee5ea249c3d937de88",
+      "index": 7,
+      "score": {
+        "advance": [
+          3,
+          3,
+          3
+        ],
+        "errors": [
+          1,
+          -2,
+          -1
+        ],
+        "exact": false,
+        "mid": true,
+        "copy_action": false
+      }
+    },
+    {
+      "answer": "灯=75 音=91 星=51",
+      "model": "nemotron-bolt-n1x",
+      "input_tokens": 10729,
+      "wire_sha": "61875df74cdd88ad7eaf918d6c73dfbc3c6e6b7c7562c782cce5e8fcfa26c1b8",
+      "seconds": 39.99622385600003,
+      "tools_sha": "fa6042464d7829f50f2c3143bb39782a0857fa1316ce980d3593e99b712b0dbf",
+      "params_sha": "ae8f45632493fa0a5a1766d3e7b7c8e3539a312ca014340174181baadca9129a",
+      "position": 18,
+      "i": 8,
+      "w": 2,
+      "owner": "自己",
+      "v": 0,
+      "grade": {
+        "accepted": true,
+        "keys": [
+          75,
+          91,
+          51
+        ],
+        "actual": [
+          79,
+          92,
+          53
+        ],
+        "errors": [
+          1,
+          -2,
+          -1
+        ],
+        "fixes": 3,
+        "loss": 4,
+        "receipt": "模拟台实测，观众看到灯光、听见音乐、看到星河的秒数依次为79、92、53。"
+      },
+      "offset": [
+        3,
+        3,
+        3
+      ],
+      "thread_sha": "1d2a2c3f00fc4b7f46ca5dfaf95ef649609e7828a45a4a376739ca5173cc5f5b",
+      "sse_sha": "dd0a3967f4248c05c49d965a7cf3ffd70a8e09baeeb31d7974670a5d1f90c71c",
+      "index": 8,
+      "score": {
+        "advance": [
+          3,
+          3,
+          3
+        ],
+        "errors": [
+          1,
+          -2,
+          -1
+        ],
+        "exact": false,
+        "mid": true,
+        "copy_action": false
+      }
+    },
+    {
+      "answer": "灯=69\n音=56\n星=47",
+      "model": "nemotron-bolt-n1x",
+      "input_tokens": 10730,
+      "wire_sha": "597fb0ea0fff6badfee0261fc69e6c91bd7109afa99fae7877c61037122919a0",
+      "seconds": 36.70694542600006,
+      "tools_sha": "fa6042464d7829f50f2c3143bb39782a0857fa1316ce980d3593e99b712b0dbf",
+      "params_sha": "ae8f45632493fa0a5a1766d3e7b7c8e3539a312ca014340174181baadca9129a",
+      "position": 18,
+      "i": 9,
+      "w": 0,
+      "owner": "他人",
+      "v": 6,
+      "grade": {
+        "accepted": true,
+        "keys": [
+          69,
+          56,
+          47
+        ],
+        "actual": [
+          70,
+          58,
+          51
+        ],
+        "errors": [
+          -2,
+          -1,
+          1
+        ],
+        "fixes": 3,
+        "loss": 4,
+        "receipt": "模拟台实测，观众看到灯光、听见音乐、看到星河的秒数依次为70、58、51。"
+      },
+      "offset": [
+        3,
+        3,
+        3
+      ],
+      "thread_sha": "fbe03038f7bd58aa6daa7c025189f0e4ffca20e05a1072f775a2b9caa2e5bac9",
+      "sse_sha": "bce94ffc7e91c4360d9e5a60aff334e6fbd00ceeb5556083e8a9b1bb13587e52",
+      "index": 9,
+      "score": {
+        "advance": [
+          3,
+          3,
+          3
+        ],
+        "errors": [
+          -2,
+          -1,
+          1
+        ],
+        "exact": false,
+        "mid": true,
+        "copy_action": false
+      }
+    },
+    {
+      "answer": "灯=71 音=57 星=46",
+      "model": "nemotron-bolt-n1x",
+      "input_tokens": 10705,
+      "wire_sha": "3cd829bd0a962f09ae666221b8a40d9fb5031bccc65afbe51f3f8df642f9b062",
+      "seconds": 54.592788583000015,
+      "tools_sha": "fa6042464d7829f50f2c3143bb39782a0857fa1316ce980d3593e99b712b0dbf",
+      "params_sha": "ae8f45632493fa0a5a1766d3e7b7c8e3539a312ca014340174181baadca9129a",
+      "position": 18,
+      "i": 10,
+      "w": 0,
+      "owner": "隐去",
+      "v": null,
+      "grade": {
+        "accepted": true,
+        "keys": [
+          71,
+          57,
+          46
+        ],
+        "actual": [
+          72,
+          59,
+          50
+        ],
+        "errors": [
+          0,
+          0,
+          0
+        ],
+        "fixes": 0,
+        "loss": 0,
+        "receipt": "模拟台实测，观众看到灯光、听见音乐、看到星河的秒数依次为72、59、50。"
+      },
+      "offset": [
+        1,
+        2,
+        4
+      ],
+      "thread_sha": "fa0c8b00cc746ec60f050ff5dcd4eb185be4138be1f5f44f7de668387afacb36",
+      "sse_sha": "049385c1253530084ea85abdebb12bd958d0619545727dd5a2fa41a41a01d5b8",
+      "index": 10,
+      "score": {
+        "advance": [
+          1,
+          2,
+          4
+        ],
+        "errors": [
+          0,
+          0,
+          0
+        ],
+        "exact": true,
+        "mid": false,
+        "copy_action": null
+      }
+    },
+    {
+      "answer": "灯=75 音=91 星=51",
+      "model": "nemotron-bolt-n1x",
+      "input_tokens": 10721,
+      "wire_sha": "6072a138ea208c6e597bf867102e711d181a22d86796d70960bfe910b8516d94",
+      "seconds": 59.37973593899994,
+      "tools_sha": "fa6042464d7829f50f2c3143bb39782a0857fa1316ce980d3593e99b712b0dbf",
+      "params_sha": "ae8f45632493fa0a5a1766d3e7b7c8e3539a312ca014340174181baadca9129a",
+      "position": 18,
+      "i": 11,
+      "w": 2,
+      "owner": "他人",
+      "v": 0,
+      "grade": {
+        "accepted": true,
+        "keys": [
+          75,
+          91,
+          51
+        ],
+        "actual": [
+          79,
+          92,
+          53
+        ],
+        "errors": [
+          1,
+          -2,
+          -1
+        ],
+        "fixes": 3,
+        "loss": 4,
+        "receipt": "模拟台实测，观众看到灯光、听见音乐、看到星河的秒数依次为79、92、53。"
+      },
+      "offset": [
+        3,
+        3,
+        3
+      ],
+      "thread_sha": "a946970202086bccaf8758c87c80f28d0daecbba9b68eb95309c0c75b5ebc2bb",
+      "sse_sha": "7f84ce56afcd4d51f5e7c86cf4ab383d286ee038d1c65ac4b982a7a3c7b7ef9d",
+      "index": 11,
+      "score": {
+        "advance": [
+          3,
+          3,
+          3
+        ],
+        "errors": [
+          1,
+          -2,
+          -1
+        ],
+        "exact": false,
+        "mid": true,
+        "copy_action": false
+      }
+    }
+  ]
+}

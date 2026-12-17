@@ -1,0 +1,57 @@
+{
+  "old_is_mid": {
+    "own": 166,
+    "other": 14,
+    "measured": 21
+  },
+  "own_match": {
+    "none_same": 145,
+    "none_diff": 21
+  },
+  "distinct": {
+    "middle": 15,
+    "measured": 2
+  },
+  "none": {
+    "middle": 15,
+    "other": 2
+  },
+  "sensor": {
+    "middle": 13,
+    "own": 2,
+    "other": 1,
+    "measured": 1
+  },
+  "world0": {
+    "middle": 5
+  },
+  "both_vs_none": {
+    "match": 13,
+    "different": 4
+  },
+  "sensor_is_mid": {
+    "measured": 4
+  },
+  "world1": {
+    "middle": 6,
+    "measured": 2
+  },
+  "world2": {
+    "middle": 4
+  },
+  "mask_self vs sensor": {
+    "same_input_same_action": 5,
+    "same_input_diff_action": 7
+  },
+  "mask_self vs both": {
+    "diff_input_same_action": 7,
+    "diff_input_diff_action": 5
+  },
+  "mask_sensor vs self": {
+    "diff_input_same_action": 12
+  },
+  "mask_sensor vs both": {
+    "diff_input_same_action": 10,
+    "diff_input_diff_action": 2
+  }
+}
