@@ -1,0 +1,926 @@
+{
+ "0": {
+  "stay": {
+   "one": {
+    "cost": 2092688,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     499,
+     7,
+     6
+    ]
+   },
+   "far": {
+    "cost": 2247496,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     512,
+     0
+    ]
+   },
+   "ends": {
+    "cost": 2181664,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     384,
+     20,
+     108
+    ]
+   },
+   "mirror": {
+    "cost": 2185628,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     389,
+     13,
+     110
+    ]
+   },
+   "simple": {
+    "cost": 1713312,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     512,
+     0,
+     0
+    ]
+   },
+   "top": {
+    "cost": 2100448,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     481,
+     4,
+     27
+    ]
+   },
+   "all": {
+    "cost": 2213924,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     298,
+     3,
+     211
+    ]
+   },
+   "four": {
+    "cost": 2225504,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     272,
+     1,
+     239
+    ]
+   },
+   "skip": {
+    "cost": 3536208,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   }
+  },
+  "swap": {
+   "one": {
+    "cost": 3521204,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   },
+   "far": {
+    "cost": 2372980,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     512,
+     0
+    ]
+   },
+   "ends": {
+    "cost": 2379328,
+    "last": 499,
+    "validated": 499,
+    "vs_far": [
+     272,
+     1,
+     239
+    ]
+   },
+   "mirror": {
+    "cost": 2301612,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     356,
+     3,
+     153
+    ]
+   },
+   "simple": {
+    "cost": 2881104,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     124,
+     1,
+     387
+    ]
+   },
+   "top": {
+    "cost": 3547644,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   },
+   "all": {
+    "cost": 2749308,
+    "last": 4,
+    "validated": 4,
+    "vs_far": [
+     5,
+     1,
+     506
+    ]
+   },
+   "four": {
+    "cost": 2461824,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     209,
+     1,
+     302
+    ]
+   },
+   "skip": {
+    "cost": 3536208,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   }
+  },
+  "lost": {
+   "one": {
+    "cost": 4905836,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     43,
+     3,
+     466
+    ]
+   },
+   "far": {
+    "cost": 4637068,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     512,
+     0
+    ]
+   },
+   "ends": {
+    "cost": 4756620,
+    "last": 272,
+    "validated": 221,
+    "vs_far": [
+     143,
+     2,
+     367
+    ]
+   },
+   "mirror": {
+    "cost": 4915868,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     36,
+     0,
+     476
+    ]
+   },
+   "simple": {
+    "cost": 3769800,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     512,
+     0,
+     0
+    ]
+   },
+   "top": {
+    "cost": 4715508,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     184,
+     2,
+     326
+    ]
+   },
+   "all": {
+    "cost": 4687208,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     205,
+     2,
+     305
+    ]
+   },
+   "four": {
+    "cost": 3984960,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     511,
+     0,
+     1
+    ]
+   },
+   "skip": {
+    "cost": 3536208,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     512,
+     0,
+     0
+    ]
+   }
+  },
+  "decoy": {
+   "one": {
+    "cost": 4991456,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   },
+   "far": {
+    "cost": 4039584,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     512,
+     0
+    ]
+   },
+   "ends": {
+    "cost": 3675420,
+    "last": 497,
+    "validated": 497,
+    "vs_far": [
+     506,
+     0,
+     6
+    ]
+   },
+   "mirror": {
+    "cost": 3975720,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     324,
+     1,
+     187
+    ]
+   },
+   "simple": {
+    "cost": 2881104,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     505,
+     0,
+     7
+    ]
+   },
+   "top": {
+    "cost": 4984088,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   },
+   "all": {
+    "cost": 4446036,
+    "last": 14,
+    "validated": 14,
+    "vs_far": [
+     8,
+     1,
+     503
+    ]
+   },
+   "four": {
+    "cost": 4754096,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     1,
+     0,
+     511
+    ]
+   },
+   "skip": {
+    "cost": 3536208,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     507,
+     1,
+     4
+    ]
+   }
+  },
+  "back": {
+   "one": {
+    "cost": 2811104,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     127,
+     1,
+     384
+    ]
+   },
+   "far": {
+    "cost": 2658252,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     512,
+     0
+    ]
+   },
+   "ends": {
+    "cost": 2600088,
+    "last": 35,
+    "validated": 0,
+    "vs_far": [
+     304,
+     0,
+     208
+    ]
+   },
+   "mirror": {
+    "cost": 2490832,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     396,
+     4,
+     112
+    ]
+   },
+   "simple": {
+    "cost": 3216984,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     74,
+     0,
+     438
+    ]
+   },
+   "top": {
+    "cost": 2826732,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     115,
+     3,
+     394
+    ]
+   },
+   "all": {
+    "cost": 2702688,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     219,
+     0,
+     293
+    ]
+   },
+   "four": {
+    "cost": 2427456,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     387,
+     2,
+     123
+    ]
+   },
+   "skip": {
+    "cost": 3536208,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   }
+  }
+ },
+ "1": {
+  "stay": {
+   "one": {
+    "cost": 2097392,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     447,
+     3,
+     62
+    ]
+   },
+   "far": {
+    "cost": 2216536,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     512,
+     0
+    ]
+   },
+   "ends": {
+    "cost": 2188140,
+    "last": 1,
+    "validated": 0,
+    "vs_far": [
+     296,
+     10,
+     206
+    ]
+   },
+   "mirror": {
+    "cost": 2188280,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     289,
+     8,
+     215
+    ]
+   },
+   "simple": {
+    "cost": 1713312,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     512,
+     0,
+     0
+    ]
+   },
+   "top": {
+    "cost": 2105592,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     424,
+     1,
+     87
+    ]
+   },
+   "all": {
+    "cost": 2193832,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     268,
+     5,
+     239
+    ]
+   },
+   "four": {
+    "cost": 2369688,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     139,
+     1,
+     372
+    ]
+   },
+   "skip": {
+    "cost": 3536208,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   }
+  },
+  "swap": {
+   "one": {
+    "cost": 3653604,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   },
+   "far": {
+    "cost": 2530652,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     512,
+     0
+    ]
+   },
+   "ends": {
+    "cost": 2362492,
+    "last": 504,
+    "validated": 504,
+    "vs_far": [
+     423,
+     0,
+     89
+    ]
+   },
+   "mirror": {
+    "cost": 2327736,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     451,
+     1,
+     60
+    ]
+   },
+   "simple": {
+    "cost": 2881104,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     163,
+     0,
+     349
+    ]
+   },
+   "top": {
+    "cost": 3542988,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   },
+   "all": {
+    "cost": 2937752,
+    "last": 11,
+    "validated": 11,
+    "vs_far": [
+     12,
+     0,
+     500
+    ]
+   },
+   "four": {
+    "cost": 2302048,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     412,
+     0,
+     100
+    ]
+   },
+   "skip": {
+    "cost": 3536208,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   }
+  },
+  "lost": {
+   "one": {
+    "cost": 4694772,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     203,
+     2,
+     307
+    ]
+   },
+   "far": {
+    "cost": 4642192,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     512,
+     0
+    ]
+   },
+   "ends": {
+    "cost": 4664500,
+    "last": 254,
+    "validated": 147,
+    "vs_far": [
+     232,
+     1,
+     279
+    ]
+   },
+   "mirror": {
+    "cost": 4691308,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     201,
+     2,
+     309
+    ]
+   },
+   "simple": {
+    "cost": 3769800,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     511,
+     0,
+     1
+    ]
+   },
+   "top": {
+    "cost": 4767184,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     128,
+     4,
+     380
+    ]
+   },
+   "all": {
+    "cost": 4703316,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     180,
+     2,
+     330
+    ]
+   },
+   "four": {
+    "cost": 3988408,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     510,
+     1,
+     1
+    ]
+   },
+   "skip": {
+    "cost": 3536208,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     512,
+     0,
+     0
+    ]
+   }
+  },
+  "decoy": {
+   "one": {
+    "cost": 4990376,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   },
+   "far": {
+    "cost": 4226816,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     512,
+     0
+    ]
+   },
+   "ends": {
+    "cost": 3991772,
+    "last": 456,
+    "validated": 456,
+    "vs_far": [
+     465,
+     2,
+     45
+    ]
+   },
+   "mirror": {
+    "cost": 3876132,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     498,
+     0,
+     14
+    ]
+   },
+   "simple": {
+    "cost": 2881104,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     509,
+     0,
+     3
+    ]
+   },
+   "top": {
+    "cost": 4975220,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   },
+   "all": {
+    "cost": 4562404,
+    "last": 7,
+    "validated": 7,
+    "vs_far": [
+     33,
+     1,
+     478
+    ]
+   },
+   "four": {
+    "cost": 4616136,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     45,
+     0,
+     467
+    ]
+   },
+   "skip": {
+    "cost": 3536208,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     512,
+     0,
+     0
+    ]
+   }
+  },
+  "back": {
+   "one": {
+    "cost": 2880496,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     62,
+     0,
+     450
+    ]
+   },
+   "far": {
+    "cost": 2623244,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     512,
+     0
+    ]
+   },
+   "ends": {
+    "cost": 2600456,
+    "last": 60,
+    "validated": 0,
+    "vs_far": [
+     282,
+     2,
+     228
+    ]
+   },
+   "mirror": {
+    "cost": 2548456,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     327,
+     5,
+     180
+    ]
+   },
+   "simple": {
+    "cost": 3216984,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     60,
+     1,
+     451
+    ]
+   },
+   "top": {
+    "cost": 2833656,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     75,
+     2,
+     435
+    ]
+   },
+   "all": {
+    "cost": 2797792,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     103,
+     0,
+     409
+    ]
+   },
+   "four": {
+    "cost": 2439096,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     380,
+     0,
+     132
+    ]
+   },
+   "skip": {
+    "cost": 3536208,
+    "last": 0,
+    "validated": 0,
+    "vs_far": [
+     0,
+     0,
+     512
+    ]
+   }
+  }
+ }
+}
