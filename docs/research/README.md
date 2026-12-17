@@ -4,7 +4,12 @@ Status: RESEARCH_FOUNDATION
 Role: 研究导航，不是实现授权
 
 
-## 最新进度：2026-12-15 ～ 2026-12-16（Goal v3 `161b078` R13 `8/8 PASS` → `f82698c` Bolt 实机冒烟 R1/R2 → `002d441` 5090D 合入）
+## 最新进度：2026-12-15 ～ 2026-12-17（Goal v3 Phase-A PASS `e5f1f4e` & 隔离跨模型探索 `b7ef373` → `1f71f71`）
+
+- **Goal v3 Phase-A 实机合规收口（`e5f1f4e`，External Audit PASS）**：N1X Bolt-74B 完成 R3–R5 合规冒烟（R5 `v3-live-compliance-smoke-20261216-r5/` `5/5` 面零泄漏、只读 `0444/0555` 通过），闭环 `P0-1`（强制 7 字段回显元数据与 `response_id` 绑定，默认 `require_echoed_metadata=True`）和 `P1-2`（Bolt 与 Harmony 逐字节原始 HTTP SSE 采集），`139/139` CPU 单测全过，全部冻结锁未动。
+- **隔离跨模型经验探索（`b7ef373` → `1f71f71`，非正式 Runtime）**：在 `scripts/research/sky_transfer/` 及 `research/sky/` 纯文本双机交接（`v5-attribution`、`v6-feedback`；旧 `sky-*.zip` 交接包已归档至仓外 `/home/wqkan_wsl/uaea-n1x/archive/sky-legacy-bundles-20261216/`）独立归档 N1X Bolt 与 5090D `gpt-oss-20b` 的天文馆 V1–V4 实机对照与成本/过期/重开/跨通道 CPU 仿真（含 2026-12-17 N1X 归因探索 `sky-attribution-20261217`），完全隔离于正式 Daily / Goal v3，不构成 `M4`/`M5` 里程碑证明。
+
+### 前序 Goal v3 进度（`161b078` → `f82698c` → `002d441`）
 
 - **模型无关 Goal v3（`161b078`）与线协议修复（`f82698c`）**：`scripts/research/goal_v3/` 通过 External Audit R13 **`8/8 PASS`**；N1X Bolt-74B Path B1 实机冒烟 R1（`research-records/v3-live-compliance-smoke-20261215/`）暴露 `metadata.protocol_version` 整型 HTTP 400，由 `f82698c` 修复为严格 `dict[str, str]`；R2（`research-records/v3-live-compliance-smoke-20261215-r2/`）达成 **`8/8` HTTP 200 OK** 与 **`3/4` sidecar 实机合规提交**（`a2` 准确识别 `session_only` canary、`a3`/`b1` `noop`、`B_OFF` `0 B`），`a1` 因 `INVALID_JSON_SYNTAX`（char 259）闭环拒绝并诚实中止 `B_ON`（零伪造）。
 - **5090D Goal v3 三组 30 轮实验与合入（`002d441`）**：详见 [Goal v3：三组 30 轮单工作流实验（2026-12-15）](goal-evolution-30x3-20261215.md)（`5090D / gpt-oss-20b / Harness 0.177.0`，含 `grounding.py`、`harmony_stream.py`；传输与来源核对通过，持续目标形成、替换与证据修订仅部分成立，不构成跨会话 `M5` 增益证明）。

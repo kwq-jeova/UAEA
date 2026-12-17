@@ -4,7 +4,12 @@ Status: CURRENT
 Role: 当前基线导航；无独立新 contract
 
 
-## 最新进度：2026-12-15 ～ 2026-12-16（`161b078` Goal v3 R13 `8/8 PASS` → `f82698c` Bolt 实机冒烟 R1/R2 → `002d441` 5090D 合入）
+## 最新进度：2026-12-15 ～ 2026-12-17（Goal v3 `161b078` → `f82698c` → `002d441` → Phase-A PASS `e5f1f4e`；隔离探索 `b7ef373` → `1f71f71`）
+
+- **Goal v3 Phase-A 实机合规收口（`e5f1f4e155bd2c8fef853fcf94757203601a51ae`，External Audit PASS）**：在 N1X Bolt-74B Path B1 实机完成 R3–R5 连续冒烟（R5 `v3-live-compliance-smoke-20261216-r5/` `5/5` 表面零泄漏、只读 `chmod 0444/0555` 复核通过，目录聚合指纹 `28556e717880f97428f598c7c7b7d8f48cd156fce6139c339b8b035e73fd873f`）；代码闭环 `P0-1`（`sidecar_v3.py` 默认 `require_echoed_metadata=True` 强制 7 字段元数据与全生命周期 `response_id` 绑定，拒绝 `A3`/`B_OFF` 剥离回放与伪造 `response_id`）及 `P1-2`（Bolt 与 5090D Harmony 逐字节原始 HTTP SSE 采集，严格区分 `verbatim_http_bytes` 与 `synthesized_from_events`）；`139/139` CPU 单测全绿，全部冻结锁与 `study.py`/`harmony_stream.py`/`rtx5090d_repl.py` 100% 未动。
+- **隔离跨模型探索分支（`b7ef373` → `1f71f71`，零改动正式 Runtime）**：独立新增 `scripts/research/sky_transfer/`（天文馆 V1–V4 经验迁移/连续性/反馈分离、成本与过期/重开/跨通道 CPU 仿真及 5090D→N1X 交接脚本，旧 runbook 见 `SUPERSEDED.md`）与 `research/sky/` 纯文本双机交接（`experiments/v5-attribution/`、`experiments/v6-feedback/`、`handoff/*.md`；旧 `sky-*.zip` 交接包已归档至仓外 `/home/wqkan_wsl/uaea-n1x/archive/sky-legacy-bundles-20261216/`）（仅用于隔离研究与跨机复现，不接入正式 Daily / Goal v3，不改变诚实评级 **`Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`、`Memory: Research Reserved`**，正式 `M5 = 0/8`）。
+
+### 前序 Goal v3 阶段（`161b078` → `f82698c` → `002d441`）
 
 - **模型无关 Goal v3 基线（`161b0781dab0d27652a7d332e4156a7bfd1e8a7a`）**：落地 `scripts/research/goal_v3/` 核心模块（`uaea.seg.v3.3` 分段器、严格 RFC 8259 JSON / 100%-extractive 来源证明、Host 授权票据与 CAS 提交、双时间尺度投影、冻结历史谱系校验及 H1–H8 5 面零泄漏审计），获 External Audit R13 **`8/8 PASS`**；冻结的 `daily_cf3_projection.py`（`bc353d06...`）、`daily_goal_sidecar.py`（`56692d7a...`）及 `v3-sealed-lineage-20261214/` 双清单保持 100% 未动。
 - **N1X Bolt-74B 实机合规冒烟 R1/R2 与 `f82698c` 线协议修复**：R1（`research-records/v3-live-compliance-smoke-20261215/`，未改代码、零伪造）在 Path B1 `8 GiB KV` 实机上捕获 vLLM `ResponsesRequest` 拒绝整型 `metadata.protocol_version=3`（4/4 HTTP 400）；`f82698c` 改为严格 `dict[str, str]`（`"protocol_version": "3"`）并补齐 Surface-4 与 CPU vLLM schema 回归校验。R2（`research-records/v3-live-compliance-smoke-20261215-r2/`，`manual-20261215T085853Z-52f10e2e`）实测 **`8/8` HTTP 200 OK**，Bolt 74B `v3` sidecar **`3/4` 通过严格校验并提交**（`a2` 双 canary 准确提取并标注 `session_only`、`a3`/`b1` 精确 `noop`，`B_OFF` 确认 `0 B` 投影），仅 `a1`（中文 3 意图）在字符 259 触发 `INVALID_JSON_SYNTAX` 闭环拒绝，因而诚实跳过 Session B `B_ON` 与 5 面审计（零伪造、安全停机 `PORT_8003_OPEN=False`）。

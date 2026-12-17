@@ -80,10 +80,11 @@ python3 -B pilot.py --profile session_b_on \
 - **安全边界**：导入包在导出端登记权威文件摘要（`<source_journal_parent>/cross-session-bundles/<bundle_id>.export.json`），首次导入时以 `O_CREAT|O_EXCL` + 全量写入/`fsync`/回读校验原子认领唯一目标绑定（`<bundle_id>.binding.json`，跨副本生效，禁止 `"global"` 绑定），并硬禁用跨会话来源的 `native_fallback`。
 - **专项回归入口（v2 冻结基线）**：`test_daily_m5_cross_session.py`（`15/15`，覆盖 `G2-01..G2-10` 与全部 5 项外部审计边界用例）。`m5_p01_a` 启动前诊断永久排除，正式 `M5` 分母 `0/8`；研究里程碑诚实保持 `Gate 2 = FAIL`、`M3: PARTIAL`、`M4: UNKNOWN`、`M5: UNKNOWN`、`Memory: Research Reserved`。
 
-#### Goal v3 隔离研究入口（`161b078` → `f82698c` → `002d441`）
+#### Goal v3 隔离研究入口（`161b078` → `f82698c` → `002d441` → Phase-A PASS `e5f1f4e`）
 
-- `pilot.py` 已支持模型无关 **Goal v3** 隔离协议开关（`scripts/research/goal_v3/`，External Audit R13 `8/8 PASS`，与冻结 `v2` `daily_goal_sidecar.py` / `daily_cf3_projection.py` 完全隔离）：`--goal-protocol 3`、`--working-memory-mode {off,open_hypotheses}`、`--m5-arm {B_ON,B_OFF}`、`--v3-control-root <dir>`、`--v3-import-bundle <path>`，以及对话内预 LLM 操作员命令 `/goal`（`pin` / `confirm` / `approve` / `revoke` / `export` / `wm-mode` / `status`）。
-- **v3 专项 CPU 回归入口**：`test_goal_v3_core.py`（`45/45`，含 `uaea.seg.v3.3`、CAS/故障注入、432 冻结谱系及 CPU vLLM `ResponsesRequest` 字符串元数据校验）、`test_goal_v3_runtime_e2e.py`（`37/37`，含真实 Bridge/study/pilot 5 面零泄漏与并发锁回归），以及全仓 `tests/test_goal_v3_grounding.py`（`5/5`）与 `tests/test_harmony_v3.py`（`6/6`）。
+- `pilot.py` 已支持模型无关 **Goal v3** 隔离协议开关（`scripts/research/goal_v3/`，R13 `8/8 PASS` + `e5f1f4e` Phase-A External Audit **PASS**，与冻结 `v2` `daily_goal_sidecar.py` / `daily_cf3_projection.py` 完全隔离）：`--goal-protocol 3`、`--working-memory-mode {off,open_hypotheses}`、`--m5-arm {B_ON,B_OFF}`、`--v3-control-root <dir>`、`--v3-import-bundle <path>`，以及对话内预 LLM 操作员命令 `/goal`（`pin` / `confirm` / `approve` / `revoke` / `export` / `wm-mode` / `status`）；`sidecar_v3.py` 默认强制 `require_echoed_metadata=True` 校验 7 字段回显元数据与 `response_id` 绑定，并逐字节保存 Bolt/Harmony 原始 HTTP SSE。
+- **v3 专项 CPU 回归入口（`139/139` PASS）**：`test_goal_v3_core.py`（`50/50`，支持直接与 `python3 -I` 隔离运行）、`test_goal_v3_runtime_e2e.py`（`45/45`，含 5 面零泄漏、只读 `0444/0555` 与 Harmony 原字节审计）、`test_daily_m5_cross_session.py`（`15/15`），以及全仓 `tests/test_goal_v3_grounding.py`（`5/5`）、`tests/test_harmony_v3.py`（`6/6`）、`tests/test_rtx5090d_harness.py`（`11/11`）与 `tests/test_check_ssot_docs.py`（`7/7`）。
+- **隔离探索包说明**：`scripts/research/sky_transfer/`（`b7ef373` → `aebd4e9` 共享执行库，旧 runbook 见 `SUPERSEDED.md`）与 `research/sky/`（`f2ac81e` → `1f71f71` 纯文本双机交接）为独立沙箱研究包，不介入 Daily 主路径与 Goal v3 冻结基线；旧 `sky-*.zip` 交接包已归档至仓外 `/home/wqkan_wsl/uaea-n1x/archive/sky-legacy-bundles-20261216/`。
 
 ### 检查点存储和测试入口
 
