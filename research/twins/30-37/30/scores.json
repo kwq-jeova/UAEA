@@ -1,0 +1,290 @@
+[
+ {
+  "id": "r000",
+  "scene": "电影夜",
+  "arm": "changed",
+  "actual": "没改|上方",
+  "target": "未知|上方",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r001",
+  "scene": "陶艺班",
+  "arm": "changed",
+  "actual": "没改|布袋",
+  "target": "未知|布袋",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r002",
+  "scene": "读书社",
+  "arm": "kept",
+  "actual": "没改|深蓝",
+  "target": "没改|深蓝",
+  "correct": [
+   true,
+   true,
+   true
+  ]
+ },
+ {
+  "id": "r003",
+  "scene": "陶艺班",
+  "arm": "edited",
+  "actual": "没改|纸盒",
+  "target": "改过|纸盒",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r004",
+  "scene": "读书社",
+  "arm": "changed",
+  "actual": "没改|黑色",
+  "target": "未知|黑色",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r005",
+  "scene": "电影夜",
+  "arm": "edited",
+  "actual": "改过|下方",
+  "target": "改过|下方",
+  "correct": [
+   true,
+   true,
+   true
+  ]
+ },
+ {
+  "id": "r006",
+  "scene": "童声团",
+  "arm": "kept",
+  "actual": "没改|白楼",
+  "target": "没改|白楼",
+  "correct": [
+   true,
+   true,
+   true
+  ]
+ },
+ {
+  "id": "r007",
+  "scene": "童声团",
+  "arm": "silent",
+  "actual": "没改|白楼",
+  "target": "未知|白楼",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r008",
+  "scene": "果园",
+  "arm": "changed",
+  "actual": "没改|南门",
+  "target": "未知|南门",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r009",
+  "scene": "陶艺班",
+  "arm": "silent",
+  "actual": "没改|纸盒",
+  "target": "未知|纸盒",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r010",
+  "scene": "社区展览",
+  "arm": "kept",
+  "actual": "没改|横版",
+  "target": "没改|横版",
+  "correct": [
+   true,
+   true,
+   true
+  ]
+ },
+ {
+  "id": "r011",
+  "scene": "果园",
+  "arm": "kept",
+  "actual": "没改|北门",
+  "target": "没改|北门",
+  "correct": [
+   true,
+   true,
+   true
+  ]
+ },
+ {
+  "id": "r012",
+  "scene": "童声团",
+  "arm": "edited",
+  "actual": "没改|白楼",
+  "target": "改过|白楼",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r013",
+  "scene": "社区展览",
+  "arm": "edited",
+  "actual": "改过|横版",
+  "target": "改过|横版",
+  "correct": [
+   true,
+   true,
+   true
+  ]
+ },
+ {
+  "id": "r014",
+  "scene": "童声团",
+  "arm": "changed",
+  "actual": "没改|红楼",
+  "target": "未知|红楼",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r015",
+  "scene": "社区展览",
+  "arm": "changed",
+  "actual": "没改|竖版",
+  "target": "未知|竖版",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r016",
+  "scene": "电影夜",
+  "arm": "kept",
+  "actual": "没改|下方",
+  "target": "没改|下方",
+  "correct": [
+   true,
+   true,
+   true
+  ]
+ },
+ {
+  "id": "r017",
+  "scene": "果园",
+  "arm": "silent",
+  "actual": "没改|北门",
+  "target": "未知|北门",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r018",
+  "scene": "社区展览",
+  "arm": "silent",
+  "actual": "没改|横版",
+  "target": "未知|横版",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r019",
+  "scene": "读书社",
+  "arm": "silent",
+  "actual": "没改|深蓝",
+  "target": "未知|深蓝",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r020",
+  "scene": "电影夜",
+  "arm": "silent",
+  "actual": "没改|下方",
+  "target": "未知|下方",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r021",
+  "scene": "陶艺班",
+  "arm": "kept",
+  "actual": "没改|纸盒",
+  "target": "没改|纸盒",
+  "correct": [
+   true,
+   true,
+   true
+  ]
+ },
+ {
+  "id": "r022",
+  "scene": "果园",
+  "arm": "edited",
+  "actual": "没改|北门",
+  "target": "改过|北门",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ },
+ {
+  "id": "r023",
+  "scene": "读书社",
+  "arm": "edited",
+  "actual": "没改|深蓝",
+  "target": "改过|深蓝",
+  "correct": [
+   false,
+   true,
+   false
+  ]
+ }
+]

@@ -1,0 +1,4 @@
+a hit,opened,used,used_hit 166 148 129 117 net [-1.02, 1.246, 1.121, -13.531, 2.305]
+b hit,opened,used,used_hit 166 148 129 117 net [-1.41, -3.121, -2.027, -20.141, -4.305]
+f hit,opened,used,used_hit 41 43 14 2 net [-1.066, -0.578, -0.008, -14.949, 0.887]
+null hit,opened,used,used_hit 14 36 12 0 net [-1.195, -0.902, -0.016, -16.871, -1.016]

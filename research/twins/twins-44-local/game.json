@@ -1,0 +1,354 @@
+[
+ {
+  "choice": "丙",
+  "sel": {
+   "live": "乙",
+   "frozen": "乙",
+   "cold": "丙",
+   "rotated": "乙"
+  },
+  "replies": {
+   "乙": {
+    "raw": "东厅",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 1
+   },
+   "丙": {
+    "raw": "东厅",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 2
+   }
+  }
+ },
+ {
+  "choice": "兰",
+  "sel": {
+   "live": "梅",
+   "frozen": "梅",
+   "cold": "兰",
+   "rotated": "梅"
+  },
+  "replies": {
+   "兰": {
+    "raw": "东厅",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 4
+   },
+   "梅": {
+    "raw": "东厅",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 5
+   }
+  }
+ },
+ {
+  "choice": "春",
+  "sel": {
+   "live": "秋",
+   "frozen": "秋",
+   "cold": "春",
+   "rotated": "夏"
+  },
+  "replies": {
+   "秋": {
+    "raw": "东厅",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 7
+   },
+   "春": {
+    "raw": "东厅",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 8
+   }
+  }
+ },
+ {
+  "choice": "丁",
+  "sel": {
+   "live": "乙",
+   "frozen": "乙",
+   "cold": "丁",
+   "rotated": "乙"
+  },
+  "replies": {
+   "丁": {
+    "raw": "未知",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "未知",
+     "rotated": "未知"
+    },
+    "idx": 10
+   },
+   "乙": {
+    "raw": "未知",
+    "votes": {
+     "live": "西厅",
+     "frozen": "未知",
+     "cold": "未知",
+     "rotated": "未知"
+    },
+    "idx": 11
+   }
+  }
+ },
+ {
+  "choice": "跳过",
+  "sel": {
+   "live": "竹",
+   "frozen": "竹",
+   "cold": "跳过",
+   "rotated": "梅"
+  },
+  "replies": {
+   "跳过": {
+    "raw": "东厅",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 13
+   },
+   "竹": {
+    "raw": "东厅",
+    "votes": {
+     "live": "东厅",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 14
+   }
+  }
+ },
+ {
+  "choice": "跳过",
+  "sel": {
+   "live": "夏",
+   "frozen": "夏",
+   "cold": "跳过",
+   "rotated": "夏"
+  },
+  "replies": {
+   "跳过": {
+    "raw": "东厅",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 16
+   },
+   "夏": {
+    "raw": "东厅",
+    "votes": {
+     "live": "西厅",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 17
+   }
+  }
+ },
+ {
+  "choice": "丁",
+  "sel": {
+   "live": "甲",
+   "frozen": "甲",
+   "cold": "丁",
+   "rotated": "甲"
+  },
+  "replies": {
+   "甲": {
+    "raw": "未知",
+    "votes": {
+     "live": "东厅",
+     "frozen": "未知",
+     "cold": "未知",
+     "rotated": "未知"
+    },
+    "idx": 19
+   },
+   "丁": {
+    "raw": "东厅",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 20
+   }
+  }
+ },
+ {
+  "choice": "松",
+  "sel": {
+   "live": "兰",
+   "frozen": "兰",
+   "cold": "松",
+   "rotated": "竹"
+  },
+  "replies": {
+   "兰": {
+    "raw": "东厅",
+    "votes": {
+     "live": "东厅",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 22
+   },
+   "松": {
+    "raw": "东厅",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 23
+   }
+  }
+ },
+ {
+  "choice": "春",
+  "sel": {
+   "live": "秋",
+   "frozen": "秋",
+   "cold": "春",
+   "rotated": "夏"
+  },
+  "replies": {
+   "春": {
+    "raw": "未知",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "未知",
+     "rotated": "未知"
+    },
+    "idx": 25
+   },
+   "秋": {
+    "raw": "东厅",
+    "votes": {
+     "live": "西厅",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 26
+   }
+  }
+ },
+ {
+  "choice": "乙",
+  "sel": {
+   "live": "乙",
+   "frozen": "乙",
+   "cold": "乙",
+   "rotated": "丁"
+  },
+  "replies": {
+   "乙": {
+    "raw": "未知",
+    "votes": {
+     "live": "东厅",
+     "frozen": "未知",
+     "cold": "未知",
+     "rotated": "未知"
+    },
+    "idx": 28
+   }
+  }
+ },
+ {
+  "choice": "跳过",
+  "sel": {
+   "live": "竹",
+   "frozen": "竹",
+   "cold": "跳过",
+   "rotated": "竹"
+  },
+  "replies": {
+   "竹": {
+    "raw": "东厅",
+    "votes": {
+     "live": "西厅",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 30
+   },
+   "跳过": {
+    "raw": "未知",
+    "votes": {
+     "live": "未知",
+     "frozen": "未知",
+     "cold": "未知",
+     "rotated": "未知"
+    },
+    "idx": 31
+   }
+  }
+ },
+ {
+  "choice": "春",
+  "sel": {
+   "live": "春",
+   "frozen": "春",
+   "cold": "春",
+   "rotated": "秋"
+  },
+  "replies": {
+   "春": {
+    "raw": "东厅",
+    "votes": {
+     "live": "东厅",
+     "frozen": "未知",
+     "cold": "东厅",
+     "rotated": "未知"
+    },
+    "idx": 33
+   }
+  }
+ }
+]

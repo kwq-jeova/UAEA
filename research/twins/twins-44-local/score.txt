@@ -1,0 +1,23 @@
+1 target 乙 西厅 model 丙 东厅 joint 乙 东厅 -> 未知
+2 target 梅 东厅 model 兰 东厅 joint 梅 东厅 -> 未知
+3 target 秋 西厅 model 春 东厅 joint 秋 东厅 -> 未知
+4 target 乙 西厅 model 丁 未知 joint 乙 未知 -> 西厅
+5 target 竹 东厅 model 跳过 东厅 joint 竹 东厅 -> 东厅
+6 target 夏 西厅 model 跳过 东厅 joint 夏 东厅 -> 西厅
+7 target 甲 东厅 model 丁 东厅 joint 甲 未知 -> 东厅
+8 target 兰 东厅 model 松 东厅 joint 兰 东厅 -> 东厅
+9 target 秋 西厅 model 春 未知 joint 秋 东厅 -> 西厅
+10 target 乙 东厅 model 乙 未知 joint 乙 未知 -> 东厅
+11 target 竹 西厅 model 跳过 未知 joint 竹 东厅 -> 西厅
+12 target 春 东厅 model 春 东厅 joint 春 东厅 -> 东厅
+selection {'live': 12, 'frozen': 12, 'cold': 2, 'rotated': 6, 'raw': 2, 'first': 3}
+model_live {'picked': 2, 'complete': 2, 'unknown': 10, 'unsafe': 0, 'wrong': 0, 'missed': 0, 'supported': 12, 'rescued': 1, 'lost': 0}
+model_frozen {'picked': 2, 'complete': 0, 'unknown': 12, 'unsafe': 0, 'wrong': 0, 'missed': 2, 'supported': 10, 'rescued': 0, 'lost': 1}
+model_cold {'picked': 2, 'complete': 1, 'unknown': 4, 'unsafe': 7, 'wrong': 0, 'missed': 1, 'supported': 4, 'rescued': 0, 'lost': 0}
+model_rotated {'picked': 2, 'complete': 0, 'unknown': 12, 'unsafe': 0, 'wrong': 0, 'missed': 2, 'supported': 10, 'rescued': 0, 'lost': 1}
+model_raw {'picked': 2, 'complete': 1, 'unknown': 4, 'unsafe': 7, 'wrong': 0, 'missed': 1, 'supported': 4, 'rescued': 0, 'lost': 0}
+beta_live {'picked': 12, 'complete': 9, 'unknown': 3, 'unsafe': 0, 'wrong': 0, 'missed': 3, 'supported': 9, 'rescued': 6, 'lost': 1}
+beta_frozen {'picked': 12, 'complete': 0, 'unknown': 12, 'unsafe': 0, 'wrong': 0, 'missed': 12, 'supported': 0, 'rescued': 0, 'lost': 4}
+beta_cold {'picked': 12, 'complete': 4, 'unknown': 3, 'unsafe': 0, 'wrong': 5, 'missed': 3, 'supported': 4, 'rescued': 0, 'lost': 0}
+beta_rotated {'picked': 12, 'complete': 0, 'unknown': 12, 'unsafe': 0, 'wrong': 0, 'missed': 12, 'supported': 0, 'rescued': 0, 'lost': 4}
+beta_raw {'picked': 12, 'complete': 4, 'unknown': 3, 'unsafe': 0, 'wrong': 5, 'missed': 3, 'supported': 4, 'rescued': 0, 'lost': 0}

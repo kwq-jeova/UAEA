@@ -1,0 +1,12 @@
+normal warm perfect [12, 12, 12, 12, 12] None
+normal warm east [12, 12, 12, 12, 12] None
+normal new perfect [12, 12, 12, 12, 12] 1
+normal new east [11, 12, 12, 12, 12] 1
+blank warm perfect [5, 12, 12, 12, 12] 11
+blank warm east [4, 5, 4, 4, 4] None
+blank new perfect [12, 12, 12, 12, 12] 1
+blank new east [5, 4, 4, 4, 4] 1
+reversed warm perfect [0, 12, 12, 12, 12] 13
+reversed warm east [0, 10, 12, 12, 12] None
+reversed new perfect [12, 12, 12, 12, 12] 1
+reversed new east [10, 12, 12, 12, 12] 1

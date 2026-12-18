@@ -1,0 +1,13 @@
+1 乙 未知
+2 梅 未知
+3 秋 未知
+4 乙 西厅
+5 竹 东厅
+6 夏 西厅
+7 甲 东厅
+8 兰 东厅
+9 秋 西厅
+10 乙 东厅
+11 竹 西厅
+12 春 东厅
+{'sensitive_0': 0, 'silent_diff_0': 0, 'sensitive_1': 0, 'silent_diff_1': 0, 'nocall_complete': 9}

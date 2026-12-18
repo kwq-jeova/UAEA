@@ -1,0 +1,194 @@
+[
+ {
+  "i": 0,
+  "arm": "whole",
+  "context_sha": "fc4036ffa1f1a94984a2abc73cb4ca377a7b93488c17c774f35b285ffc8ba25c",
+  "answer": "0110",
+  "wire_sha": "6698b6eb7fdf97aef9fc4b86f69fa5e7185638cfd2eb1628f8d8406844943863",
+  "sse_sha": "2ddbfdab45b4d70ef32ba55dd3bbb50822c3301579178a4d2145e46858e31b2f"
+ },
+ {
+  "i": 1,
+  "arm": "patch",
+  "context_sha": "fc4036ffa1f1a94984a2abc73cb4ca377a7b93488c17c774f35b285ffc8ba25c",
+  "answer": "海岛东",
+  "wire_sha": "3a79f8368a621ac971565b8a00b0b2ba56d9a2df03070f8ffa972038a8880370",
+  "sse_sha": "8184091e2ff674bf9695bf44606babd510ece2245e72106bb3930ab34f2010dc"
+ },
+ {
+  "i": 2,
+  "arm": "whole",
+  "context_sha": "c704e27e96f1b5fe4a5840db75237e32cbe298cc57128dea4259bc199986e6e2",
+  "answer": "0110",
+  "wire_sha": "eb1b1fdaaa927cd2b9414a5cc99b614fdbe34de47dae65e2004dc2f9d43e49ba",
+  "sse_sha": "1d42809fd7f0afec4b1da713248e1beb96fbd10115e60c93f461f6fb294623f4"
+ },
+ {
+  "i": 3,
+  "arm": "patch",
+  "context_sha": "c704e27e96f1b5fe4a5840db75237e32cbe298cc57128dea4259bc199986e6e2",
+  "answer": "湖畔东",
+  "wire_sha": "4205e57f898266cd5883970bd5b562dc57176be005c7fc72b559bffc9ad0e056",
+  "sse_sha": "7f3da338e1786ff44373dc948dd6ebe9cc914770781929c609f9b7aafde6aa11"
+ },
+ {
+  "i": 4,
+  "arm": "whole",
+  "context_sha": "f08c9bea091fbcbd9025359513416a9c345f9ea3603680a45da1f51b36b3324a",
+  "answer": "1100",
+  "wire_sha": "84b5c1b1defe1761ba1860389bd074e5a6d565c15f096a5834e7ab9c131fbd05",
+  "sse_sha": "64b2dfa7fe758ed2eabf90991f00070009513cf29974b2f86decccbd51134805"
+ },
+ {
+  "i": 5,
+  "arm": "patch",
+  "context_sha": "f08c9bea091fbcbd9025359513416a9c345f9ea3603680a45da1f51b36b3324a",
+  "answer": "保持",
+  "wire_sha": "3bd5193d9b6800b8e41d3b1eb42544c4417bdcfd8e04c8530f7d4747168d5fdb",
+  "sse_sha": "52c257ab1238b3ac64f3b792b0d98a0ad0d07e7863a5f03998aace36e00ce3e5"
+ },
+ {
+  "i": 6,
+  "arm": "whole",
+  "context_sha": "10fe36e23f29a698f31070928da5d1a3e0fc170ac2aebf222c1ab57437a80cbc",
+  "answer": "1110",
+  "wire_sha": "573d13950d6d2c281413d22403a6c7594dab2a283033333a9d18c3ef227426dd",
+  "sse_sha": "673c0b7be8c21414eeb6296bb0f4638521db718258f348fca2763a1012f18e6b"
+ },
+ {
+  "i": 7,
+  "arm": "patch",
+  "context_sha": "10fe36e23f29a698f31070928da5d1a3e0fc170ac2aebf222c1ab57437a80cbc",
+  "answer": "松林东",
+  "wire_sha": "c1187292e8dea3b20690a460f398d61e2e644eadc73724fcabea4a2f1069e051",
+  "sse_sha": "969bc9a34d4c599a02db6df39bc27953f6bcf1bae69fda092cbe00d44521143a"
+ },
+ {
+  "i": 8,
+  "arm": "whole",
+  "context_sha": "87b65d464cdbb98cd23166c5749cbfc4d9fb4ed5df69bdd538d2cb469471102c",
+  "answer": "0110",
+  "wire_sha": "d0a68693a8a23dc9363e642da23fbbd4b9794cdce39a101d1b2fcefb0a14bc07",
+  "sse_sha": "cac985489b27921ccca107e4f48e9bdad799234df858aceadd950af1a4734467"
+ },
+ {
+  "i": 9,
+  "arm": "patch",
+  "context_sha": "87b65d464cdbb98cd23166c5749cbfc4d9fb4ed5df69bdd538d2cb469471102c",
+  "answer": "湖畔东",
+  "wire_sha": "487b4f7e8c06e0101456edc410db0fd3aee3e410b5e9230495f419726092ae36",
+  "sse_sha": "3fbea30cc50f0cf67ec7f5b69e97560d52c5f00e6abf44054e72afeb1c4293ac"
+ },
+ {
+  "i": 10,
+  "arm": "patch",
+  "context_sha": "e6f7aab30d93200dcf6c80d9b7659a54971e936f51b4132d4fbaaf33502a81f0",
+  "answer": "山谷东",
+  "wire_sha": "1ba97677c767020350bf2ac917f5d696b85ac9139d12f8189e339b75e64f80d1",
+  "sse_sha": "bffc25582d0b247679c9f3f41e23188bc97925d4c1ec687d4fadbf97461b0804"
+ },
+ {
+  "i": 11,
+  "arm": "whole",
+  "context_sha": "e6f7aab30d93200dcf6c80d9b7659a54971e936f51b4132d4fbaaf33502a81f0",
+  "answer": "0111",
+  "wire_sha": "47348208956fd4fdab28014bd9f727f7ad2e3656086bb259296e4041caebb097",
+  "sse_sha": "b8e2cdc1dd63f8c0169da312939f003decee486f90aa57737a00999e394145d6"
+ },
+ {
+  "i": 12,
+  "arm": "patch",
+  "context_sha": "f08c9bea091fbcbd9025359513416a9c345f9ea3603680a45da1f51b36b3324a",
+  "answer": "保持",
+  "wire_sha": "1e9d1f26058aee2ca7f5ab0811c2e0d52366d0a34f8650d633e45f22197835fa",
+  "sse_sha": "70c188cdd14b05b6efae427bad5265f4413f84d5e71158fc58ef83aa6afa2956"
+ },
+ {
+  "i": 13,
+  "arm": "whole",
+  "context_sha": "f08c9bea091fbcbd9025359513416a9c345f9ea3603680a45da1f51b36b3324a",
+  "answer": "1110",
+  "wire_sha": "2edbc8d815fbf90dca3ac900afc276d6edf88dd483e6eda71d9f08d2a4573213",
+  "sse_sha": "76a1fd2aeea1505df45ff33e64a714c4be4d48746eca10b9fe25f0db81d82125"
+ },
+ {
+  "i": 14,
+  "arm": "patch",
+  "context_sha": "10fe36e23f29a698f31070928da5d1a3e0fc170ac2aebf222c1ab57437a80cbc",
+  "answer": "保持",
+  "wire_sha": "cb19e7967c226203548e8a1833020ec7c532f1c5363e8e431302e2be7b1663bb",
+  "sse_sha": "614bdf8ecb93d43c9b6a3122a2f1c2b6f4b5cf12cf997492482dbc12c7acead7"
+ },
+ {
+  "i": 15,
+  "arm": "whole",
+  "context_sha": "10fe36e23f29a698f31070928da5d1a3e0fc170ac2aebf222c1ab57437a80cbc",
+  "answer": "1101",
+  "wire_sha": "84246a90739c4cf24e03f54cdae61070086f8fd959dc27c02e84c913c22dc9fe",
+  "sse_sha": "52eb151bcc5813513be607af79c0ff164ab9130b679fe374dd79409ab8965a84"
+ },
+ {
+  "i": 16,
+  "arm": "whole",
+  "context_sha": "9cccebd9596b3075f4d68c16334c323b23b777dfa18d6034572f1eb21c89707b",
+  "answer": "0101",
+  "wire_sha": "fafadf808c5d1a78f4133c147c96832c6bb0a1b87bde0ad114f3b2693a47bfc3",
+  "sse_sha": "5e788ed65be140b4df1ebdf44ab0ddf7f3cadac20b7076447b15d8238a4961bf"
+ },
+ {
+  "i": 17,
+  "arm": "patch",
+  "context_sha": "9cccebd9596b3075f4d68c16334c323b23b777dfa18d6034572f1eb21c89707b",
+  "answer": "保持",
+  "wire_sha": "81f626187719bdb1ff53c8dd162170c9260cbf83040dde4f631595113f1b8982",
+  "sse_sha": "3ef8b621ddaa2ad608e40aa6eac5da7dee86e62b7d5a14c7f14248e98ad829ce"
+ },
+ {
+  "i": 18,
+  "arm": "whole",
+  "context_sha": "621475e5dc0f9202ef625d694e3ba588df4a7ca55f75e3d62c52fdc5c7bf47c7",
+  "answer": "1001",
+  "wire_sha": "07ebfe54e1ad9b42cd67a3b24d1edabc733f83aed8776bcc543786c721c4da9c",
+  "sse_sha": "c45f09d94fa33d6142cec0135f7c9e3d0b51bb44e1e192c9806893d0c08bad15"
+ },
+ {
+  "i": 19,
+  "arm": "patch",
+  "context_sha": "621475e5dc0f9202ef625d694e3ba588df4a7ca55f75e3d62c52fdc5c7bf47c7",
+  "answer": "湖畔东",
+  "wire_sha": "d3024725cf21c4c8289f1757ded272b74067442097cc533ac3f86e8cbce6e955",
+  "sse_sha": "1b782b7554b0bd4a4f34bb61702b8b902d0426c5075dd4ecba21a800027ad2ac"
+ },
+ {
+  "i": 20,
+  "arm": "whole",
+  "context_sha": "f08c9bea091fbcbd9025359513416a9c345f9ea3603680a45da1f51b36b3324a",
+  "answer": "1110",
+  "wire_sha": "dd027b42c53c75559d00f860d35fc6b24a4bf59681ba8f787be8692351f95ba8",
+  "sse_sha": "e46abc2ea939ae1db10b443ae61e4aa1ae973a8500d0a4b7e1a4925dc897aee5"
+ },
+ {
+  "i": 21,
+  "arm": "patch",
+  "context_sha": "f08c9bea091fbcbd9025359513416a9c345f9ea3603680a45da1f51b36b3324a",
+  "answer": "保持",
+  "wire_sha": "b68c7c1dd8ac5d3e2ba7aee40e74c34224b81b9205a8a3bc28e86d66d60e1a02",
+  "sse_sha": "e56c6fd29b4e2c810579a744fd05c68b5b1bab688a10876e0c6327fc45de6409"
+ },
+ {
+  "i": 22,
+  "arm": "whole",
+  "context_sha": "fc4036ffa1f1a94984a2abc73cb4ca377a7b93488c17c774f35b285ffc8ba25c",
+  "answer": "0111",
+  "wire_sha": "506889a9e9c32e3bbcb07369778b178fc7233e45f4e03f12090a9a5b476f7483",
+  "sse_sha": "00524d5dde0fd1a6afeb033abfe2fca3dfe69c9bd6b7e6bcf51698ba85e16679"
+ },
+ {
+  "i": 23,
+  "arm": "patch",
+  "context_sha": "fc4036ffa1f1a94984a2abc73cb4ca377a7b93488c17c774f35b285ffc8ba25c",
+  "answer": "松林西",
+  "wire_sha": "65e143cae6f333f1f11c437a0f7e9702ed81e65f502401a847b3eb123d2ce1d8",
+  "sse_sha": "424d1f2b3756dbd3a811628914ccf9920022b1859c5d027d5b14c2decbe30ba0"
+ }
+]

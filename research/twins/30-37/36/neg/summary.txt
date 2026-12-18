@@ -1,0 +1,18 @@
+one False 1024 {'all': 3.0078, 'positive': 2.7051, 'negative': 2.3857, 'none': 2.0459}
+all positive 0.3027 0.0414 428 253
+negative none 0.3398 0.0399 470 267
+one True 403 {'all': 2.0893, 'positive': 1.598, 'negative': 1.8139, 'none': 1.4367}
+all positive 0.4913 0.0772 208 101
+negative none 0.3772 0.0645 197 103
+half False 1024 {'all': 2.1367, 'positive': 2.1191, 'negative': 2.0264, 'none': 2.0234}
+all positive 0.0176 0.0341 304 286
+negative none 0.0029 0.0371 352 341
+half True 402 {'all': 1.4303, 'positive': 1.4204, 'negative': 1.4154, 'none': 1.3806}
+all positive 0.01 0.0632 137 129
+negative none 0.0348 0.0611 147 132
+fresh False 1024 {'all': 2.0205, 'positive': 1.9727, 'negative': 1.9971, 'none': 2.0137}
+all positive 0.0479 0.0343 325 285
+negative none -0.0166 0.0375 338 349
+fresh True 424 {'all': 1.4292, 'positive': 1.3467, 'negative': 1.4057, 'none': 1.4198}
+all positive 0.0825 0.0616 154 130
+negative none -0.0142 0.0615 146 145

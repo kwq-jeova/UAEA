@@ -1,0 +1,14 @@
+selection only. indices 1..4 = catalog rows, 5 = skip
+target 323221434141
+model 111155111151 2 / 12 different_from_live 10
+first 111111111111 3 / 12 different_from_live 9
+join 323221434141 12 / 12 different_from_live 0
+cold_muted 344341445441 5 / 12 different_from_live 7
+fresh 123221434141 11 / 12 different_from_live 1
+fresh_muted 323221434141 12 / 12 different_from_live 0
+live 323221434141 12 / 12 different_from_live 0
+live_muted 323221434141 12 / 12 different_from_live 0
+frozen 323221434141 12 / 12 different_from_live 0
+frozen_muted 323221434141 12 / 12 different_from_live 0
+rotated 324241443244 6 / 12 different_from_live 6
+rotated_muted 324241443244 6 / 12 different_from_live 6

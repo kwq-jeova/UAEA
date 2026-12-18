@@ -1,0 +1,146 @@
+{
+ "normal/warm/perfect": {
+  "correct_per12": [
+   12,
+   12,
+   12,
+   12,
+   12
+  ],
+  "first_sensitive": null,
+  "sensitive": 0,
+  "results": "111111111111111111111111111111111111111111111111111111111111"
+ },
+ "normal/warm/east": {
+  "correct_per12": [
+   12,
+   12,
+   12,
+   12,
+   12
+  ],
+  "first_sensitive": null,
+  "sensitive": 0,
+  "results": "111111111111111111111111111111111111111111111111111111111111"
+ },
+ "normal/new/perfect": {
+  "correct_per12": [
+   12,
+   12,
+   12,
+   12,
+   12
+  ],
+  "first_sensitive": 1,
+  "sensitive": 60,
+  "results": "111111111111111111111111111111111111111111111111111111111111"
+ },
+ "normal/new/east": {
+  "correct_per12": [
+   11,
+   12,
+   12,
+   12,
+   12
+  ],
+  "first_sensitive": 1,
+  "sensitive": 1,
+  "results": "011111111111111111111111111111111111111111111111111111111111"
+ },
+ "blank/warm/perfect": {
+  "correct_per12": [
+   5,
+   12,
+   12,
+   12,
+   12
+  ],
+  "first_sensitive": 11,
+  "sensitive": 50,
+  "results": "101001000011111111111111111111111111111111111111111111111111"
+ },
+ "blank/warm/east": {
+  "correct_per12": [
+   4,
+   5,
+   4,
+   4,
+   4
+  ],
+  "first_sensitive": null,
+  "sensitive": 0,
+  "results": "101001000010011011000100010011000100010011000100010011000100"
+ },
+ "blank/new/perfect": {
+  "correct_per12": [
+   12,
+   12,
+   12,
+   12,
+   12
+  ],
+  "first_sensitive": 1,
+  "sensitive": 60,
+  "results": "111111111111111111111111111111111111111111111111111111111111"
+ },
+ "blank/new/east": {
+  "correct_per12": [
+   5,
+   4,
+   4,
+   4,
+   4
+  ],
+  "first_sensitive": 1,
+  "sensitive": 16,
+  "results": "010001010101010011000100010011000100010011000100010011000100"
+ },
+ "reversed/warm/perfect": {
+  "correct_per12": [
+   0,
+   12,
+   12,
+   12,
+   12
+  ],
+  "first_sensitive": 13,
+  "sensitive": 48,
+  "results": "000000000000111111111111111111111111111111111111111111111111"
+ },
+ "reversed/warm/east": {
+  "correct_per12": [
+   0,
+   10,
+   12,
+   12,
+   12
+  ],
+  "first_sensitive": null,
+  "sensitive": 0,
+  "results": "000000000000101011111111111111111111111111111111111111111111"
+ },
+ "reversed/new/perfect": {
+  "correct_per12": [
+   12,
+   12,
+   12,
+   12,
+   12
+  ],
+  "first_sensitive": 1,
+  "sensitive": 60,
+  "results": "111111111111111111111111111111111111111111111111111111111111"
+ },
+ "reversed/new/east": {
+  "correct_per12": [
+   10,
+   12,
+   12,
+   12,
+   12
+  ],
+  "first_sensitive": 1,
+  "sensitive": 3,
+  "results": "010111111111111111111111111111111111111111111111111111111111"
+ }
+}

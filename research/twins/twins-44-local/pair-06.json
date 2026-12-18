@@ -1,0 +1,1 @@
+{"choice": "丁", "sel": {"live": "甲", "frozen": "甲", "cold": "丁", "rotated": "甲"}, "replies": {"甲": {"raw": "未知", "votes": {"live": "东厅", "frozen": "未知", "cold": "未知", "rotated": "未知"}, "idx": 19}, "丁": {"raw": "东厅", "votes": {"live": "未知", "frozen": "未知", "cold": "东厅", "rotated": "未知"}, "idx": 20}}}

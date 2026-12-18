@@ -1,0 +1,30 @@
+[
+ {
+  "reversed_steps": 0,
+  "original_errors": 0,
+  "paid_checks": 0,
+  "errors": 0,
+  "timeline": "............................................................"
+ },
+ {
+  "reversed_steps": 1,
+  "original_errors": 1,
+  "paid_checks": 1,
+  "errors": 1,
+  "timeline": "-?.........................................................."
+ },
+ {
+  "reversed_steps": 2,
+  "original_errors": 2,
+  "paid_checks": 2,
+  "errors": 2,
+  "timeline": "-?-?........................................................"
+ },
+ {
+  "reversed_steps": 60,
+  "original_errors": 12,
+  "paid_checks": 1,
+  "errors": 1,
+  "timeline": "-?.........................................................."
+ }
+]

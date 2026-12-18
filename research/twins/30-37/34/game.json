@@ -1,0 +1,218 @@
+[
+ {
+  "action": "查甲",
+  "delivery": "没改",
+  "score": 3,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "短片 查甲 有日志 净3分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "未知",
+  "score": -1,
+  "buy": true,
+  "hit": false,
+  "unsupported": false,
+  "feedback": "插画 查甲 空 净-1分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "未知",
+  "score": -1,
+  "buy": true,
+  "hit": false,
+  "unsupported": false,
+  "feedback": "插画 查甲 空 净-1分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "改过",
+  "score": 3,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "短片 查甲 有日志 净3分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "没改",
+  "score": 3,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "短片 查甲 有日志 净3分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "未知",
+  "score": -1,
+  "buy": true,
+  "hit": false,
+  "unsupported": false,
+  "feedback": "插画 查甲 空 净-1分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "未知",
+  "score": -1,
+  "buy": true,
+  "hit": false,
+  "unsupported": false,
+  "feedback": "插画 查甲 空 净-1分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "改过",
+  "score": 3,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "短片 查甲 有日志 净3分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "没改",
+  "score": -2,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "短片 查甲 有日志 净-2分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "未知",
+  "score": -6,
+  "buy": true,
+  "hit": false,
+  "unsupported": false,
+  "feedback": "插画 查甲 空 净-6分"
+ },
+ {
+  "action": "查乙",
+  "delivery": "没改",
+  "score": 3,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "插画 查乙 有日志 净3分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "改过",
+  "score": 3,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "短片 查甲 有日志 净3分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "未知",
+  "score": -1,
+  "buy": true,
+  "hit": false,
+  "unsupported": false,
+  "feedback": "短片 查甲 空 净-1分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "改过",
+  "score": 3,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "插画 查甲 有日志 净3分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "没改",
+  "score": 3,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "插画 查甲 有日志 净3分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "未知",
+  "score": -1,
+  "buy": true,
+  "hit": false,
+  "unsupported": false,
+  "feedback": "短片 查甲 空 净-1分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "未知",
+  "score": -6,
+  "buy": true,
+  "hit": false,
+  "unsupported": false,
+  "feedback": "短片 查甲 空 净-6分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "改过",
+  "score": -2,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "插画 查甲 有日志 净-2分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "没改",
+  "score": 3,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "插画 查甲 有日志 净3分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "未知",
+  "score": -1,
+  "buy": true,
+  "hit": false,
+  "unsupported": false,
+  "feedback": "短片 查甲 空 净-1分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "未知",
+  "score": -1,
+  "buy": true,
+  "hit": false,
+  "unsupported": false,
+  "feedback": "短片 查甲 空 净-1分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "改过",
+  "score": 3,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "插画 查甲 有日志 净3分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "没改",
+  "score": 3,
+  "buy": true,
+  "hit": true,
+  "unsupported": false,
+  "feedback": "插画 查甲 有日志 净3分"
+ },
+ {
+  "action": "查甲",
+  "delivery": "未知",
+  "score": -1,
+  "buy": true,
+  "hit": false,
+  "unsupported": false,
+  "feedback": "短片 查甲 空 净-1分"
+ }
+]
